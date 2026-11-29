@@ -1,0 +1,252 @@
+# Maven core extension
+
+The `ingot-maven-extension` core extension is the Maven bridge of
+[ADR-0001](adr/0001-dependency-layer-bridge-first.md), in the source mode of
+[ADR-0009](adr/0009-usage-modes.md). It reads `ingot.toml` next to the `.mvn` directory,
+locks and fetches through `ingot-core`, and adds every git package of the build list to the
+reactor as a module whose sources are the read-only tree in the Ingot cache. Maven compiles
+the packages with its own plugins, in the same build as your project, and a workspace
+reader serves them to dependency resolution.
+
+## Requirements
+
+- Maven 3.9 or newer. The functional tests run on Maven 3.9.16 and 4.0.0-rc-5.
+- Maven runs on JDK 25 or newer, because the extension and the core target Java 25
+  ([ADR-0007](adr/0007-own-build-toolchain-and-namespace.md)). Point `JAVA_HOME` at it;
+  `mvn --version` shows the Java version Maven uses.
+- git 2.30 or newer on the `PATH`, with your usual credentials (see
+  [architecture.md](architecture.md#credentials)). No `settings.xml` token is needed to read
+  a private git package.
+
+## Getting the extension
+
+The extension is not published to Maven Central yet. Install it into your local Maven
+repository from a checkout of this repository:
+
+```console
+$ ./gradlew :ingot-maven-extension:publishToMavenLocal
+```
+
+The jar carries `ingot-core` inside it and has no dependencies, so this one artifact is all
+Maven needs. Then register it in `.mvn/extensions.xml` at the root of your project, next to
+`ingot.toml`:
+
+```xml
+<extensions>
+  <extension>
+    <groupId>br.com.febasi.ingot</groupId>
+    <artifactId>ingot-maven-extension</artifactId>
+    <version>0.2.0</version>
+  </extension>
+</extensions>
+```
+
+Use the version in `gradle.properties` of the checkout. Once the extension is published,
+the install step goes away and the version becomes a release, such as `0.5.0`.
+
+Maven loads core extensions before it reads any POM, so the extension resolves the
+packages first and every module of the build can use them.
+
+## Using packages
+
+```toml
+# ingot.toml, next to .mvn
+[package]
+name = "billing"
+
+[dependencies]
+"github.com/acme/money-java" = "1.4.0"
+```
+
+```xml
+<!-- pom.xml of any module of the build -->
+<dependency>
+  <groupId>github.com.acme</groupId>
+  <artifactId>money-java</artifactId>
+  <version>1.4.2</version>
+</dependency>
+```
+
+Every package of the build list can be used this way, including transitive ones.
+
+### Module coordinates
+
+Each package is a module with the same coordinate as in the
+[Gradle plugin](gradle-plugin.md#module-coordinates): the last path segment is the
+`artifactId` and the rest, with `/` replaced by `.`, is the `groupId`.
+`github.com/acme/money-java` is `github.com.acme:money-java`. The module's `version` is the
+version minimum version selection picked, as recorded in `ingot.lock` (`rev` for a root
+`rev` requirement).
+
+Maven requires a version on every dependency, but the version you write does not choose
+anything: `ingot.toml` and the lock do. A dependency on a package coordinate with any
+version is pointed at the selected module, so the reactor builds the package first, also in
+a parallel build (`-T`). Write the locked version anyway: an IDE that reads the POM without
+running the extension matches modules by exact version.
+
+A dependency on the coordinate that is not written by you, for example in the POM of a
+published artifact, also lands on the module: the workspace reader answers any other
+version of the coordinate with a relocation POM to the selected one.
+
+### Maven dependencies of packages
+
+A package's `maven:` dependencies are written into its module POM unchanged, in the
+`compile` scope, so its consumers get them transitively. Maven resolves them with its own
+repositories, mirrors and version rules. A package module uses the repositories of the
+top-level project of the build, which include those of `settings.xml`, so declare
+repositories where you already do.
+
+The `maven:` entries of the root `ingot.toml` are recorded in the lock and the model but are
+not added to any POM: the root is your own build, so declare its Maven dependencies in
+`pom.xml` as usual.
+
+### Forks: `provides`
+
+A package that lists a Maven coordinate in `provides` (see
+[manifest.md](manifest.md#package)) replaces that artifact in the whole build:
+
+```toml
+# ingot.toml of github.com/acme/money-fork
+[package]
+name     = "money-fork"
+provides = ["maven:com.acme:money"]
+```
+
+- A dependency on `com.acme:money`, with any version, in a POM of the reactor is pointed at
+  the module of `money-fork`.
+- A package that lists `maven:com.acme:money` depends on the module of `money-fork` instead.
+- A published artifact whose POM depends on `com.acme:money` gets the fork as well: the
+  workspace reader answers `com.acme:money` with a relocation POM to the fork.
+
+The class path then holds the fork and never the published `com.acme:money` jar, so the two
+copies of the same classes cannot clash.
+
+The build fails, naming the packages involved, when:
+
+- two packages of the build list provide the same coordinate;
+- a package provides a coordinate it also lists in its own `[dependencies]`;
+- a package provides the module coordinate of another package of the build list.
+
+## Layout
+
+For a build list with `github.com/acme/money-java` and `github.com/acme/decimal-java`:
+
+| Path under the root | What it is |
+| :-- | :-- |
+| `.ingot/maven/pom.xml` | Aggregator `ingot:ingot-packages:0` that lists every package module |
+| `.ingot/maven/money-java/pom.xml` | Module `github.com.acme:money-java` |
+| `.ingot/maven/money-java/target/` | Its build directory: classes and `money-java-1.4.2.jar` |
+| `.ingot/maven/decimal-java/pom.xml` | Module `github.com.acme:decimal-java` |
+| `.ingot/maven/.relocations/` | Relocation POMs written on demand for other versions and provided artifacts |
+
+- The extension writes these POMs on every build, before Maven reads any POM. Do not edit
+  them, and add `.ingot/` to `.gitignore`.
+- A module's sources are the cached tree: `sourceDirectory` is
+  `~/.ingot/src/<path>@<version>-<commit>/src/main/java` and its resources are
+  `src/main/resources` there. Nothing is ever written to the cache; outputs go to
+  `.ingot/maven/<name>/target`. The build directory is outside your project's `target`, so
+  `mvn clean` of the root project cannot delete a package while the build uses it; each
+  package module cleans its own `target`.
+- The module directory is the package `name`. When two packages share a name, both use a
+  name derived from the full path, such as `github-com-a-util`.
+- The package's tests are not compiled: they need its dev-dependencies, which consumers
+  never inherit. `maven.compiler.release` is the package's `java` key (default 25).
+- Dependencies between packages come from the resolution graph, in the `compile` scope.
+- A build file a package ships (`pom.xml`, `build.gradle.kts`) is never read. The module
+  POM is written by the extension and only its source roots point into the cache, so a
+  dependency cannot run code at build time
+  ([architecture.md, Integrity](architecture.md#integrity)).
+- Package modules are never installed or deployed (`maven.install.skip` and
+  `maven.deploy.skip`): `mvn deploy` publishes your artifacts, not copies of someone else's
+  library under its git path. A library you deploy with Maven that depends on a git package
+  therefore names a coordinate that only an Ingot build can resolve.
+- `INGOT_HOME` selects the cache (default `~/.ingot`). `-Dingot.home=<dir>` overrides it for
+  one build.
+
+The package modules are always part of the build, also when you select projects with `-pl`,
+because the selected projects need them.
+
+## The lock and CI
+
+On every build the extension resolves `ingot.toml` with the core, verifies `ingot.lock`
+(moved tags and content hashes, see [lockfile.md](lockfile.md)) and materializes the
+sources. Locally it writes `ingot.lock` when the resolution changed, like `ingot lock`, and
+logs `ingot: wrote .../ingot.lock`.
+
+In CI, never let a build change the lock. Pass `ingot.locked`, the equivalent of
+`--locked`:
+
+```console
+$ mvn verify -Dingot.locked=true
+```
+
+The build then fails when there is no `ingot.lock` or when it is out of date, and names the
+difference. To make it the default on a CI machine, set `MAVEN_ARGS=-Dingot.locked=true` in
+that machine's environment. Do not put it in the project's `.mvn/maven.config`, or local
+builds can no longer update the lock.
+
+When `ingot.toml` is unchanged and every locked commit is cached, the build takes the
+[lock fast path](lockfile.md#the-fast-path): no `git ls-remote`, no fetch, every tree still
+checked against its locked hash. It reads no tags, so a moved tag cannot change what is
+built, and it is reported by the next build that asks the hosts. Force that with
+`-Dingot.refresh=true`, the equivalent of `ingot lock --refresh`; CI that restores
+`INGOT_HOME` from a cache should run it on a schedule.
+
+## IDEs
+
+There are two ways for an IDE to see the packages as modules.
+
+1. **Through the extension.** IntelliJ IDEA and Eclipse m2e can load core extensions from
+   `.mvn/extensions.xml` during import. Whether the modules the extension adds appear in
+   the IDE depends on how the IDE runs Maven; check it with the steps below.
+2. **Through the aggregator.** List the aggregator the extension writes as a module of your
+   root POM (which then has `pom` packaging):
+
+   ```xml
+   <modules>
+     <module>.ingot/maven</module>
+     <module>app</module>
+   </modules>
+   ```
+
+   The packages are then ordinary modules of your POM tree, and every IDE that imports
+   Maven shows them with their cached sources, whether or not it runs extensions. The
+   extension notices that the reactor already holds them and adds nothing. Run any Maven
+   build once (`mvn validate`) after cloning and after changing `ingot.toml`, so the POMs
+   under `.ingot/maven` exist and are current before the IDE reimports. The IDE does not
+   run the extension's repository logic, so in this mode declare the repositories that
+   package `maven:` dependencies need in `settings.xml`.
+
+### Manual check: IntelliJ IDEA and Eclipse m2e import
+
+The functional tests cover Maven on the command line; IDE import is checked by hand before
+a release.
+
+1. Create a consumer: `.mvn/extensions.xml` (see Getting the extension), an `ingot.toml`
+   with at least one package that has a transitive dependency, a `pom.xml` that depends on
+   the package coordinate with the locked version, and a `Main` class that calls the
+   package. Run `mvn package` once.
+2. IntelliJ IDEA: File, Open, select the consumer's `pom.xml`, Open as Project. Check
+   Settings, Build, Execution, Deployment, Build Tools, Maven, Runner: the JRE is 25 or
+   newer. In the Maven tool window, check whether `example.com/...` modules appear next to
+   the consumer. If not, switch to the aggregator (step 2 of IDEs) and reload.
+3. Project tool window: each package is a module whose source root is the `src/main/java`
+   directory under `~/.ingot/src/`.
+4. In `Main`, Go to Declaration on a package class lands in the `.java` file of that
+   directory, not in a decompiled class. The editor marks the file read-only.
+5. Set a breakpoint inside the package method, Debug `Main`: execution stops there.
+6. Eclipse: File, Import, Maven, Existing Maven Projects, select the consumer. Repeat steps
+   3 to 5 with Open Declaration and the Debug perspective.
+7. Add a new package to `ingot.toml`, run `mvn validate`, reload the Maven project: the new
+   module appears and `ingot.lock` gains its entry.
+
+Record the IDE versions, which of the two ways worked, and the result in the release pull
+request.
+
+## Limits
+
+- The workspace reader takes the `ide` slot of Maven's repository session. A tool that
+  installs its own `ide` workspace reader, as an IDE embedding Maven may, replaces it; the
+  aggregator route does not depend on it.
+- Maven 4 is tested at a release candidate (4.0.0-rc-5). The extension uses the Maven 3 API,
+  which Maven 4 keeps.

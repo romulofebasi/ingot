@@ -75,7 +75,7 @@ flowchart LR
     end
     cli[ingot-cli] --> core
     gradle[ingot-gradle-plugin] --> core
-    maven[ingot-maven-extension<br/>v0.5.0] --> core
+    maven[ingot-maven-extension] --> core
     lspmod[ingot-lsp<br/>v0.4.0] --> core
 
     manifest --> version
@@ -91,7 +91,7 @@ flowchart LR
 | `ingot-core` | Manifest, versions, resolution, git source, lockfile, content hash, model | JDK 25 only |
 | `ingot-cli` | Command-line entry point and output formatting | `ingot-core` |
 | `ingot-gradle-plugin` | Settings plugin that turns packages into source projects | `ingot-core`, Gradle API |
-| `ingot-maven-extension` | Core extension with a workspace reader | `ingot-core`, Maven API |
+| `ingot-maven-extension` | Core extension that adds packages as reactor modules, with a workspace reader | `ingot-core` (bundled in its jar), Maven API (provided) |
 | `ingot-lsp` | Language server for `ingot.toml` (`ingot lsp`), with JSON-RPC on the JDK | `ingot-core` |
 
 `ingot-core` has **no third-party dependencies** ([ADR-0005](adr/0005-jdk-only-core-and-system-git.md)).
@@ -222,7 +222,7 @@ Every consumer of resolution reads one document, `ingot.model/1`
 flowchart LR
     core[ingot-core] -->|ingot model --json| model{{ingot.model/1}}
     model --> gp[Gradle plugin:<br/>synthesized java-library projects]
-    model --> mx[Maven extension:<br/>workspace reader]
+    model --> mx[Maven extension:<br/>synthesized reactor modules,<br/>workspace reader]
     model --> sync[ingot ide sync:<br/>.classpath, .iml]
     model --> lsp[ingot lsp:<br/>hover, diagnostics]
     model --> tools[Third-party tools,<br/>SBOM, dashboards]
@@ -250,6 +250,20 @@ Because each dependency is a real Gradle project, IntelliJ, Eclipse Buildship an
 VS Code Gradle extension show it as a module: go to definition lands in real source,
 breakpoints work, and Gradle compiles it incrementally.
 
+The Maven core extension does the same with Maven's means ([maven-extension.md](maven-extension.md)):
+
+```mermaid
+flowchart TB
+    x[.mvn/extensions.xml<br/>ingot-maven-extension] --> r[afterSessionStart: resolve ingot.toml<br/>with ingot-core, before any POM is read]
+    r --> w[write .ingot/maven/name/pom.xml<br/>sourceDirectory = cached source]
+    w --> a[afterProjectsRead: add the modules<br/>in front of the reactor]
+    a --> d[point dependencies on package and<br/>provided coordinates at the selected module]
+    d --> wr[workspace reader: module outputs,<br/>relocation POMs for other versions]
+```
+
+Maven compiles each package with its own compiler plugin, in the same reactor as the
+project, and never reads a POM the package ships.
+
 ## Source layout
 
 ```
@@ -257,6 +271,7 @@ ingot/
 ├── ingot-core/      resolution engine (JDK only)
 ├── ingot-cli/       the ingot command
 ├── ingot-gradle-plugin/  the Gradle settings plugin (bridge mode)
+├── ingot-maven-extension/  the Maven core extension (bridge mode)
 ├── schemas/         JSON Schemas: ingot.toml, ingot.model/1
 ├── docs/            this documentation and the ADRs
 └── scripts/         release, toolchain check, standards scripts

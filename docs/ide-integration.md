@@ -42,8 +42,11 @@ make git dependencies look like **local modules**, not like opaque jars:
 - Source navigation lands in the exact commit recorded in `ingot.lock`.
 - Breakpoints in a dependency work without attaching sources.
 - Gradle's incremental compilation and build cache apply to dependencies too.
-- The Maven extension serves the same packages through a workspace reader, which
-  IntelliJ and Eclipse m2e treat like modules of a reactor build.
+- The Maven core extension ([maven-extension.md](maven-extension.md)) adds each package to
+  the reactor as a module whose sources are the cached tree, and serves it through a
+  workspace reader. For an IDE that does not run the extension during import, listing the
+  generated `.ingot/maven` aggregator as a module makes the packages ordinary modules of the
+  POM tree.
 
 The cached sources are read-only, so an accidental edit in the IDE fails loudly instead
 of silently diverging from the lock. To work on a dependency, use a local override
@@ -435,6 +438,7 @@ drifts after a `git pull`.
 3. **Same answer everywhere.** The CLI, the bridge and the LSP show the same versions
    and commits because they read the same lock.
 4. **No hidden network.** Ingot's own editor tooling (`ide sync`, `ingot lsp`) never
-   fetches on open; it shows what is locked and offers to resolve. The Gradle bridge is
-   the exception by nature: an IDE import is a Gradle build, and the plugin resolves and
-   fetches when Gradle configures, as Gradle does for any dependency.
+   fetches on open; it shows what is locked and offers to resolve. The bridges are
+   the exception by nature: an IDE import is a Gradle or Maven build, and the plugin or
+   the extension resolves and fetches when the build starts, as the build tool does for any
+   dependency.
