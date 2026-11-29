@@ -21,6 +21,12 @@
 | [ADR-0006](./0006-ingot-model-integration-contract.md) | ingot.model/1 is the single integration contract | Accepted | 2026-11-29 |
 | [ADR-0007](./0007-own-build-toolchain-and-namespace.md) | Ingot is built with Gradle on Java 25 under br.com.febasi.ingot | Accepted | 2026-11-29 |
 | [ADR-0008](./0008-private-libraries-vendor-and-export.md) | Private libraries in CI: vendor or trusted export | Proposed | 2026-11-29 |
+| [ADR-0009](./0009-usage-modes.md) | Three usage modes: bridge, hybrid and standalone | Accepted | 2026-11-29 |
+| [ADR-0010](./0010-implementation-language.md) | Java with native image now; review Rust against the budgets at v0.7.0 | Accepted | 2026-11-29 |
+| [ADR-0011](./0011-performance-budgets-and-benchmarking.md) | Performance budgets and continuous benchmarking | Accepted | 2026-11-29 |
+| [ADR-0012](./0012-global-content-addressed-store.md) | A global content-addressed store, uncompressed locally | Accepted | 2026-11-29 |
+| [ADR-0013](./0013-module-boundaries.md) | Split modules when a second consumer needs the boundary | Accepted | 2026-11-29 |
+| [ADR-0014](./0014-toml-manifests.md) | Manifests are TOML; manifests are never executable | Accepted | 2026-11-29 |
 
 ## Conventions
 

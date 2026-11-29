@@ -168,6 +168,35 @@ Mirrors make repeated resolution offline-capable: `ls-remote` is attempted first
 network failure falls back to the mirror's tags with a warning. Source trees are never
 modified in place. Bridges write their build outputs outside `src/`.
 
+The layout above is v0.2.0. From v0.3.0 the global store of
+[ADR-0012](adr/0012-global-content-addressed-store.md) replaces per-version copies:
+
+```
+$INGOT_HOME
+├── git/                             mirrors, as above
+├── store/sha256/<2>/<62>            every file once, by content
+├── src/<path>@<version>-<commit>/   trees made of clones or hardlinks into store/
+└── out/<key>/                       compiled jar and sources jar per (commit, JDK, flags)
+```
+
+## Usage modes
+
+[ADR-0009](adr/0009-usage-modes.md) defines how far a project hands its build to Ingot:
+
+| Mode | Who compiles | Default for |
+| :-- | :-- | :-- |
+| Bridge | Gradle or Maven, git packages as source projects | Existing projects |
+| Hybrid | Gradle or Maven, consuming jars Ingot compiled once per machine | Speed without migrating |
+| Standalone (opt-in) | `ingot build`, `test`, `run`, `package` | Projects without custom build logic |
+
+## Performance
+
+Speed is measured, not asserted. [ADR-0011](adr/0011-performance-budgets-and-benchmarking.md)
+sets the budgets and the continuous benchmarks; the work that meets them is architectural
+first (lock fast path, parallel resolution, minimal fetch, verify once, the store), and the
+implementation language is reviewed against the same numbers
+([ADR-0010](adr/0010-implementation-language.md)).
+
 ## Credentials
 
 Ingot runs the system `git` with `GIT_TERMINAL_PROMPT=0`. Everything a developer has

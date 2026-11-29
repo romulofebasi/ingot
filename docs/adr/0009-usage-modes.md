@@ -1,0 +1,53 @@
+# ADR 0009: Three usage modes: bridge, hybrid and standalone
+
+## Status
+
+Accepted
+
+## Date
+
+2026-11-29
+
+## Context
+
+ADR-0001 makes Ingot a dependency layer delivered through Gradle and Maven first. Teams also asked whether Ingot could replace those tools entirely, taking ideas from pnpm (a shared, content-addressed store) and from fast build systems. Replacing a build tool for everyone is the trap ADR-0001 avoids; offering it to the projects that can use it is not.
+
+## Decision
+
+Ingot supports three modes, chosen per project:
+
+| Mode | Who compiles | Default for |
+| :-- | :-- | :-- |
+| **Bridge** | Gradle or Maven; git packages are source projects (ING-8) | Existing projects, first adoption |
+| **Hybrid** | Gradle or Maven, consuming jars that Ingot compiled once per machine (binary mode, ING-32) | Projects that want speed without migrating |
+| **Standalone** (opt-in) | `ingot build`, `test`, `run`, `package` (ING-16) | Services, libraries and tools without custom build logic |
+
+1. Binary mode becomes the bridge default once it exists; source mode stays available per dependency for working on it.
+2. Standalone mode has no plugin system and no build scripts. It uses a persistent javac worker, compile avoidance by ABI hash, parallel module builds and the global store. Projects that need custom logic stay on a bridge.
+3. Maven artifacts in standalone mode are resolved by a separate module (ING-34), never by the core.
+
+## Consequences
+
+### Positive
+
+- Teams adopt at their own pace; the opt-in path to dropping Gradle or Maven exists.
+- One store and one compiled-output cache serve every mode.
+
+### Negative
+
+- Three paths to test and document.
+- Standalone mode will not cover every project.
+
+### Risks
+
+- Standalone grows a plugin system by accretion. Mitigation: any extension point needs its own ADR.
+
+## Alternatives Considered
+
+- Bridge only: leaves the performance of a declarative build on the table.
+- Standalone first: the adoption problem of every alternative build tool.
+
+## References
+
+- Tracking: [ING-23](https://github.com/romulofebasi/ingot/issues/25), [ING-8](https://github.com/romulofebasi/ingot/issues/8), [ING-32](https://github.com/romulofebasi/ingot/issues/34), [ING-16](https://github.com/romulofebasi/ingot/issues/16), [ING-34](https://github.com/romulofebasi/ingot/issues/36)
+- [Architecture](../architecture.md)
