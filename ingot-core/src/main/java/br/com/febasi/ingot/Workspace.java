@@ -29,8 +29,17 @@ import java.util.TreeSet;
  * (CLI, bridges, LSP). It applies the verification rules of docs/lockfile.md.
  */
 public final class Workspace {
-    /** The outcome of {@link #lock}. */
-    public record LockResult(Resolution resolution, Lockfile lockfile, Map<String, Materialized> sources, boolean changed) {}
+    /**
+     * The outcome of {@link #lock}.
+     *
+     * @param offline the lock and the cache answered, and no git host was contacted
+     */
+    public record LockResult(Resolution resolution, Lockfile lockfile, Map<String, Materialized> sources, boolean changed,
+            boolean offline) {
+        public LockResult(Resolution resolution, Lockfile lockfile, Map<String, Materialized> sources, boolean changed) {
+            this(resolution, lockfile, sources, changed, false);
+        }
+    }
 
     private final Path dir;
     private final PackageSource source;
@@ -61,18 +70,37 @@ public final class Workspace {
         return new Resolver(source).resolve(manifest());
     }
 
+    /** Same as {@link #lock(boolean, boolean, boolean)} with the fast path allowed. */
+    public LockResult lock(boolean locked, boolean write) {
+        return lock(locked, write, false);
+    }
+
     /**
      * Resolves, materializes and hashes every package, and checks the existing lock.
      *
+     * <p>When the lock's inputs digest matches the manifest and the cache holds every locked
+     * commit, the lock already answers: the build list is read from it, every tree is still
+     * materialized from the cache and checked against its locked hash, and no git host is
+     * contacted (docs/lockfile.md, "The fast path"). Otherwise, or with {@code refresh},
+     * resolution asks the hosts and every rule of ADR-0004 applies.
+     *
      * @param locked fail instead of changing the lock ({@code --locked})
      * @param write write {@code ingot.lock} when it changed
+     * @param refresh always ask the git hosts ({@code --refresh})
      */
-    public LockResult lock(boolean locked, boolean write) {
-        Resolution res = resolve();
+    public LockResult lock(boolean locked, boolean write, boolean refresh) {
         Optional<Lockfile> existing = lockfile();
         if (locked && existing.isEmpty()) {
             throw new IngotException("there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first");
         }
+        if (!refresh && existing.isPresent()) {
+            Optional<PackageSource> cache = answeredByCache(existing.get());
+            if (cache.isPresent()) {
+                return fromLock(existing.get(), cache.get(), true);
+            }
+        }
+
+        Resolution res = resolve();
         existing.ifPresent(lock -> checkTags(res, lock));
 
         Map<String, Materialized> sources = new LinkedHashMap<>();
@@ -81,50 +109,79 @@ public final class Workspace {
             Materialized m = source.materialize(p.ref(), p.version(), p.commit());
             existing.flatMap(l -> l.find(p.path())).ifPresent(e -> {
                 if (e.commit().equals(p.commit()) && !e.hash().equals(m.hash())) {
-                    throw new IngotException("the content of " + p.path() + " at commit " + p.commit()
-                            + " does not match " + Lockfile.FILE_NAME + " (locked " + e.hash() + ", found " + m.hash() + ")");
+                    throw mismatch(p.path(), p.commit(), e.hash(), m.hash());
                 }
             });
             sources.put(p.path(), m);
             entries.add(new LockEntry(p.path(), p.version(), p.ref().url(), p.tag() == null ? "" : p.tag(), p.commit(), m.hash(),
                     p.dependencies()));
         }
-        Lockfile next = new Lockfile(entries);
-        boolean changed = existing.map(l -> !l.equals(next)).orElse(true);
-        if (locked && changed) {
-            throw new IngotException(Lockfile.FILE_NAME + " is out of date: " + difference(existing.get(), next)
-                    + ". Run `ingot lock` and commit the result.");
+        Lockfile next = new Lockfile(entries).withInputs(manifest());
+        if (locked) {
+            // --locked guards the build list. A lock that only lacks the current inputs digest
+            // (written by Ingot 0.2.0, or before a manifest edit that left the build list as
+            // it was) is still correct; it just cannot take the fast path until `ingot lock`.
+            if (!existing.get().entries().equals(next.entries())) {
+                throw new IngotException(Lockfile.FILE_NAME + " is out of date: " + difference(existing.get(), next)
+                        + ". Run `ingot lock` and commit the result.");
+            }
+            return new LockResult(res, next, sources, false, false);
         }
+        boolean changed = existing.map(l -> !l.equals(next)).orElse(true);
         if (write && changed) {
             writeLock(next);
         }
-        return new LockResult(res, next, sources, changed);
+        return new LockResult(res, next, sources, changed, false);
     }
 
-    /** Materializes every locked package and verifies its content hash, without resolving. */
+    /** Same as {@link #fetch(boolean)} with the cache allowed to answer. */
     public List<Materialized> fetch() {
+        return fetch(false);
+    }
+
+    /**
+     * Materializes every locked package and verifies its content hash, without resolving.
+     * A locked commit already in the cache is read from it without contacting its host,
+     * unless {@code refresh} is set; fetch never resolves, so it does not need the inputs
+     * digest to trust the lock.
+     */
+    public List<Materialized> fetch(boolean refresh) {
         Lockfile lock = lockfile().orElseThrow(() -> new IngotException(
                 "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
+        Optional<PackageSource> offline = refresh ? Optional.empty() : source.offline();
         List<Materialized> out = new ArrayList<>();
         for (LockEntry e : lock.entries()) {
-            Materialized m = source.materialize(new PackageRef(e.path(), e.source()), e.version(), e.commit());
-            if (!m.hash().equals(e.hash())) {
-                throw new IngotException("the content of " + e.path() + " at commit " + e.commit() + " does not match "
-                        + Lockfile.FILE_NAME + " (locked " + e.hash() + ", found " + m.hash() + ")");
-            }
-            out.add(m);
+            PackageRef ref = new PackageRef(e.path(), e.source());
+            PackageSource from = offline.isPresent() && source.cached(ref, e.commit()) ? offline.get() : source;
+            out.add(verified(from, e));
         }
         return out;
+    }
+
+    /** Same as {@link #model(boolean, boolean)} with the fast path allowed. */
+    public Map<String, Object> model(boolean fetch) {
+        return model(fetch, false);
     }
 
     /**
      * Builds {@code ingot.model/1}. With {@code fetch}, sources are materialized and the lock,
      * when present, must be up to date; without it, directories are {@code null} and hashes
-     * come from matching lock entries.
+     * come from matching lock entries. Either way the fast path of {@link #lock} applies
+     * unless {@code refresh} is set.
      */
-    public Map<String, Object> model(boolean fetch) {
+    public Map<String, Object> model(boolean fetch, boolean refresh) {
+        if (!fetch && !refresh) {
+            Optional<Lockfile> lock = lockfile();
+            Optional<PackageSource> cache = lock.flatMap(this::answeredByCache);
+            if (cache.isPresent()) {
+                LockResult r = fromLock(lock.get(), cache.get(), false);
+                Map<String, String> hashes = new LinkedHashMap<>();
+                lock.get().entries().forEach(e -> hashes.put(e.path(), e.hash()));
+                return ModelBuilder.build(dir, r.resolution(), hashes, Map.of());
+            }
+        }
         if (fetch) {
-            LockResult r = lock(lockfile().isPresent(), false);
+            LockResult r = lock(lockfile().isPresent(), false, refresh);
             Map<String, String> hashes = new LinkedHashMap<>();
             Map<String, Path> dirs = new LinkedHashMap<>();
             r.sources().forEach((path, m) -> {
@@ -141,6 +198,74 @@ public final class Workspace {
             }
         });
         return ModelBuilder.build(dir, res, hashes, Map.of());
+    }
+
+    /**
+     * The offline view of the source when {@code lock} can answer for the current manifest
+     * on its own: its inputs digest matches (so it was written by Ingot for exactly these
+     * root requirements and has not been edited since) and every locked commit is cached.
+     */
+    private Optional<PackageSource> answeredByCache(Lockfile lock) {
+        if (lock.inputs().isEmpty() || !lock.inputs().equals(Lockfile.inputs(manifest(), lock.entries()))) {
+            return Optional.empty();
+        }
+        Optional<PackageSource> offline = source.offline();
+        if (offline.isEmpty()) {
+            return Optional.empty();
+        }
+        for (LockEntry e : lock.entries()) {
+            if (!source.cached(new PackageRef(e.path(), e.source()), e.commit())) {
+                return Optional.empty();
+            }
+        }
+        return offline;
+    }
+
+    /**
+     * The build list recorded in {@code lock}, read through the offline {@code cache}. With
+     * {@code materialize}, every tree is materialized and checked against its locked hash,
+     * and each manifest is read from the verified tree; without it, manifests are read
+     * from the cache at their locked commits.
+     */
+    private LockResult fromLock(Lockfile lock, PackageSource cache, boolean materialize) {
+        Map<String, Materialized> sources = new LinkedHashMap<>();
+        List<ResolvedPackage> packages = new ArrayList<>();
+        for (LockEntry e : lock.entries()) {
+            PackageRef ref = new PackageRef(e.path(), e.source());
+            Manifest m;
+            if (materialize) {
+                Materialized tree = verified(cache, e);
+                sources.put(e.path(), tree);
+                m = manifestIn(tree.directory(), e);
+            } else {
+                m = cache.manifest(ref, e.commit());
+            }
+            packages.add(new ResolvedPackage(ref, e.version(), e.tag().isEmpty() ? null : e.tag(), e.commit(), m, e.dependencies()));
+        }
+        return new LockResult(new Resolution(manifest(), packages), lock, sources, false, true);
+    }
+
+    private static Manifest manifestIn(Path tree, LockEntry e) {
+        Path file = tree.resolve(ManifestParser.FILE_NAME);
+        String label = e.path() + "@" + e.commit().substring(0, Math.min(12, e.commit().length())) + "/" + ManifestParser.FILE_NAME;
+        try {
+            return ManifestParser.parse(label, Files.readString(file, StandardCharsets.UTF_8));
+        } catch (IOException ex) {
+            throw new IngotException("cannot read " + file + ": " + ex.getMessage(), ex);
+        }
+    }
+
+    private static Materialized verified(PackageSource from, LockEntry e) {
+        Materialized m = from.materialize(new PackageRef(e.path(), e.source()), e.version(), e.commit());
+        if (!m.hash().equals(e.hash())) {
+            throw mismatch(e.path(), e.commit(), e.hash(), m.hash());
+        }
+        return m;
+    }
+
+    private static IngotException mismatch(String path, String commit, String locked, String found) {
+        return new IngotException("the content of " + path + " at commit " + commit + " does not match " + Lockfile.FILE_NAME
+                + " (locked " + locked + ", found " + found + ")");
     }
 
     /** A locked tag that now points elsewhere is never accepted (ADR-0004). */

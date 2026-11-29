@@ -109,7 +109,8 @@ class WorkspaceTest {
         String after = decimal.commit("sneaky");
         decimal.moveTag("v0.9.1");
 
-        IngotException e = assertThrows(IngotException.class, () -> workspace().lock(false, true));
+        // The lock and the cache would answer on their own; --refresh asks the host (LockFastPathTest).
+        IngotException e = assertThrows(IngotException.class, () -> workspace().lock(false, true, true));
         assertTrue(e.getMessage().startsWith("tag v0.9.1 of " + DECIMAL + " moved: ingot.lock has commit " + before
                 + ", the repository now has " + after + "."), e.getMessage());
         assertEquals(before, Lockfile.read(app).orElseThrow().find(DECIMAL).orElseThrow().commit(), "the lock is untouched");

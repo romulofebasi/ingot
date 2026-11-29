@@ -176,6 +176,8 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 | `ingot model` | Emit `ingot.model/1` JSON for bridges and tools |
 
 Add `--locked` to fail instead of changing the lock, and `--json` for machine output.
+When `ingot.lock` and the cache already answer, `lock`, `fetch` and `model` make no network
+call; add `--refresh` to ask the git hosts anyway ([the fast path](docs/lockfile.md#the-fast-path)).
 
 ## Badges for your repository
 
