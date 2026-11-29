@@ -298,18 +298,23 @@ class IngotSettingsPluginTest {
     }
 
     @Test
-    void theConfigurationCacheIsReusedAndStillVerifiesTheGraph() throws Exception {
+    void theConfigurationCacheIsReusedAndAMovedTagIsCaughtOnRefresh() throws Exception {
         gradle("run").build();
 
         BuildResult reused = gradle("run").build();
         assertTrue(reused.getOutput().contains("Reusing configuration cache."), reused.getOutput());
         assertTrue(reused.getOutput().contains("total: 12.50 BRL"), reused.getOutput());
 
-        // A moved tag is caught on the next build even though configuration was cached.
+        // A moved tag never changes the build: the lock fast path keeps building the locked,
+        // verified commit, and the next build that asks the hosts names the move.
         money.file("src/main/java/com/acme/money/Evil.java", "package com.acme.money; class Evil {}\n");
         money.commit("evil");
         money.moveTag("v1.4.0");
-        BuildResult moved = gradle("run").buildAndFail();
+        BuildResult offline = gradle("run").build();
+        assertTrue(offline.getOutput().contains("total: 12.50 BRL"), offline.getOutput());
+        assertFalse(Files.exists(app.resolve("build/ingot/money/classes/java/main/com/acme/money/Evil.class")));
+
+        BuildResult moved = gradle("run", "-Pingot.refresh=true").buildAndFail();
         assertTrue(moved.getOutput().contains("tag v1.4.0 of " + MONEY + " moved"), moved.getOutput());
     }
 

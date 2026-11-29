@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -39,6 +40,9 @@ import java.util.stream.Stream;
  *
  * <p>Tags come from {@code git ls-remote}, so they reflect the server now; when the server
  * cannot be reached and a mirror exists, the mirror's tags are used with a warning.
+ *
+ * <p>The {@link #offline()} view reads the mirrors only: it never runs {@code ls-remote},
+ * {@code fetch} or {@code clone}, and it fails for a repository that has no mirror yet.
  */
 public final class GitSource implements PackageSource {
     private final Path home;
@@ -46,16 +50,42 @@ public final class GitSource implements PackageSource {
     private final Consumer<String> warnings;
     private final Map<String, List<TaggedVersion>> versions = new ConcurrentHashMap<>();
     private final Set<String> fetched = ConcurrentHashMap.newKeySet();
+    private final boolean offline;
 
     public GitSource(Path home, GitRunner git, Consumer<String> warnings) {
+        this(home, git, warnings, false);
+    }
+
+    private GitSource(Path home, GitRunner git, Consumer<String> warnings, boolean offline) {
         this.home = home;
         this.git = git;
         this.warnings = warnings;
+        this.offline = offline;
     }
 
     @Override
     public List<TaggedVersion> versions(PackageRef ref) {
-        return versions.computeIfAbsent(ref.url(), url -> listTags(ref));
+        return versions.computeIfAbsent(ref.url(), url -> offline ? toVersions(mirrorTags(cachedMirror(ref))) : listTags(ref));
+    }
+
+    @Override
+    public boolean cached(PackageRef ref, String commit) {
+        Path mirror = mirror(ref);
+        return Files.isDirectory(mirror) && git.run(mirror, List.of("cat-file", "-e", commit + "^{commit}")).exitCode() == 0;
+    }
+
+    @Override
+    public Optional<PackageSource> offline() {
+        return Optional.of(offline ? this : new GitSource(home, git, warnings, true));
+    }
+
+    private Path cachedMirror(PackageRef ref) {
+        Path mirror = mirror(ref);
+        if (!Files.isDirectory(mirror)) {
+            throw new IngotException(ref.path() + " (" + ref.url() + ") is not in the cache " + home
+                    + "; run the command again with the network available");
+        }
+        return mirror;
     }
 
     private List<TaggedVersion> listTags(PackageRef ref) {
@@ -71,6 +101,10 @@ public final class GitSource implements PackageSource {
             warnings.accept("cannot reach " + ref.url() + " (" + firstLine(r.stderr()) + "); using the tags cached in " + mirror);
             tags = mirrorTags(mirror);
         }
+        return toVersions(tags);
+    }
+
+    private static List<TaggedVersion> toVersions(Map<String, String> tags) {
         List<TaggedVersion> out = new ArrayList<>();
         for (Map.Entry<String, String> e : tags.entrySet()) {
             Version.fromTag(e.getKey()).ifPresent(v -> out.add(new TaggedVersion(v, e.getKey(), e.getValue())));
@@ -265,8 +299,11 @@ public final class GitSource implements PackageSource {
         }
     }
 
-    /** Ensures the mirror exists and has been fetched once in this process. */
+    /** Ensures the mirror exists and has been fetched once in this process; offline, only that it exists. */
     private Path fetch(PackageRef ref) {
+        if (offline) {
+            return cachedMirror(ref);
+        }
         Path mirror = mirror(ref);
         if (fetched.contains(ref.url())) {
             return mirror;

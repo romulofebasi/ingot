@@ -3,6 +3,7 @@ package br.com.febasi.ingot.cli;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import br.com.febasi.ingot.testing.CountingGit;
 import br.com.febasi.ingot.testing.GitFixture;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -25,10 +26,17 @@ class MainTest {
     private record Run(int code, String out, String err) {}
 
     private Run run(Path cwd, String... args) {
+        return run(cwd, null, args);
+    }
+
+    private Run run(Path cwd, CountingGit git, String... args) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
-        int code = new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
-                Map.of("INGOT_HOME", tmp.resolve("home").toString()), cwd).run(args);
+        PrintStream o = new PrintStream(out, true, StandardCharsets.UTF_8);
+        PrintStream e = new PrintStream(err, true, StandardCharsets.UTF_8);
+        Map<String, String> env = Map.of("INGOT_HOME", tmp.resolve("home").toString());
+        Main main = git == null ? new Main(o, e, env, cwd) : new Main(o, e, env, cwd, git.runner());
+        int code = main.run(args);
         return new Run(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
     }
 
@@ -70,6 +78,30 @@ class MainTest {
         Run again = run(app, "lock", "--locked");
         assertEquals(0, again.code(), again.err());
         assertTrue(again.out().endsWith("ingot.lock is up to date\n"), again.out());
+    }
+
+    @Test
+    void aNoOpAnswersFromTheLockAndRefreshAsksTheHosts() {
+        CountingGit git = CountingGit.create(tmp.resolve("bin"));
+        assertEquals(0, run(app, git, "lock").code());
+        git.reset();
+
+        Run again = run(app, git, "lock", "--locked");
+        assertEquals(0, again.code(), again.err());
+        assertTrue(again.out().matches("resolved 3 packages \\(2 git, 1 maven\\) in \\d+\\.\\ds from ingot\\.lock and the cache\n"
+                + "ingot\\.lock is up to date\n"), again.out());
+        assertEquals(0, run(app, git, "fetch").code());
+        assertEquals(0, run(app, git, "model").code());
+        assertEquals(java.util.List.of(), git.networkCalls(), "calls: " + git.calls());
+
+        Run refresh = run(app, git, "lock", "--locked", "--refresh");
+        assertEquals(0, refresh.code(), refresh.err());
+        assertTrue(refresh.out().matches("resolved 3 packages \\(2 git, 1 maven\\) in \\d+\\.\\ds\ningot\\.lock is up to date\n"),
+                refresh.out());
+        assertTrue(git.networkCalls().contains("ls-remote"), "calls: " + git.calls());
+        assertEquals(0, run(app, git, "fetch", "--refresh").code());
+        assertEquals(0, run(app, git, "model", "--refresh").code());
+        assertEquals(2, run(app, git, "resolve", "--refresh").code(), "resolve always asks the hosts and has no --refresh");
     }
 
     @Test

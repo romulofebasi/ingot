@@ -22,8 +22,10 @@ import org.gradle.api.provider.ValueSourceParameters;
 /**
  * Locks and materializes the build list through the core ({@link Workspace#lock}). It is a
  * {@link ValueSource} so the configuration cache runs it again on every build and reuses the
- * cached configuration only when the result is unchanged: a moved tag or a stale lock is
- * detected even when configuration is reused. Git runs inside the core's {@link GitRunner}.
+ * cached configuration only when the result is unchanged: a changed manifest, a stale lock or
+ * a tampered cache is detected even when configuration is reused. When the lock already
+ * answers, the core reads no tags (the lock fast path), so a moved tag is reported by the
+ * next build that consults the hosts, for example with {@code ingot.refresh=true}. Git runs inside the core's {@link GitRunner}.
  */
 public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.Params> {
     private static final Logger LOGGER = Logging.getLogger(ResolveBuild.class);
@@ -38,6 +40,9 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
 
         /** Fail instead of writing {@code ingot.lock}, as {@code ingot lock --locked}. */
         Property<Boolean> getLocked();
+
+        /** Ask the hosts even when the lock already answers, as {@code ingot lock --refresh}. */
+        Property<Boolean> getRefresh();
 
         /** {@code build/ingot} under the root project: the directory of the {@code :ingot} project. */
         Property<String> getBuildRoot();
@@ -54,7 +59,7 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
         GitSource source = new GitSource(Path.of(getParameters().getHome().get()).toAbsolutePath(), new GitRunner(),
                 w -> LOGGER.warn("ingot: warning: " + w));
         try {
-            Workspace.LockResult r = new Workspace(root, source).lock(locked, !locked);
+            Workspace.LockResult r = new Workspace(root, source).lock(locked, !locked, getParameters().getRefresh().get());
             if (r.changed() && !locked) {
                 LOGGER.lifecycle("ingot: wrote " + root.resolve("ingot.lock"));
             }

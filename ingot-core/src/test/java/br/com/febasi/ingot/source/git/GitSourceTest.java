@@ -10,6 +10,7 @@ import br.com.febasi.ingot.hash.ContentHash;
 import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.TaggedVersion;
+import br.com.febasi.ingot.testing.CountingGit;
 import br.com.febasi.ingot.testing.GitFixture;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,6 +48,31 @@ class GitSourceTest {
         List<TaggedVersion> versions = source().versions(ref);
         assertEquals(List.of("1.0.0", "1.2.0"), versions.stream().map(v -> v.version().toString()).toList());
         assertEquals(repo.git("rev-parse", "HEAD").strip(), versions.get(1).commit(), "annotated tag must resolve to its commit");
+    }
+
+    @Test
+    void theOfflineViewReadsCachedCommitsWithoutContactingTheRemote() {
+        GitFixture repo = money();
+        PackageRef ref = new PackageRef("example.com/acme/money", repo.url());
+        CountingGit git = CountingGit.create(tmp.resolve("bin"));
+        GitSource s = new GitSource(tmp.resolve("home"), git.runner(), warnings::add);
+        String commit = repo.git("rev-parse", "HEAD").strip();
+        assertFalse(s.cached(ref, commit), "nothing is cached yet");
+        IngotException missing = assertThrows(IngotException.class, () -> s.offline().orElseThrow().manifest(ref, commit));
+        assertTrue(missing.getMessage().contains("is not in the cache"), missing.getMessage());
+        assertEquals(List.of(), git.networkCalls());
+
+        String online = s.materialize(ref, "1.2.0", commit).hash();
+        assertTrue(s.cached(ref, commit));
+        assertFalse(s.cached(ref, "0".repeat(40)), "an unknown commit is not cached");
+
+        git.reset();
+        GitSource fresh = new GitSource(tmp.resolve("home"), git.runner(), warnings::add);
+        assertEquals("money", fresh.offline().orElseThrow().manifest(ref, commit).pkg().name());
+        assertEquals(online, fresh.offline().orElseThrow().materialize(ref, "1.2.0", commit).hash());
+        assertEquals(List.of("1.0.0", "1.2.0"),
+                fresh.offline().orElseThrow().versions(ref).stream().map(v -> v.version().toString()).toList());
+        assertEquals(List.of(), git.networkCalls(), "calls: " + git.calls());
     }
 
     @Test
