@@ -5,6 +5,8 @@ import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.model.ModelBuilder;
+import br.com.febasi.ingot.parallel.Batch;
+import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.resolve.Resolver;
@@ -44,11 +46,22 @@ public final class Workspace {
 
     private final Path dir;
     private final PackageSource source;
+    private final Parallel parallel;
     private Manifest manifest;
 
+    /** A workspace with the concurrency limit of {@code INGOT_JOBS}. */
     public Workspace(Path dir, PackageSource source) {
+        this(dir, source, Parallel.fromEnvironment());
+    }
+
+    /**
+     * A workspace whose network and materialization work runs through {@code parallel}
+     * (docs/architecture.md, Parallel resolution). Results never depend on its limit.
+     */
+    public Workspace(Path dir, PackageSource source, Parallel parallel) {
         this.dir = dir.toAbsolutePath().normalize();
         this.source = source;
+        this.parallel = parallel;
     }
 
     public Path directory() {
@@ -68,7 +81,7 @@ public final class Workspace {
 
     /** Resolves without touching the lock or materializing sources. */
     public Resolution resolve() {
-        return new Resolver(source).resolve(manifest());
+        return new Resolver(source, parallel).resolve(manifest());
     }
 
     /** Same as {@link #lock(boolean, boolean, boolean)} with the fast path allowed. */
@@ -106,19 +119,25 @@ public final class Workspace {
 
         Map<String, Materialized> sources = new LinkedHashMap<>();
         List<LockEntry> entries = new ArrayList<>();
-        for (ResolvedPackage p : res.packages()) {
+        List<ResolvedPackage> packages = res.packages();
+        try (Batch<Materialized> batch = parallel.start(packages, p -> p.ref().url(), p -> {
             Optional<LockEntry> same = existing.flatMap(l -> l.find(p.path())).filter(e -> e.commit().equals(p.commit()));
-            Materialized m = same.flatMap(e -> source.verifiedTree(p.ref(), p.version(), p.commit(), e.hash()))
+            return same.flatMap(e -> source.verifiedTree(p.ref(), p.version(), p.commit(), e.hash()))
                     .map(VerifiedTree::tree)
                     .orElseGet(() -> source.materialize(p.ref(), p.version(), p.commit()));
-            existing.flatMap(l -> l.find(p.path())).ifPresent(e -> {
-                if (e.commit().equals(p.commit()) && !e.hash().equals(m.hash())) {
-                    throw mismatch(p.path(), p.commit(), e.hash(), m.hash());
-                }
-            });
-            sources.put(p.path(), m);
-            entries.add(new LockEntry(p.path(), p.version(), p.ref().url(), p.tag() == null ? "" : p.tag(), p.commit(), m.hash(),
-                    p.dependencies()));
+        })) {
+            for (int i = 0; i < packages.size(); i++) {
+                ResolvedPackage p = packages.get(i);
+                Materialized m = batch.get(i);
+                existing.flatMap(l -> l.find(p.path())).ifPresent(e -> {
+                    if (e.commit().equals(p.commit()) && !e.hash().equals(m.hash())) {
+                        throw mismatch(p.path(), p.commit(), e.hash(), m.hash());
+                    }
+                });
+                sources.put(p.path(), m);
+                entries.add(new LockEntry(p.path(), p.version(), p.ref().url(), p.tag() == null ? "" : p.tag(), p.commit(), m.hash(),
+                        p.dependencies()));
+            }
         }
         Lockfile next = new Lockfile(entries).withInputs(manifest());
         if (locked) {
@@ -155,15 +174,18 @@ public final class Workspace {
                 "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
         Optional<PackageSource> offline = refresh ? Optional.empty() : source.offline();
         List<Materialized> out = new ArrayList<>();
-        for (LockEntry e : lock.entries()) {
+        try (Batch<Materialized> batch = parallel.start(lock.entries(), LockEntry::source, e -> {
             PackageRef ref = new PackageRef(e.path(), e.source());
             Optional<VerifiedTree> known = refresh ? Optional.empty() : recorded(source, e);
             if (known.isPresent()) {
-                out.add(known.get().tree());
-                continue;
+                return known.get().tree();
             }
             PackageSource from = offline.isPresent() && source.cached(ref, e.commit()) ? offline.get() : source;
-            out.add(verified(from, e));
+            return verified(from, e);
+        })) {
+            for (int i = 0; i < batch.size(); i++) {
+                out.add(batch.get(i));
+            }
         }
         return out;
     }
@@ -224,9 +246,12 @@ public final class Workspace {
         if (offline.isEmpty()) {
             return Optional.empty();
         }
-        for (LockEntry e : lock.entries()) {
-            if (recorded(source, e).isEmpty() && !source.cached(new PackageRef(e.path(), e.source()), e.commit())) {
-                return Optional.empty();
+        try (Batch<Boolean> batch = parallel.start(lock.entries(), LockEntry::source,
+                e -> recorded(source, e).isPresent() || source.cached(new PackageRef(e.path(), e.source()), e.commit()))) {
+            for (int i = 0; i < batch.size(); i++) {
+                if (!batch.get(i)) {
+                    return Optional.empty();
+                }
             }
         }
         return offline;
@@ -242,23 +267,27 @@ public final class Workspace {
     private LockResult fromLock(Lockfile lock, PackageSource cache, boolean materialize) {
         Map<String, Materialized> sources = new LinkedHashMap<>();
         List<ResolvedPackage> packages = new ArrayList<>();
-        for (LockEntry e : lock.entries()) {
-            PackageRef ref = new PackageRef(e.path(), e.source());
-            Manifest m;
+        try (Batch<VerifiedTree> batch = parallel.start(lock.entries(), LockEntry::source, e -> {
             Optional<VerifiedTree> known = recorded(cache, e);
             if (known.isPresent()) {
-                m = known.get().manifest();
-                if (materialize) {
-                    sources.put(e.path(), known.get().tree());
-                }
-            } else if (materialize) {
-                Materialized tree = verified(cache, e);
-                sources.put(e.path(), tree);
-                m = manifestIn(tree.directory(), e);
-            } else {
-                m = cache.manifest(ref, e.commit());
+                return known.get();
             }
-            packages.add(new ResolvedPackage(ref, e.version(), e.tag().isEmpty() ? null : e.tag(), e.commit(), m, e.dependencies()));
+            if (materialize) {
+                Materialized tree = verified(cache, e);
+                return new VerifiedTree(tree, manifestIn(tree.directory(), e));
+            }
+            // Only the manifest is needed; the tree stays unread.
+            return new VerifiedTree(null, cache.manifest(new PackageRef(e.path(), e.source()), e.commit()));
+        })) {
+            for (int i = 0; i < batch.size(); i++) {
+                LockEntry e = lock.entries().get(i);
+                VerifiedTree t = batch.get(i);
+                if (materialize) {
+                    sources.put(e.path(), t.tree());
+                }
+                packages.add(new ResolvedPackage(new PackageRef(e.path(), e.source()), e.version(), e.tag().isEmpty() ? null : e.tag(),
+                        e.commit(), t.manifest(), e.dependencies()));
+            }
         }
         return new LockResult(new Resolution(manifest(), packages), lock, sources, false, true);
     }

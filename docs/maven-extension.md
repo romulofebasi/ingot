@@ -162,6 +162,9 @@ For a build list with `github.com/acme/money-java` and `github.com/acme/decimal-
   therefore names a coordinate that only an Ingot build can resolve.
 - `INGOT_HOME` selects the cache (default `~/.ingot`). `-Dingot.home=<dir>` overrides it for
   one build.
+- `INGOT_JOBS` bounds the concurrent git operations per host (default 8), as for the CLI
+  ([parallel resolution](architecture.md#parallel-resolution)). The build list never
+  depends on it.
 
 The package modules are always part of the build, also when you select projects with `-pl`,
 because the selected projects need them.

@@ -13,7 +13,8 @@ import java.util.List;
 /**
  * Runs the system {@code git} (ADR-0005). The developer's configuration, SSH agent and
  * credential helpers apply unchanged; Ingot never passes credentials itself. Prompts are
- * disabled so a missing credential fails instead of hanging a build.
+ * disabled so a missing credential fails instead of hanging a build. A runner is stateless
+ * and safe to share between threads.
  */
 public final class GitRunner {
     /** Output of a finished git command. */
@@ -67,14 +68,21 @@ public final class GitRunner {
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         Thread errReader = Thread.ofVirtual().start(() -> drain(p.getErrorStream(), err));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        drain(p.getInputStream(), out);
+        Thread outReader = Thread.ofVirtual().start(() -> drain(p.getInputStream(), out));
         try {
+            // Waiting here rather than reading here keeps the caller interruptible.
             int code = p.waitFor();
+            outReader.join();
             writer.join();
             errReader.join();
             return new Result(code, out.toByteArray(), err.toString(StandardCharsets.UTF_8).strip());
         } catch (InterruptedException e) {
-            p.destroyForcibly();
+            // Cancelled (a parallel batch was closed): kill git and the helpers it started
+            // (remote helpers, ssh), so no process outlives the command.
+            List<ProcessHandle> started = new ArrayList<>(p.descendants().toList());
+            started.add(p.toHandle());
+            started.forEach(ProcessHandle::destroyForcibly);
+            started.forEach(h -> h.onExit().join());
             Thread.currentThread().interrupt();
             throw new IngotException("interrupted while running git " + String.join(" ", args), e);
         }

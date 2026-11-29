@@ -22,7 +22,7 @@ class ResolverTest {
     /** Packages in memory: path to version to dependency lines. Commits are synthetic. */
     private static final class Universe implements PackageSource {
         private final Map<String, Map<String, String[]>> packages = new HashMap<>();
-        private final List<String> manifestReads = new ArrayList<>();
+        private final List<String> manifestReads = java.util.Collections.synchronizedList(new ArrayList<>());
         private final boolean reverseTags;
 
         Universe(boolean reverseTags) {

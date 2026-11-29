@@ -6,6 +6,7 @@ import br.com.febasi.ingot.json.Json;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.model.ModelBuilder;
+import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.source.Materialized;
@@ -70,6 +71,7 @@ public final class Main {
 
             Environment:
               INGOT_HOME     Cache directory (default ~/.ingot)
+              INGOT_JOBS     Concurrent git operations per host (default 8; 1 is sequential)
               INGOT_MAVEN_REPO
                              Local Maven repository ide sync reads passthrough artifacts
                              from (default ~/.m2/repository)
@@ -167,7 +169,7 @@ public final class Main {
         Path home = configured != null && !configured.isBlank() ? Path.of(configured)
                 : Path.of(System.getProperty("user.home"), ".ingot");
         GitSource source = new GitSource(home.toAbsolutePath(), git, w -> err.println("warning: " + w));
-        return new Workspace(dir, options.contains("--verify") ? source.verifying() : source);
+        return new Workspace(dir, options.contains("--verify") ? source.verifying() : source, Parallel.fromEnvironment(env));
     }
 
     private int init(Path dir, Set<String> options) {
