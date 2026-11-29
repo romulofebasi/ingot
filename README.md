@@ -1,6 +1,16 @@
-# Ingot
+<p align="center">
+  <img src="docs/assets/brand/seal.svg" width="104" alt="Ingot seal">
+</p>
 
-**Git-native dependencies for the JVM. Drop-in for Gradle and Maven.**
+<h1 align="center">Ingot</h1>
+
+<p align="center"><strong>Git-native dependencies for the JVM. Drop-in for Gradle and Maven.</strong></p>
+
+<p align="center">
+  <img src="docs/assets/badges/ingot-git-native.svg" alt="ingot: git-native">
+  <img src="https://img.shields.io/badge/status-pre--release-9E3F1C?labelColor=1a1712" alt="status: pre-release">
+  <img src="https://img.shields.io/badge/java-25-E8794A?labelColor=1a1712" alt="java: 25">
+</p>
 
 Point at a repository, pin a tag, build. Private repositories work with the git
 credentials you already have: no `settings.xml` tokens, no package registry, no
@@ -33,9 +43,9 @@ billing
 └── github.com/acme/internal-sdk 2.1.0 (0c4e88a)
 ```
 
-> Status: pre-release, private. The core resolver and CLI are under active development
-> in milestone [v0.2.0](https://github.com/romulofebasi/ingot/milestone/1). Nothing here is
-> published yet. See the [roadmap](ROADMAP.md).
+> Status: pre-release, private. The core resolver and CLI of milestone
+> [v0.2.0](https://github.com/romulofebasi/ingot/milestone/1) are merged; v0.3.0 brings the
+> Gradle plugin, benchmarks and performance work. Nothing is published yet. See the [roadmap](ROADMAP.md).
 
 ## Why
 
@@ -79,6 +89,23 @@ flowchart LR
    [`ingot.model/1`](docs/model.md) instead of resolving on its own.
 
 The full design, with diagrams, is in [docs/architecture.md](docs/architecture.md).
+
+## The hallmark
+
+Real ingots are stamped with what makes them trustworthy: purity, weight, serial. Every
+package in `ingot.lock` carries the same kind of stamp.
+
+<p align="center">
+  <img src="docs/assets/brand/hallmark-copper.svg" width="440" alt="Ingot hallmark: tag 1.4.2, commit a91f3c0, sha256 41d79b">
+</p>
+
+| Stamp | Lock field | What it protects against |
+| :-- | :-- | :-- |
+| Tag | `version`, `tag` | Ambiguity: the version is the tag a maintainer published |
+| Commit | `commit` | A moved tag: resolution fails and names both commits |
+| SHA-256 | `hash` | A rewritten history or a tampered cache: the content itself is checked |
+
+See [docs/lockfile.md](docs/lockfile.md) for the exact rules.
 
 ## Use it with your build
 
@@ -125,6 +152,35 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 
 Add `--locked` to fail instead of changing the lock, and `--json` for machine output.
 
+## Badges for your repository
+
+Show that a library can be consumed from git, or that a build is pinned by Ingot.
+The SVGs live in [`docs/assets/badges/`](docs/assets/badges); the shields.io versions
+work anywhere, today, with no Febasi service involved.
+
+<p>
+  <img src="docs/assets/badges/ingot-package.svg" alt="ingot: package">&nbsp;
+  <img src="docs/assets/badges/ingot-pinned.svg" alt="ingot: pinned">&nbsp;
+  <img src="docs/assets/badges/ingot-git-native.svg" alt="ingot: git-native">&nbsp;&nbsp;
+  <img src="docs/assets/badges/ingot-package-hallmark-dark.svg" alt="Ingot package hallmark">
+</p>
+
+- `package`: your library has an `ingot.toml` and semver tags.
+- `pinned`: your build verifies an `ingot.lock`.
+- `git-native`: anything that uses Ingot.
+- The hallmark style (dark and light) is a larger stamp for a project page; copy it from
+  `docs/assets/badges/`.
+
+```markdown
+[![ingot: package](https://img.shields.io/badge/ingot-package-E8794A?labelColor=1a1712)](https://github.com/romulofebasi/ingot)
+[![ingot: pinned](https://img.shields.io/badge/ingot-pinned-E8794A?labelColor=1a1712)](https://github.com/romulofebasi/ingot)
+[![ingot: git-native](https://img.shields.io/badge/ingot-git--native-E8794A?labelColor=1a1712)](https://github.com/romulofebasi/ingot)
+```
+
+A hosted endpoint on febasi.com.br with the Ingot mark inside the badge and version
+badges is planned ([ING-36](https://github.com/romulofebasi/ingot/issues/38)). The brand
+rules are in [docs/brand.md](docs/brand.md).
+
 ## Documentation
 
 - [Architecture](docs/architecture.md): components, resolution, caches, trust boundaries
@@ -135,6 +191,7 @@ Add `--locked` to fail instead of changing the lock, and `--json` for machine ou
 - [Security model](docs/security.md)
 - [Comparison with existing tools](docs/comparison.md)
 - [Architecture decision records](docs/adr/index.md)
+- [Brand and badges](docs/brand.md)
 
 ## Building from source
 
@@ -150,5 +207,13 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and conventions.
 
 ## License
 
-Not decided yet. The repository is private until the license and the public
-organization are settled ([ING-18](https://github.com/romulofebasi/ingot/issues/18)).
+Not decided yet. The repository stays private until the license is chosen and it moves
+to the Febasi GitHub organization ([ING-18](https://github.com/romulofebasi/ingot/issues/18)).
+
+---
+
+<p align="center">
+  <img src="docs/assets/brand/assay-stamp-copper.svg" width="120" alt="Ingot assay stamp: cast from git, pinned by tag, sealed by hash">
+  <br>
+  <sub>Cast from git. Pinned by tag. Sealed by hash. A <a href="https://febasi.com.br">Febasi</a> Labs project.</sub>
+</p>
