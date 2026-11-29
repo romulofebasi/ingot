@@ -1,0 +1,3 @@
+br.com.febasi.ingot.maven.IngotLifecycleParticipant
+br.com.febasi.ingot.maven.IngotReactor
+br.com.febasi.ingot.maven.IngotWorkspaceReader

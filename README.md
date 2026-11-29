@@ -134,16 +134,36 @@ Each git package becomes a project `:ingot:<name>` whose sources are the read-on
 the Ingot cache, so your IDE shows it as a module you can navigate and debug. The Gradle
 daemon needs JDK 25. Details: [docs/gradle-plugin.md](docs/gradle-plugin.md).
 
-Maven (v0.5.0, planned):
+Maven 3.9 or newer, with a core extension:
 
 ```xml
-<!-- .mvn/extensions.xml (v0.5.0) -->
-<extension>
-  <groupId>br.com.febasi.ingot</groupId>
-  <artifactId>ingot-maven-extension</artifactId>
-  <version>0.5.0</version>
-</extension>
+<!-- .mvn/extensions.xml: next to ingot.toml -->
+<extensions>
+  <extension>
+    <groupId>br.com.febasi.ingot</groupId>
+    <artifactId>ingot-maven-extension</artifactId>
+    <version>0.2.0</version>   <!-- ./gradlew :ingot-maven-extension:publishToMavenLocal, until it is published -->
+  </extension>
+</extensions>
 ```
+
+```xml
+<!-- pom.xml -->
+<dependency>
+  <groupId>github.com.acme</groupId>
+  <artifactId>money-java</artifactId>
+  <version>1.4.2</version>
+</dependency>
+```
+
+```console
+$ mvn verify                      # writes ingot.lock when the resolution changed
+$ mvn verify -Dingot.locked=true  # in CI
+```
+
+Each git package becomes a reactor module under `.ingot/maven/` whose sources are the
+read-only tree in the Ingot cache. Maven runs on JDK 25. Details:
+[docs/maven-extension.md](docs/maven-extension.md).
 
 Any existing Gradle or Maven library becomes an Ingot package by adding an `ingot.toml`
 at its root. The standard `src/main/java` layout is the Ingot layout.
@@ -222,6 +242,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [Lockfile](docs/lockfile.md): format and verification rules
 - [`ingot.model/1`](docs/model.md): the integration contract
 - [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
+- [Maven core extension](docs/maven-extension.md): setup, coordinates, locked mode, IDE check
 - [IDE integration](docs/ide-integration.md)
 - [Security model](docs/security.md)
 - [Comparison with existing tools](docs/comparison.md)

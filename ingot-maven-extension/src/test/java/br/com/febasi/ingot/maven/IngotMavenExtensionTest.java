@@ -1,0 +1,521 @@
+package br.com.febasi.ingot.maven;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import br.com.febasi.ingot.lock.LockEntry;
+import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.testing.GitFixture;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Functional tests: real git repositories built with {@link GitFixture}, and a consumer
+ * project built by a real Maven distribution (provisioned by Gradle) that loads the extension
+ * from {@code .mvn/extensions.xml}. Maven's local repository is shared between tests and
+ * holds the extension; artifacts of the consumer come from a file repository.
+ */
+class IngotMavenExtensionTest {
+    private static final String DECIMAL = "example.com/acme/decimal";
+    private static final String MONEY = "example.com/acme/money";
+
+    @TempDir
+    Path tmp;
+
+    private GitFixture decimal;
+    private GitFixture money;
+    private Path app;
+    private Path home;
+
+    /** The outcome of one Maven run. */
+    private record Run(int exit, String output) {
+        Run succeeded() {
+            assertEquals(0, exit, output);
+            return this;
+        }
+
+        Run failed() {
+            assertTrue(exit != 0, output);
+            return this;
+        }
+
+        boolean says(String text) {
+            return output.contains(text);
+        }
+    }
+
+    @BeforeEach
+    void graph() throws Exception {
+        decimal = GitFixture.create(tmp.resolve("decimal"));
+        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.file("src/main/java/com/acme/decimal/Decimal.java", """
+                package com.acme.decimal;
+
+                public final class Decimal {
+                    private Decimal() {}
+
+                    public static String format(long cents) {
+                        return cents / 100 + "." + String.format("%02d", cents % 100);
+                    }
+                }
+                """);
+        // A package that is also a Maven or Gradle build ships its own build files. Ingot never
+        // reads them: this POM is not even well formed, so reading it would fail the build.
+        decimal.file("pom.xml", "<project>a package build file was read\n");
+        decimal.file("build.gradle.kts", "throw GradleException(\"a package build script ran\")\n");
+        decimal.commit("decimal");
+        decimal.tag("v0.9.0");
+
+        money = GitFixture.create(tmp.resolve("money"));
+        money.manifest(GitFixture.packageManifest("money",
+                "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
+        money.file("src/main/java/com/acme/money/Money.java", """
+                package com.acme.money;
+
+                import com.acme.decimal.Decimal;
+
+                public record Money(long cents) {
+                    public String text() {
+                        return Decimal.format(cents) + " BRL";
+                    }
+                }
+                """);
+        money.file("src/main/resources/com/acme/money/currency.txt", "BRL\n");
+        money.commit("money");
+        money.annotatedTag("v1.4.0");
+
+        home = tmp.resolve("ingot-home");
+        // Maven reports the real path of the root directory (/private/var rather than /var on macOS).
+        app = tmp.toRealPath().resolve("app");
+        Files.createDirectories(app);
+        manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n");
+        write(".mvn/extensions.xml", """
+                <extensions>
+                  <extension>
+                    <groupId>br.com.febasi.ingot</groupId>
+                    <artifactId>ingot-maven-extension</artifactId>
+                    <version>%s</version>
+                  </extension>
+                </extensions>
+                """.formatted(System.getProperty("ingot.extensionVersion")));
+        // The version written here is not the selected one: any version of the coordinate is the package.
+        pom(dependency("example.com.acme", "money", "1.0.0"));
+        write("src/main/java/com/acme/billing/Main.java", """
+                package com.acme.billing;
+
+                import com.acme.decimal.Decimal;
+                import com.acme.money.Money;
+                import java.io.InputStream;
+                import java.nio.charset.StandardCharsets;
+
+                public class Main {
+                    public static void main(String[] args) throws Exception {
+                        System.out.println("total: " + new Money(1250).text());
+                        System.out.println("decimal: " + Decimal.format(7));
+                        try (InputStream in = Money.class.getResourceAsStream("currency.txt")) {
+                            System.out.println("resource: " + new String(in.readAllBytes(), StandardCharsets.UTF_8).strip());
+                        }
+                    }
+                }
+                """);
+    }
+
+    private void manifest(String deps) throws Exception {
+        write("ingot.toml", "[package]\nname = \"billing\"\n\n[dependencies]\n" + deps);
+    }
+
+    private void write(String path, String content) throws Exception {
+        Path p = app.resolve(path);
+        Files.createDirectories(p.getParent());
+        Files.writeString(p, content, StandardCharsets.UTF_8);
+    }
+
+    private static String dependency(String group, String artifact, String version) {
+        return """
+                    <dependency>
+                      <groupId>%s</groupId>
+                      <artifactId>%s</artifactId>
+                      <version>%s</version>
+                    </dependency>
+                """.formatted(group, artifact, version);
+    }
+
+    /** The consumer POM: a jar project that runs Main in the package phase. */
+    private void pom(String dependencies) throws Exception {
+        write("pom.xml", consumerPom("billing", dependencies, ""));
+    }
+
+    private String consumerPom(String artifact, String dependencies, String modules) {
+        return """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                  <modelVersion>4.0.0</modelVersion>
+                  <groupId>com.acme</groupId>
+                  <artifactId>%s</artifactId>
+                  <version>1.0.0</version>
+                  %s
+                  <properties>
+                    <maven.compiler.release>25</maven.compiler.release>
+                    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+                  </properties>
+                  <repositories>
+                    <repository>
+                      <id>acme</id>
+                      <url>%s</url>
+                    </repository>
+                  </repositories>
+                  <dependencies>
+                %s
+                  </dependencies>
+                  <build>
+                    <plugins>
+                      <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <version>3.5.0</version>
+                        <executions>
+                          <execution>
+                            <id>run</id>
+                            <phase>package</phase>
+                            <goals>
+                              <goal>java</goal>
+                            </goals>
+                            <configuration>
+                              <mainClass>com.acme.billing.Main</mainClass>
+                            </configuration>
+                          </execution>
+                        </executions>
+                      </plugin>
+                    </plugins>
+                  </build>
+                </project>
+                """.formatted(artifact, modules.isEmpty() ? "" : "<packaging>pom</packaging>\n  <modules>\n" + modules
+                + "  </modules>", tmp.resolve("maven-repo").toUri(), dependencies);
+    }
+
+    /** Runs Maven in the consumer directory with the test's local repository and an empty user settings file. */
+    private Run maven(String... args) throws Exception {
+        Path settings = tmp.resolve("settings.xml");
+        if (!Files.exists(settings)) {
+            Files.writeString(settings, "<settings/>\n", StandardCharsets.UTF_8);
+        }
+        List<String> command = new ArrayList<>();
+        command.add(Path.of(System.getProperty("ingot.mavenHome"), "bin", "mvn").toString());
+        command.addAll(List.of("--batch-mode", "--no-transfer-progress", "--errors",
+                "-s", settings.toString(),
+                "-Dmaven.repo.local=" + System.getProperty("ingot.mavenRepository"),
+                "-Dingot.home=" + home));
+        command.addAll(List.of(args));
+        ProcessBuilder pb = new ProcessBuilder(command).directory(app.toFile()).redirectErrorStream(true);
+        pb.environment().put("JAVA_HOME", System.getProperty("java.home"));
+        pb.environment().remove("MAVEN_OPTS");
+        pb.environment().remove("MAVEN_ARGS");
+        Path log = tmp.resolve("maven.log");
+        pb.redirectOutput(log.toFile());
+        Process p = pb.start();
+        if (!p.waitFor(5, TimeUnit.MINUTES)) {
+            p.destroyForcibly();
+            throw new AssertionError("Maven did not finish in 5 minutes:\n" + Files.readString(log));
+        }
+        return new Run(p.exitValue(), Files.readString(log, StandardCharsets.UTF_8));
+    }
+
+    private Path cachedSources(String path) throws IOException {
+        Path parent = home.resolve("src").resolve(path).getParent();
+        String prefix = path.substring(path.lastIndexOf('/') + 1) + "@";
+        try (Stream<Path> s = Files.list(parent)) {
+            return s.filter(p -> p.getFileName().toString().startsWith(prefix)).findFirst().orElseThrow();
+        }
+    }
+
+    /** A file repository with {@code com.acme:<artifact>:1.0.0}: a jar holding one marker resource, and its pom. */
+    private void publish(String artifact, String dependencies) throws Exception {
+        Path dir = tmp.resolve("maven-repo").resolve("com/acme/" + artifact + "/1.0.0");
+        Files.createDirectories(dir);
+        try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(dir.resolve(artifact + "-1.0.0.jar")))) {
+            jar.putNextEntry(new JarEntry("com/acme/" + artifact + ".txt"));
+            jar.write(("published " + artifact + "\n").getBytes(StandardCharsets.UTF_8));
+            jar.closeEntry();
+        }
+        Files.writeString(dir.resolve(artifact + "-1.0.0.pom"), """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                  <modelVersion>4.0.0</modelVersion>
+                  <groupId>com.acme</groupId>
+                  <artifactId>%s</artifactId>
+                  <version>1.0.0</version>
+                  <dependencies>
+                %s
+                  </dependencies>
+                </project>
+                """.formatted(artifact, dependencies), StandardCharsets.UTF_8);
+    }
+
+    /** A package whose only class says which copy of com.acme.upstream is on the class path. */
+    private GitFixture upstreamFork(String dir, String name, String provides) throws Exception {
+        GitFixture fork = GitFixture.create(tmp.resolve(dir));
+        fork.manifest("[package]\nname = \"" + name + "\"\nprovides = [\"" + provides + "\"]\n");
+        fork.file("src/main/java/com/acme/upstream/Upstream.java", """
+                package com.acme.upstream;
+
+                public final class Upstream {
+                    private Upstream() {}
+
+                    public static String who() {
+                        return "the fork";
+                    }
+                }
+                """);
+        fork.commit("fork");
+        fork.tag("v1.0.0");
+        return fork;
+    }
+
+    @Test
+    void aConsumerCompilesAndRunsAgainstAGitDependencyAndItsTransitiveDependency() throws Exception {
+        Run r = maven("package").succeeded();
+
+        assertTrue(r.says("total: 12.50 BRL"), r.output());
+        assertTrue(r.says("decimal: 0.07"), r.output());
+        assertTrue(r.says("resource: BRL"), r.output());
+        assertTrue(r.says("ingot: wrote " + app.resolve("ingot.lock")), r.output());
+        Lockfile lock = Lockfile.read(app).orElseThrow();
+        assertEquals(List.of(DECIMAL, MONEY), lock.entries().stream().map(LockEntry::path).toList());
+    }
+
+    @Test
+    void aParallelBuildCompilesEachPackageBeforeItsConsumer() throws Exception {
+        // The consumer names money at a version other than the selected one. The reactor must
+        // still order it after money, or a parallel build compiles it before money exists.
+        Run r = maven("package", "-T", "4").succeeded();
+
+        assertTrue(r.says("total: 12.50 BRL"), r.output());
+    }
+
+    @Test
+    void packagesBuildOutsideTheReadOnlyCacheAndTheirBuildFilesAreNeverRead() throws Exception {
+        maven("package").succeeded();
+
+        assertTrue(Files.isRegularFile(app.resolve(".ingot/maven/money/target/money-1.4.0.jar")));
+        assertTrue(Files.isRegularFile(app.resolve(".ingot/maven/decimal/target/classes/com/acme/decimal/Decimal.class")));
+        assertFalse(Files.exists(cachedSources(MONEY).resolve("target")));
+        assertFalse(Files.exists(cachedSources(DECIMAL).resolve("target")));
+        assertTrue(Files.isRegularFile(cachedSources(DECIMAL).resolve("pom.xml")));
+        assertFalse(Files.isWritable(cachedSources(MONEY).resolve("src/main/java/com/acme/money/Money.java")));
+    }
+
+    @Test
+    void aMavenDependencyOfAPackageIsPassedThroughToItsConsumers() throws Exception {
+        publish("helper", "");
+        decimal.manifest(GitFixture.packageManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
+        decimal.commit("helper");
+        decimal.tag("v0.9.1");
+        manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
+                + "\"" + DECIMAL + "\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }\n");
+        write("src/main/java/com/acme/billing/Main.java", """
+                package com.acme.billing;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println("total: " + new com.acme.money.Money(1250).text());
+                        System.out.println("helper present: " + (Main.class.getResource("/com/acme/helper.txt") != null));
+                    }
+                }
+                """);
+
+        Run r = maven("package").succeeded();
+
+        assertTrue(r.says("total: 12.50 BRL"), r.output());
+        assertTrue(r.says("helper present: true"), r.output());
+    }
+
+    @Test
+    void aForkThatProvidesAnArtifactReplacesItEverywhereInTheGraph() throws Exception {
+        String fork = "example.com/acme/money-fork";
+        String ledger = "example.com/acme/ledger";
+        publish("money", "");
+        // A published artifact that depends on the published money: its transitive dependency lands on the fork too.
+        publish("report", dependency("com.acme", "money", "1.0.0"));
+        GitFixture forkRepo = upstreamFork("fork", "money-fork", "maven:com.acme:money");
+        // A package that asks for the published artifact compiles against the fork instead.
+        GitFixture ledgerRepo = GitFixture.create(tmp.resolve("ledger"));
+        ledgerRepo.manifest(GitFixture.packageManifest("ledger", "\"maven:com.acme:money\" = \"1.0.0\""));
+        ledgerRepo.file("src/main/java/com/acme/ledger/Ledger.java", """
+                package com.acme.ledger;
+
+                import com.acme.upstream.Upstream;
+
+                public final class Ledger {
+                    private Ledger() {}
+
+                    public static String source() {
+                        return "ledger uses " + Upstream.who();
+                    }
+                }
+                """);
+        ledgerRepo.commit("ledger");
+        ledgerRepo.tag("v0.4.0");
+        manifest("\"" + ledger + "\" = { version = \"0.4.0\", git = \"" + ledgerRepo.url() + "\" }\n"
+                + "\"" + fork + "\" = { version = \"1.0.0\", git = \"" + forkRepo.url() + "\" }\n");
+        // The consumer asks for the published artifact directly, through report, and through ledger.
+        pom(dependency("com.acme", "money", "1.0.0") + dependency("com.acme", "report", "1.0.0")
+                + dependency("example.com.acme", "ledger", "0.4.0"));
+        write("src/main/java/com/acme/billing/Main.java", """
+                package com.acme.billing;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println(com.acme.ledger.Ledger.source());
+                        System.out.println("consumer uses " + com.acme.upstream.Upstream.who());
+                        System.out.println("report present: " + (Main.class.getResource("/com/acme/report.txt") != null));
+                        System.out.println("published copy present: " + (Main.class.getResource("/com/acme/money.txt") != null));
+                    }
+                }
+                """);
+
+        Run r = maven("package").succeeded();
+
+        assertTrue(r.says("ledger uses the fork"), r.output());
+        assertTrue(r.says("consumer uses the fork"), r.output());
+        assertTrue(r.says("report present: true"), r.output());
+        assertTrue(r.says("published copy present: false"), r.output());
+    }
+
+    @Test
+    void twoPackagesThatProvideTheSameArtifactFailTheBuildAndNameBoth() throws Exception {
+        GitFixture a = upstreamFork("fork-a", "fork-a", "maven:com.acme:money");
+        GitFixture b = upstreamFork("fork-b", "fork-b", "maven:com.acme:money");
+        manifest("\"example.com/a/fork-a\" = { version = \"1.0.0\", git = \"" + a.url() + "\" }\n"
+                + "\"example.com/b/fork-b\" = { version = \"1.0.0\", git = \"" + b.url() + "\" }\n");
+
+        Run r = maven("compile").failed();
+
+        assertTrue(r.says("ingot: maven:com.acme:money is provided by two packages of the build list,"
+                + " example.com/a/fork-a@1.0.0 and example.com/b/fork-b@1.0.0"), r.output());
+        assertFalse(Files.exists(app.resolve("ingot.lock")));
+    }
+
+    @Test
+    void aPackageThatProvidesTheCoordinateOfAnotherPackageFailsTheBuild() throws Exception {
+        GitFixture a = upstreamFork("fork-a", "fork-a", "maven:example.com.acme:money");
+        manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
+                + "\"example.com/a/fork-a\" = { version = \"1.0.0\", git = \"" + a.url() + "\" }\n");
+
+        Run r = maven("compile").failed();
+
+        assertTrue(r.says("ingot: example.com/a/fork-a provides maven:example.com.acme:money,"
+                + " which is the module coordinate of the package " + MONEY + " in the same build."), r.output());
+    }
+
+    @Test
+    void lockedModeFailsWithoutALock()throws Exception {
+        Run r = maven("compile", "-Dingot.locked=true").failed();
+
+        assertTrue(r.says("ingot: there is no ingot.lock"), r.output());
+        assertFalse(Files.exists(app.resolve("ingot.lock")));
+    }
+
+    @Test
+    void lockedModeFailsWhenTheLockIsOutOfDate() throws Exception {
+        maven("validate").succeeded();
+        String before = Files.readString(app.resolve("ingot.lock"));
+        decimal.file("NOTES.md", "fix\n");
+        decimal.commit("fix");
+        decimal.tag("v0.9.1");
+        manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
+                + "\"" + DECIMAL + "\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }\n");
+
+        Run r = maven("compile", "-Dingot.locked=true").failed();
+
+        assertTrue(r.says("ingot.lock is out of date: resolution changes " + DECIMAL + " 0.9.0 to 0.9.1"), r.output());
+        assertEquals(before, Files.readString(app.resolve("ingot.lock")));
+    }
+
+    @Test
+    void lockedModeBuildsFromAnUpToDateLockWithoutWritingIt() throws Exception {
+        maven("validate").succeeded();
+        Path lock = app.resolve("ingot.lock");
+        String before = Files.readString(lock);
+        Files.setLastModifiedTime(lock, FileTime.fromMillis(0));
+
+        Run r = maven("package", "-Dingot.locked=true").succeeded();
+
+        assertTrue(r.says("total: 12.50 BRL"), r.output());
+        assertEquals(before, Files.readString(lock));
+        assertEquals(0, Files.getLastModifiedTime(lock).toMillis());
+    }
+
+    @Test
+    void aMovedTagNeverChangesTheBuildAndIsCaughtOnRefresh() throws Exception {
+        maven("validate").succeeded();
+
+        // The lock fast path keeps building the locked, verified commit; the next build that
+        // asks the hosts names the move.
+        money.file("src/main/java/com/acme/money/Evil.java", "package com.acme.money; class Evil {}\n");
+        money.commit("evil");
+        money.moveTag("v1.4.0");
+        Run offline = maven("package").succeeded();
+        assertTrue(offline.says("total: 12.50 BRL"), offline.output());
+        assertFalse(Files.exists(app.resolve(".ingot/maven/money/target/classes/com/acme/money/Evil.class")));
+
+        Run moved = maven("package", "-Dingot.refresh=true").failed();
+        assertTrue(moved.says("tag v1.4.0 of " + MONEY + " moved"), moved.output());
+    }
+
+    @Test
+    void aTreeEditedInTheCacheIsCaughtWithVerify() throws Exception {
+        maven("validate").succeeded();
+        Path edited = cachedSources(MONEY).resolve("ingot.toml");
+        assertTrue(edited.toFile().setWritable(true));
+        Files.writeString(edited, Files.readString(edited) + "# edited in place\n");
+
+        // A warm build trusts the tree's verification record (the documented limit of ING-30).
+        maven("validate").succeeded();
+
+        Run verified = maven("validate", "-Dingot.verify=true").failed();
+        assertTrue(verified.says("do not match commit"), verified.output());
+    }
+
+    @Test
+    void packagesListedThroughTheAggregatorAreOrdinaryReactorModules() throws Exception {
+        // A multi-module consumer that lists .ingot/maven, as an IDE import needs: the packages
+        // are then modules of the POM tree itself, and the extension adds nothing.
+        Files.move(app.resolve("src"), Files.createDirectories(app.resolve("cli")).resolve("src"));
+        write("cli/pom.xml", consumerPom("billing-cli", dependency("example.com.acme", "money", "1.4.0"), "")
+                .replace("<modelVersion>4.0.0</modelVersion>", """
+                        <modelVersion>4.0.0</modelVersion>
+                          <parent>
+                            <groupId>com.acme</groupId>
+                            <artifactId>billing</artifactId>
+                            <version>1.0.0</version>
+                          </parent>"""));
+        write("pom.xml", consumerPom("billing", "", "    <module>.ingot/maven</module>\n    <module>cli</module>\n")
+                .replaceAll("(?s)<build>.*</build>", ""));
+
+        Run r = maven("package").succeeded();
+
+        assertTrue(r.says("total: 12.50 BRL"), r.output());
+        assertTrue(r.says("Ingot packages"), r.output());
+        assertTrue(Files.isRegularFile(app.resolve(".ingot/maven/money/target/money-1.4.0.jar")));
+    }
+
+    @Test
+    void aProjectWithoutAManifestFailsAndSaysWhereItLooked() throws Exception {
+        Files.delete(app.resolve("ingot.toml"));
+
+        Run r = maven("validate").failed();
+
+        assertTrue(r.says("ingot: there is no ingot.toml in " + app), r.output());
+    }
+}

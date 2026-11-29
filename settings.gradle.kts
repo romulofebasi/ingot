@@ -8,3 +8,4 @@ rootProject.name = "ingot"
 include("ingot-core", "ingot-cli")
 include("ingot-gradle-plugin")
 include("ingot-lsp")
+include("ingot-maven-extension")

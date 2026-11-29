@@ -1,0 +1,162 @@
+package br.com.febasi.ingot.maven;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.Map;
+
+/**
+ * Writes the POMs the extension owns under {@code .ingot/maven}: one module per package, an
+ * aggregator that lists them, and relocation POMs that point a provided artifact at the
+ * package that replaces it. A package's own build files are never read: the module's base
+ * directory is under {@code .ingot/maven}, and only its source roots point into the
+ * read-only cache.
+ */
+final class SyntheticPoms {
+    /** Coordinates of the aggregator POM that lists every package module. */
+    static final String AGGREGATOR_GROUP = "ingot";
+    static final String AGGREGATOR_ARTIFACT = "ingot-packages";
+    static final String AGGREGATOR_VERSION = "0";
+
+    private static final String HEADER = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!-- Written by the Ingot Maven extension from ingot.lock. Do not edit: every build rewrites it. -->
+            <project xmlns="http://maven.apache.org/POM/4.0.0"
+                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+            """;
+
+    private SyntheticPoms() {}
+
+    /** Writes every module POM and the aggregator; returns the module POM of each package path. */
+    static Map<String, Path> write(IngotReactor reactor) {
+        Path dir = reactor.modulesDirectory();
+        Map<String, String> names = reactor.moduleNames();
+        Map<String, Path> poms = new java.util.LinkedHashMap<>();
+        StringBuilder modules = new StringBuilder();
+        for (IngotReactor.Package p : reactor.packages()) {
+            Path pom = dir.resolve(names.get(p.path())).resolve("pom.xml");
+            write(pom, module(reactor, p));
+            poms.put(p.path(), pom);
+            modules.append("    <module>").append(xml(names.get(p.path()))).append("</module>\n");
+        }
+        write(dir.resolve("pom.xml"), HEADER
+                + coordinates(AGGREGATOR_GROUP, AGGREGATOR_ARTIFACT, AGGREGATOR_VERSION)
+                + "  <packaging>pom</packaging>\n"
+                + "  <name>Ingot packages</name>\n"
+                + skipPublishing()
+                + "  <modules>\n" + modules + "  </modules>\n"
+                + "</project>\n");
+        return poms;
+    }
+
+    private static String module(IngotReactor reactor, IngotReactor.Package p) {
+        StringBuilder deps = new StringBuilder();
+        for (String path : p.dependencies()) {
+            IngotReactor.Package d = reactor.byPath(path).orElseThrow();
+            deps.append(dependency(d.groupId(), d.artifactId(), d.version()));
+        }
+        for (String maven : p.maven()) {
+            String[] f = maven.split(":", 3);
+            String coordinate = f[0] + ":" + f[1];
+            // An artifact a package of the build list provides is replaced by that package.
+            var provider = reactor.providerOf(coordinate);
+            if (provider.isPresent()) {
+                IngotReactor.Package d = provider.get();
+                deps.append(dependency(d.groupId(), d.artifactId(), d.version()));
+            } else {
+                deps.append(dependency(f[0], f[1], f[2]));
+            }
+        }
+        Path src = p.directory();
+        return HEADER
+                + coordinates(p.groupId(), p.artifactId(), p.version())
+                + "  <packaging>jar</packaging>\n"
+                + "  <name>" + xml(p.path()) + "</name>\n"
+                + "  <description>" + xml(p.path() + " " + p.version() + " (" + abbreviate(p.commit())
+                        + "), from git by Ingot") + "</description>\n"
+                + "  <properties>\n"
+                + "    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>\n"
+                + "    <maven.compiler.release>" + xml(p.java()) + "</maven.compiler.release>\n"
+                + "    <maven.install.skip>true</maven.install.skip>\n"
+                + "    <maven.deploy.skip>true</maven.deploy.skip>\n"
+                + "  </properties>\n"
+                + (deps.isEmpty() ? "" : "  <dependencies>\n" + deps + "  </dependencies>\n")
+                + "  <build>\n"
+                + "    <sourceDirectory>" + xml(src.resolve("src/main/java").toString()) + "</sourceDirectory>\n"
+                + "    <resources>\n"
+                + "      <resource>\n"
+                + "        <directory>" + xml(src.resolve("src/main/resources").toString()) + "</directory>\n"
+                + "      </resource>\n"
+                + "    </resources>\n"
+                + "  </build>\n"
+                + "</project>\n";
+    }
+
+    /** A POM for {@code group:artifact:version} that relocates it to the module of {@code target}. */
+    static Path relocation(IngotReactor reactor, String group, String artifact, String version, IngotReactor.Package target,
+            String reason) {
+        Path pom = reactor.modulesDirectory().resolve(".relocations").resolve(group).resolve(artifact).resolve(version)
+                .resolve(artifact + "-" + version + ".pom");
+        write(pom, HEADER
+                + coordinates(group, artifact, version)
+                + "  <distributionManagement>\n"
+                + "    <relocation>\n"
+                + "      <groupId>" + xml(target.groupId()) + "</groupId>\n"
+                + "      <artifactId>" + xml(target.artifactId()) + "</artifactId>\n"
+                + "      <version>" + xml(target.version()) + "</version>\n"
+                + "      <message>" + xml(reason) + "</message>\n"
+                + "    </relocation>\n"
+                + "  </distributionManagement>\n"
+                + "</project>\n");
+        return pom;
+    }
+
+    private static String coordinates(String group, String artifact, String version) {
+        return "  <groupId>" + xml(group) + "</groupId>\n"
+                + "  <artifactId>" + xml(artifact) + "</artifactId>\n"
+                + "  <version>" + xml(version) + "</version>\n";
+    }
+
+    private static String dependency(String group, String artifact, String version) {
+        return "    <dependency>\n"
+                + "      <groupId>" + xml(group) + "</groupId>\n"
+                + "      <artifactId>" + xml(artifact) + "</artifactId>\n"
+                + "      <version>" + xml(version) + "</version>\n"
+                + "    </dependency>\n";
+    }
+
+    private static String skipPublishing() {
+        return "  <properties>\n"
+                + "    <maven.install.skip>true</maven.install.skip>\n"
+                + "    <maven.deploy.skip>true</maven.deploy.skip>\n"
+                + "  </properties>\n";
+    }
+
+    private static String abbreviate(String commit) {
+        return commit.length() > 12 ? commit.substring(0, 12) : commit;
+    }
+
+    static String xml(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    /** Writes only when the content changed, through a temporary file, so readers never see half a POM. */
+    private static void write(Path file, String content) {
+        try {
+            if (Files.isRegularFile(file) && Files.readString(file, StandardCharsets.UTF_8).equals(content)) {
+                return;
+            }
+            Files.createDirectories(file.getParent());
+            Path tmp = Files.createTempFile(file.getParent(), ".pom", ".tmp");
+            Files.writeString(tmp, content, StandardCharsets.UTF_8);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            throw new UncheckedIOException("ingot: cannot write " + file + ": " + e.getMessage(), e);
+        }
+    }
+}
