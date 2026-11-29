@@ -3,18 +3,22 @@ plugins {
     `java-library`
 }
 
-val javaRelease = providers.gradleProperty("ingot.javaRelease").map(String::toInt)
+// The toolchain is provisioned by Gradle (foojay resolver in settings.gradle.kts), so the
+// build does not depend on which JDK happens to run the Gradle daemon.
+val javaRelease = providers.gradleProperty("ingot.javaRelease").map(String::toInt).get()
 
 repositories {
     mavenCentral()
 }
 
 java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(javaRelease)
+    }
     withSourcesJar()
 }
 
 tasks.withType<JavaCompile>().configureEach {
-    options.release = javaRelease
     options.encoding = "UTF-8"
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
 }
