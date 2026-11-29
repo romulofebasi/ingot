@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.toml.schema.json",
+  "title": "ingot.toml",
+  "description": "The manifest of an Ingot package or application (docs/manifest.md). A package has no version field: its versions are its git tags. Unknown keys are errors.",
+  "x-taplo-info": {
+    "authors": ["Romulo Febasi"],
+    "patterns": ["^(.*(/|\\\\)ingot\\.toml|ingot\\.toml)$"]
+  },
+  "x-taplo": {
+    "initKeys": ["package"],
+    "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md" }
+  },
+  "type": "object",
+  "required": ["package"],
+  "additionalProperties": false,
+  "properties": {
+    "package": { "$ref": "#/$defs/package" },
+    "dependencies": {
+      "$ref": "#/$defs/dependencies",
+      "description": "Dependencies of the package. A key is a package path (`github.com/acme/money-java`) resolved from git, or a Maven coordinate (`maven:group:artifact`) handed to Gradle or Maven.",
+      "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#dependencies-and-dev-dependencies" } }
+    },
+    "dev-dependencies": {
+      "$ref": "#/$defs/dependencies",
+      "description": "Dependencies used to compile and run the package's own tests. They are not inherited by consumers. Keys and values follow the same rules as `[dependencies]`.",
+      "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#dependencies-and-dev-dependencies" } }
+    }
+  },
+  "$defs": {
+    "package": {
+      "description": "The package itself. Only `name` is required.",
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "x-taplo": {
+        "initKeys": ["name"],
+        "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#package" }
+      },
+      "properties": {
+        "name": {
+          "description": "Short name: lowercase letters, digits and `-`, starting with a letter. Used for display and generated project names.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "examples": ["money-java", "billing"]
+        },
+        "module": {
+          "description": "JPMS module name (or `Automatic-Module-Name`): dot-separated Java identifiers.",
+          "type": "string",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*$",
+          "examples": ["com.acme.money"]
+        },
+        "java": {
+          "description": "Java release the package targets, as `javac --release`. Written as a string.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "default": "25",
+          "examples": ["25", "21", "17"]
+        },
+        "description": {
+          "description": "One sentence describing the package.",
+          "type": "string",
+          "examples": ["Money and currency arithmetic."]
+        },
+        "license": {
+          "description": "SPDX license expression.",
+          "type": "string",
+          "examples": ["Apache-2.0", "MIT", "Apache-2.0 OR MIT"]
+        },
+        "provides": {
+          "description": "Maven coordinates (`maven:group:artifact`) this package replaces in a consumer's graph. Use it for a fork or for the source of a published artifact.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/mavenCoordinate" },
+          "examples": [["maven:com.acme:money"]]
+        }
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "propertyNames": {
+        "description": "A package path (a host followed by at least two segments, without `.git`) or a Maven coordinate (`maven:group:artifact`).",
+        "anyOf": [
+          { "$ref": "#/$defs/mavenCoordinate" },
+          { "$ref": "#/$defs/packagePath" }
+        ]
+      },
+      "patternProperties": {
+        "^maven:": { "$ref": "#/$defs/mavenRequirement" }
+      },
+      "additionalProperties": { "$ref": "#/$defs/gitRequirement" },
+      "examples": [
+        {
+          "github.com/acme/decimal-java": "0.9.0",
+          "maven:org.slf4j:slf4j-api": "2.0.16"
+        }
+      ]
+    },
+    "packagePath": {
+      "description": "A package path: a host name containing a dot, then at least two segments of letters, digits, `.`, `_` and `-`. The default git URL is `https://<path>.git`, so the path itself has no `.git` suffix.",
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\\.[A-Za-z0-9._-]*|\\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.\\.[A-Za-z0-9._-]+)(?:/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.\\.[A-Za-z0-9._-]+)){2,}$"
+        },
+        { "not": { "pattern": "\\.git$" } }
+      ],
+      "examples": ["github.com/acme/money-java", "gitlab.com/group/sub/lib", "git.example.com/team/lib"]
+    },
+    "mavenCoordinate": {
+      "description": "A Maven coordinate without a version: `maven:group:artifact`.",
+      "type": "string",
+      "pattern": "^maven:[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$",
+      "examples": ["maven:org.slf4j:slf4j-api", "maven:com.acme:money"]
+    },
+    "semver": {
+      "description": "A semantic version without the `v`: MAJOR.MINOR.PATCH with an optional pre-release and build metadata. The build uses the highest minimum anyone in the graph requires, within the same major. A pre-release is only selected when asked for explicitly.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+      "examples": ["1.4.0", "1.5.0-rc.1"]
+    },
+    "gitRequirement": {
+      "description": "A git package requirement: a minimum version string, or an inline table with exactly one of `version`, `tag` or `rev`, and optionally `git`.",
+      "oneOf": [
+        { "$ref": "#/$defs/semver" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "version": {
+              "$ref": "#/$defs/semver",
+              "description": "Minimum version within its major, written without the `v`."
+            },
+            "tag": {
+              "description": "The same requirement spelled as the tag. The tag must be a semver tag `vMAJOR.MINOR.PATCH`, with an optional pre-release.",
+              "type": "string",
+              "pattern": "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+              "examples": ["v1.4.0", "v1.5.0-rc.1"]
+            },
+            "rev": {
+              "description": "A full lowercase commit id (40 or 64 hex digits). Only allowed in the root manifest, for validating an unreleased change; replace it with a version before release.",
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+              "examples": ["a91f3c0b2d4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a"]
+            },
+            "git": {
+              "description": "Overrides the default `https://<path>.git` URL.",
+              "type": "string",
+              "pattern": "\\S",
+              "examples": ["git@github.com:acme/money-java.git"]
+            }
+          },
+          "oneOf": [
+            { "required": ["version"] },
+            { "required": ["tag"] },
+            { "required": ["rev"] }
+          ],
+          "examples": [
+            { "version": "1.4.0" },
+            { "tag": "v1.4.0" },
+            { "version": "1.4.0", "git": "git@github.com:acme/money-java.git" }
+          ]
+        }
+      ]
+    },
+    "mavenVersion": {
+      "description": "The version handed to Gradle or Maven as written, so a range or a BOM-managed version follows the host tool's rules.",
+      "type": "string",
+      "pattern": "\\S",
+      "examples": ["2.0.16", "[2.0,3.0)"]
+    },
+    "mavenRequirement": {
+      "description": "A published artifact: a version string, or an inline table with `version`.",
+      "oneOf": [
+        { "$ref": "#/$defs/mavenVersion" },
+        {
+          "type": "object",
+          "required": ["version"],
+          "additionalProperties": false,
+          "properties": {
+            "version": { "$ref": "#/$defs/mavenVersion" }
+          },
+          "examples": [{ "version": "5.11.4" }]
+        }
+      ]
+    }
+  }
+}
