@@ -60,3 +60,20 @@ template; the febasi.com.br endpoint renders the same template, so change both t
 Styles: `flat` (20 px, for badge rows) and `hallmark` (28 px plaque, dark and light).
 Regenerate with `python3 scripts/brand/badges.py`, which also prints shields.io URLs
 that embed the mark as a logo.
+
+### Hosted endpoint
+
+The product page is <https://febasi.com.br/products/ingot>. Badges are served at:
+
+| URL | Result |
+| :-- | :-- |
+| `https://febasi.com.br/badges/ingot/<message>.svg` | Flat badge |
+| `https://febasi.com.br/badges/ingot/<message>.svg?style=hallmark` | Hallmark, dark |
+| `https://febasi.com.br/badges/ingot/<message>.svg?style=hallmark&theme=light` | Hallmark, light |
+| `https://febasi.com.br/badges/ingot/<message>.json` | shields.io endpoint JSON |
+
+`<message>` is `package`, `pinned`, `git-native` or a version `vX.Y.Z` (with an optional
+`-alpha.N`, `-beta.N` or `-rc.N`); anything else is a 404 that does not echo the request.
+Responses are cached for a week with an ETag. The endpoint is a TypeScript port of
+`badges.py` in febasi-web-lp; its `pnpm verify:badges` check fails unless the nine SVGs
+here are byte-identical, so a template change lands in both repositories together.

@@ -160,8 +160,9 @@ Add `--locked` to fail instead of changing the lock, and `--json` for machine ou
 ## Badges for your repository
 
 Show that a library can be consumed from git, or that a build is pinned by Ingot.
-The SVGs live in [`docs/assets/badges/`](docs/assets/badges); the shields.io versions
-work anywhere, today, with no Febasi service involved.
+The badges are served from [febasi.com.br](https://febasi.com.br/products/ingot#ingot-badges)
+with the Ingot mark inside; the same SVGs live in
+[`docs/assets/badges/`](docs/assets/badges) for projects that prefer to vendor them.
 
 <p>
   <img src="docs/assets/badges/ingot-package.svg" alt="ingot: package">&nbsp;
@@ -173,18 +174,20 @@ work anywhere, today, with no Febasi service involved.
 - `package`: your library has an `ingot.toml` and semver tags.
 - `pinned`: your build verifies an `ingot.lock`.
 - `git-native`: anything that uses Ingot.
-- The hallmark style (dark and light) is a larger stamp for a project page; copy it from
-  `docs/assets/badges/`.
+- A version such as `v1.4.2` shows the release a project pins.
 
 ```markdown
-[![ingot: package](https://img.shields.io/badge/ingot-package-E8794A?labelColor=1a1712)](https://github.com/romulofebasi/ingot)
-[![ingot: pinned](https://img.shields.io/badge/ingot-pinned-E8794A?labelColor=1a1712)](https://github.com/romulofebasi/ingot)
-[![ingot: git-native](https://img.shields.io/badge/ingot-git--native-E8794A?labelColor=1a1712)](https://github.com/romulofebasi/ingot)
+[![ingot: package](https://febasi.com.br/badges/ingot/package.svg)](https://febasi.com.br/products/ingot)
+[![ingot: pinned](https://febasi.com.br/badges/ingot/pinned.svg)](https://febasi.com.br/products/ingot)
+[![ingot: git-native](https://febasi.com.br/badges/ingot/git-native.svg)](https://febasi.com.br/products/ingot)
 ```
 
-A hosted endpoint on febasi.com.br with the Ingot mark inside the badge and version
-badges is planned ([ING-36](https://github.com/romulofebasi/ingot/issues/38)). The brand
-rules are in [docs/brand.md](docs/brand.md).
+Add `?style=hallmark` for the larger plaque (`&theme=light` on light pages), or use
+`.json` instead of `.svg` as a [shields.io endpoint](https://shields.io/badges/endpoint-badge)
+to restyle it. Anything outside `package`, `pinned`, `git-native` and a semver version
+returns 404, so a badge can never be made to say something else. Without any Febasi
+service, `python3 scripts/brand/badges.py` prints equivalent shields.io static URLs.
+The brand rules are in [docs/brand.md](docs/brand.md).
 
 ## Documentation
 
@@ -220,5 +223,5 @@ to the Febasi GitHub organization ([ING-18](https://github.com/romulofebasi/ingo
 <p align="center">
   <img src="docs/assets/brand/assay-stamp-copper.svg" width="120" alt="Ingot assay stamp: cast from git, pinned by tag, sealed by hash">
   <br>
-  <sub>Cast from git. Pinned by tag. Sealed by hash. A <a href="https://febasi.com.br">Febasi</a> Labs project.</sub>
+  <sub>Cast from git. Pinned by tag. Sealed by hash. A <a href="https://febasi.com.br/products/ingot">Febasi Labs</a> project.</sub>
 </p>
