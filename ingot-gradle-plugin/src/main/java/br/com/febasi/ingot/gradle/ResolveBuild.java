@@ -3,6 +3,7 @@ package br.com.febasi.ingot.gradle;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.manifest.ManifestParser;
+import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.git.GitRunner;
@@ -48,6 +49,22 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
         Property<String> getBuildRoot();
     }
 
+    /**
+     * The core unifies provides across the build list (one provider per coordinate). The module
+     * coordinates of packages are this plugin's own mapping, so a package that provides the
+     * coordinate of another package is checked here: both substitutions would claim it.
+     */
+    private static void providesNoPackageCoordinate(Resolution resolution) {
+        for (ResolvedPackage owner : resolution.packages()) {
+            String coordinate = IngotBuild.coordinate(owner.path());
+            resolution.providerOf(coordinate).filter(provider -> !provider.equals(owner.path())).ifPresent(provider -> {
+                throw new GradleException("ingot: " + provider + " provides maven:" + coordinate
+                        + ", which is the module coordinate of the package " + owner.path() + " in the same build."
+                        + " Remove maven:" + coordinate + " from the provides of " + provider + ".");
+            });
+        }
+    }
+
     @Override
     public String obtain() {
         Path root = Path.of(getParameters().getRootDirectory().get());
@@ -73,8 +90,10 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                 List<String> maven = p.manifest().mavenDependencies().stream()
                         .map(d -> d.coordinate() + ":" + d.version()).toList();
                 packages.add(new IngotBuild.Package(p.path(), p.manifest().pkg().name(), p.version(), p.commit(),
-                        m.directory().toAbsolutePath().normalize().toString(), p.manifest().pkg().java(), p.dependencies(), maven));
+                        m.directory().toAbsolutePath().normalize().toString(), p.manifest().pkg().java(), p.dependencies(), maven,
+                        p.manifest().pkg().provides()));
             }
+            providesNoPackageCoordinate(r.resolution());
             if (!packages.isEmpty()) {
                 Files.createDirectories(Path.of(getParameters().getBuildRoot().get()));
             }

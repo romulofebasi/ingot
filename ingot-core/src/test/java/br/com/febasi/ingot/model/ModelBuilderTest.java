@@ -74,6 +74,53 @@ class ModelBuilderTest {
     }
 
     @Test
+    void aMavenEntryNamesThePackageThatProvidesItAndValidates() throws Exception {
+        Manifest root = ManifestParser.parse("ingot.toml", """
+                [package]
+                name = "billing"
+                [dependencies]
+                "github.com/acme/money-java" = "1.4.0"
+                "maven:com.acme:money" = "1.2.0"
+                [dev-dependencies]
+                "maven:org.junit.jupiter:junit-jupiter" = "5.11.4"
+                """);
+        Resolution res = new Resolution(root, resolution().packages());
+
+        JsonNode node = new ObjectMapper().readTree(Json.write(ModelBuilder.build(Path.of("/work/billing"), res, Map.of(), Map.of())));
+
+        assertEquals(Set.of(), schema().validate(node));
+        JsonNode maven = node.get("root").get("maven");
+        assertEquals("com.acme:money", maven.get(0).get("coordinate").asText());
+        assertEquals("github.com/acme/money-java", maven.get(0).get("providedBy").asText());
+        assertEquals(true, maven.get(1).get("providedBy").isNull());
+        assertEquals(true, node.get("packages").get(0).get("maven").get(0).get("providedBy").isNull());
+    }
+
+    @Test
+    void schemaAcceptsAMavenEntryWithoutProvidedByFromAnEarlierVersion() throws Exception {
+        JsonNode node = new ObjectMapper().readTree("""
+                {"schema": "ingot.model/1",
+                 "root": {"name": "billing", "module": null, "java": "25", "directory": "/work/billing",
+                          "dependencies": [], "devDependencies": [],
+                          "maven": [{"coordinate": "org.slf4j:slf4j-api", "version": "2.0.16", "scope": "main"}]},
+                 "packages": []}
+                """);
+        assertEquals(Set.of(), schema().validate(node));
+    }
+
+    @Test
+    void schemaRejectsAProvidedByThatIsNotAPackagePath() throws Exception {
+        JsonNode node = new ObjectMapper().readTree("""
+                {"schema": "ingot.model/1",
+                 "root": {"name": "billing", "module": null, "java": "25", "directory": "/work/billing",
+                          "dependencies": [], "devDependencies": [],
+                          "maven": [{"coordinate": "com.acme:money", "version": "1.2.0", "scope": "main", "providedBy": "money"}]},
+                 "packages": []}
+                """);
+        assertEquals(false, schema().validate(node).isEmpty());
+    }
+
+    @Test
     void schemaRejectsAnotherSchemaVersion() throws Exception {
         JsonNode node = new ObjectMapper().readTree("{\"schema\": \"ingot.model/2\", \"root\": {}, \"packages\": []}");
         assertEquals(false, schema().validate(node).isEmpty());

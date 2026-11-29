@@ -220,6 +220,180 @@ class IngotSettingsPluginTest {
         assertTrue(r.getOutput().contains("total: 12.50 BRL"), r.getOutput());
     }
 
+    /** A file repository with {@code com.acme:<artifact>:1.0.0}: a jar holding one marker resource, and its pom. */
+    private Path mavenRepository(String... artifacts) throws Exception {
+        Path repo = tmp.resolve("maven-repo");
+        for (String artifact : artifacts) {
+            Path dir = repo.resolve("com/acme/" + artifact + "/1.0.0");
+            Files.createDirectories(dir);
+            try (java.util.jar.JarOutputStream jar = new java.util.jar.JarOutputStream(
+                    Files.newOutputStream(dir.resolve(artifact + "-1.0.0.jar")))) {
+                jar.putNextEntry(new java.util.jar.JarEntry("com/acme/" + artifact + ".txt"));
+                jar.write(("published " + artifact + "\n").getBytes(StandardCharsets.UTF_8));
+                jar.closeEntry();
+            }
+            Files.writeString(dir.resolve(artifact + "-1.0.0.pom"), """
+                    <project xmlns="http://maven.apache.org/POM/4.0.0">
+                      <modelVersion>4.0.0</modelVersion>
+                      <groupId>com.acme</groupId>
+                      <artifactId>%s</artifactId>
+                      <version>1.0.0</version>
+                    </project>
+                    """.formatted(artifact), StandardCharsets.UTF_8);
+        }
+        return repo;
+    }
+
+    /** Settings with the plugin and a repository every project uses, synthesized ones included. */
+    private void settingsWithRepository(Path repo) throws Exception {
+        write("settings.gradle.kts", """
+                plugins {
+                    id("br.com.febasi.ingot")
+                }
+
+                dependencyResolutionManagement {
+                    repositories {
+                        maven { url = uri("%s") }
+                    }
+                }
+
+                rootProject.name = "billing"
+                """.formatted(repo.toUri()));
+    }
+
+    /** A build script that runs Main and prints the file name of every runtime class path entry. */
+    private void appWithClasspathTask(String dependencies) throws Exception {
+        write("build.gradle.kts", """
+                plugins {
+                    application
+                }
+
+                dependencies {
+                %s
+                }
+
+                application {
+                    mainClass = "com.acme.billing.Main"
+                }
+
+                tasks.register("classpath") {
+                    val cp: FileCollection = configurations.runtimeClasspath.get()
+                    doLast { cp.files.map { it.name }.sorted().forEach { println("cp " + it) } }
+                }
+                """.formatted(dependencies));
+    }
+
+    private static List<String> classpath(BuildResult r) {
+        return r.getOutput().lines().filter(l -> l.startsWith("cp ")).map(l -> l.substring(3)).toList();
+    }
+
+    /** A package whose only class says which copy of com.acme.upstream is on the class path. */
+    private GitFixture upstreamFork(String dir, String name, String provides) throws Exception {
+        GitFixture fork = GitFixture.create(tmp.resolve(dir));
+        fork.manifest("[package]\nname = \"" + name + "\"\nprovides = [\"" + provides + "\"]\n");
+        fork.file("src/main/java/com/acme/upstream/Upstream.java", """
+                package com.acme.upstream;
+
+                public final class Upstream {
+                    private Upstream() {}
+
+                    public static String who() {
+                        return "the fork";
+                    }
+                }
+                """);
+        fork.commit("fork");
+        fork.tag("v1.0.0");
+        return fork;
+    }
+
+    @Test
+    void aMavenDependencyOfAPackageIsPassedThroughToItsConsumers() throws Exception {
+        settingsWithRepository(mavenRepository("helper"));
+        decimal.manifest(GitFixture.packageManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
+        decimal.commit("helper");
+        decimal.tag("v0.9.1");
+        manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
+                + "\"" + DECIMAL + "\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }\n");
+        appWithClasspathTask("    implementation(ingot(\"example.com/acme/money\"))");
+
+        BuildResult r = gradle("classpath").build();
+
+        assertEquals(List.of("decimal-0.9.1.jar", "helper-1.0.0.jar", "money-1.4.0.jar"), classpath(r));
+    }
+
+    @Test
+    void aForkThatProvidesAnArtifactReplacesItEverywhereInTheGraph() throws Exception {
+        String fork = "example.com/acme/money-fork";
+        String ledger = "example.com/acme/ledger";
+        settingsWithRepository(mavenRepository("money"));
+        GitFixture forkRepo = upstreamFork("fork", "money-fork", "maven:com.acme:money");
+        // A package that asks for the published artifact compiles against the fork instead.
+        GitFixture ledgerRepo = GitFixture.create(tmp.resolve("ledger"));
+        ledgerRepo.manifest(GitFixture.packageManifest("ledger", "\"maven:com.acme:money\" = \"1.0.0\""));
+        ledgerRepo.file("src/main/java/com/acme/ledger/Ledger.java", """
+                package com.acme.ledger;
+
+                import com.acme.upstream.Upstream;
+
+                public final class Ledger {
+                    private Ledger() {}
+
+                    public static String source() {
+                        return "ledger uses " + Upstream.who();
+                    }
+                }
+                """);
+        ledgerRepo.commit("ledger");
+        ledgerRepo.tag("v0.4.0");
+        manifest("\"" + ledger + "\" = { version = \"0.4.0\", git = \"" + ledgerRepo.url() + "\" }\n"
+                + "\"" + fork + "\" = { version = \"1.0.0\", git = \"" + forkRepo.url() + "\" }\n");
+        // The consumer asks for the published artifact too, and for nothing from Ingot by path.
+        appWithClasspathTask("    implementation(\"com.acme:money:1.0.0\")\n    implementation(\"example.com.acme:ledger:0.4.0\")");
+        write("src/main/java/com/acme/billing/Main.java", """
+                package com.acme.billing;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println(com.acme.ledger.Ledger.source());
+                        System.out.println("published copy present: " + (Main.class.getResource("/com/acme/money.txt") != null));
+                    }
+                }
+                """);
+
+        BuildResult r = gradle("classpath", "run").build();
+
+        assertEquals(List.of("ledger-0.4.0.jar", "money-fork-1.0.0.jar"), classpath(r));
+        assertTrue(r.getOutput().contains("ledger uses the fork"), r.getOutput());
+        assertTrue(r.getOutput().contains("published copy present: false"), r.getOutput());
+    }
+
+    @Test
+    void twoPackagesThatProvideTheSameArtifactFailTheBuildAndNameBoth() throws Exception {
+        GitFixture a = upstreamFork("fork-a", "fork-a", "maven:com.acme:money");
+        GitFixture b = upstreamFork("fork-b", "fork-b", "maven:com.acme:money");
+        manifest("\"example.com/a/fork-a\" = { version = \"1.0.0\", git = \"" + a.url() + "\" }\n"
+                + "\"example.com/b/fork-b\" = { version = \"1.0.0\", git = \"" + b.url() + "\" }\n");
+
+        BuildResult r = gradle("compileJava").buildAndFail();
+
+        assertTrue(r.getOutput().contains("ingot: maven:com.acme:money is provided by two packages of the build list,"
+                + " example.com/a/fork-a@1.0.0 and example.com/b/fork-b@1.0.0"), r.getOutput());
+        assertFalse(Files.exists(app.resolve("ingot.lock")));
+    }
+
+    @Test
+    void aPackageThatProvidesTheCoordinateOfAnotherPackageFailsTheBuild() throws Exception {
+        GitFixture a = upstreamFork("fork-a", "fork-a", "maven:example.com.acme:money");
+        manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
+                + "\"example.com/a/fork-a\" = { version = \"1.0.0\", git = \"" + a.url() + "\" }\n");
+
+        BuildResult r = gradle("compileJava").buildAndFail();
+
+        assertTrue(r.getOutput().contains("ingot: example.com/a/fork-a provides maven:example.com.acme:money,"
+                + " which is the module coordinate of the package " + MONEY + " in the same build."), r.getOutput());
+    }
+
     @Test
     void theHelperWorksInTheGroovyDsl() throws Exception {
         Files.delete(app.resolve("build.gradle.kts"));

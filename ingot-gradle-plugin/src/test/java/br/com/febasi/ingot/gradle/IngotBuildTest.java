@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 class IngotBuildTest {
     private static IngotBuild.Package pkg(String path, String name, List<String> deps, List<String> maven) {
-        return new IngotBuild.Package(path, name, "1.0.0", "a".repeat(40), "/cache/src/" + path + "@1.0.0", "21", deps, maven);
+        return new IngotBuild.Package(path, name, "1.0.0", "a".repeat(40), "/cache/src/" + path + "@1.0.0", "21", deps, maven, List.of());
     }
 
     @Test
@@ -16,7 +16,8 @@ class IngotBuildTest {
         IngotBuild build = new IngotBuild(List.of(
                 pkg("github.com/acme/money-java", "money-java", List.of("github.com/acme/decimal-java"),
                         List.of("org.slf4j:slf4j-api:[2.0, 3.0)")),
-                pkg("github.com/acme/decimal-java", "decimal-java", List.of(), List.of())));
+                new IngotBuild.Package("github.com/acme/decimal-java", "decimal-java", "0.9.0", "b".repeat(40), "/cache/src/d", "25",
+                        List.of(), List.of(), List.of("com.acme:decimal", "com.acme:decimal-core"))));
 
         IngotBuild decoded = IngotBuild.decode(build.encode());
 
@@ -45,7 +46,7 @@ class IngotBuildTest {
     @Test
     void aValueThatWouldBreakTheEncodingIsRefused() {
         IngotBuild build = new IngotBuild(List.of(new IngotBuild.Package("github.com/a/b", "b", "1.0.0", "c", "/odd\tdir", "25",
-                List.of(), List.of())));
+                List.of(), List.of(), List.of())));
 
         assertThrows(IllegalArgumentException.class, build::encode);
     }

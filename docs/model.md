@@ -24,7 +24,8 @@ from the lock when the locked commit matches. `ingot resolve --json` prints the 
     "dependencies": ["github.com/acme/money-java"],
     "devDependencies": [],
     "maven": [
-      { "coordinate": "com.fasterxml.jackson.core:jackson-databind", "version": "2.18.2", "scope": "main" }
+      { "coordinate": "com.fasterxml.jackson.core:jackson-databind", "version": "2.18.2", "scope": "main", "providedBy": null },
+      { "coordinate": "com.acme:money", "version": "1.2.0", "scope": "main", "providedBy": "github.com/acme/money-java" }
     ]
   },
   "packages": [
@@ -58,5 +59,11 @@ from the lock when the locked commit matches. `ingot resolve --json` prints the 
   `src/main/java`, `src/main/resources`, `src/test/java`, `src/test/resources`.
 - `maven[].scope` is `main` or `test`. Only the root's `test` entries come from
   `[dev-dependencies]`; packages expose only `main`.
+- `maven[].providedBy` is the path of the package in `packages` that replaces the artifact
+  because it lists the coordinate in `provides`, or `null` when the artifact is passed
+  through. A consumer never resolves an entry whose `providedBy` is set; it uses that
+  package instead, so the fork and the published artifact never share a class path. The
+  core guarantees at most one provider per coordinate. Added in 0.3.0: a document from an
+  earlier version has no `providedBy`, which means `null`.
 
 The JSON Schema is [`schemas/ingot.model-1.schema.json`](../schemas/ingot.model-1.schema.json).

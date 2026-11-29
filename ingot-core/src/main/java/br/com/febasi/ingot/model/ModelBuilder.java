@@ -34,8 +34,9 @@ public final class ModelBuilder {
         rootNode.put("directory", rootDir.toAbsolutePath().normalize().toString());
         rootNode.put("dependencies", paths(root.gitDependencies()));
         rootNode.put("devDependencies", paths(root.gitDevDependencies()));
-        List<Object> maven = new ArrayList<>(maven(root.mavenDependencies(), "main"));
-        maven.addAll(maven(root.mavenDevDependencies(), "test"));
+        Map<String, String> providers = res.providers();
+        List<Object> maven = new ArrayList<>(maven(root.mavenDependencies(), "main", providers));
+        maven.addAll(maven(root.mavenDevDependencies(), "test", providers));
         rootNode.put("maven", maven);
 
         List<Object> packages = new ArrayList<>();
@@ -54,7 +55,7 @@ public final class ModelBuilder {
             Path dir = directories.get(p.path());
             n.put("directory", dir == null ? null : dir.toAbsolutePath().normalize().toString());
             n.put("dependencies", p.dependencies());
-            n.put("maven", maven(p.manifest().mavenDependencies(), "main"));
+            n.put("maven", maven(p.manifest().mavenDependencies(), "main", providers));
             n.put("provides", info.provides().stream().map(c -> "maven:" + c).toList());
             packages.add(n);
         }
@@ -70,13 +71,15 @@ public final class ModelBuilder {
         return deps.stream().map(GitDependency::path).sorted().distinct().toList();
     }
 
-    private static List<Object> maven(List<MavenDependency> deps, String scope) {
+    /** Each entry names the package that replaces it ({@code providedBy}), or {@code null} when it is passed through. */
+    private static List<Object> maven(List<MavenDependency> deps, String scope, Map<String, String> providers) {
         List<Object> out = new ArrayList<>();
         for (MavenDependency m : deps) {
             Map<String, Object> n = new LinkedHashMap<>();
             n.put("coordinate", m.coordinate());
             n.put("version", m.version());
             n.put("scope", scope);
+            n.put("providedBy", providers.get(m.coordinate()));
             out.add(n);
         }
         return out;

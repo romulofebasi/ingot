@@ -97,9 +97,58 @@ dependencies {
 ```
 
 Prefer `ingot(...)`; the substitution exists so that coordinates written elsewhere, for
-example by a convention plugin, still land on the source project. Substituting the Maven
-coordinates a package lists in `provides`, and the Maven passthrough rules, are
-[ING-9](https://github.com/romulofebasi/ingot/issues/9).
+example by a convention plugin, still land on the source project.
+
+### Maven dependencies of packages
+
+A package's `maven:` dependencies are added to its project unchanged, as `api`
+dependencies, so its consumers get them transitively. Gradle resolves them with its own
+repositories, mirrors and version conflict rules. A synthesized project has no build
+script, so declare the repositories once in `settings.gradle.kts`, where every project of
+the build uses them:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        mavenCentral()
+    }
+}
+```
+
+The `maven:` entries of the root `ingot.toml` are recorded in the lock and the model but
+are not added to any project: the root is your own build, so declare its Maven
+dependencies in `build.gradle.kts` as usual.
+
+### Forks: `provides`
+
+A package that lists a Maven coordinate in `provides` (see
+[manifest.md](manifest.md#package)) replaces that artifact in every configuration of every
+project, synthesized ones included. A dependency on the coordinate, with any version,
+whether you wrote it, a convention plugin did or another package declared it, resolves to
+the package's project:
+
+```toml
+# ingot.toml of github.com/acme/money-fork
+[package]
+name     = "money-fork"
+provides = ["maven:com.acme:money"]
+```
+
+```kotlin
+dependencies {
+    implementation("com.acme:money:2.3.0")   // resolved to :ingot:money-fork
+}
+```
+
+The class path then holds the fork and never the published `com.acme:money` jar, so the
+two copies of the same classes cannot clash. `gradle dependencyInsight` shows the reason,
+`ingot: github.com/acme/money-fork 1.0.0 provides maven:com.acme:money`.
+
+The build fails, naming the packages involved, when:
+
+- two packages of the build list provide the same coordinate;
+- a package provides a coordinate it also lists in its own `[dependencies]`;
+- a package provides the module coordinate of another package of the build list.
 
 ## Layout
 
@@ -125,7 +174,8 @@ For a build list with `github.com/acme/money-java` and `github.com/acme/decimal-
 - Dependencies between packages come from the resolution graph and are `api`
   dependencies, because a package has no api and implementation split: a consumer that
   depends on `money-java` also compiles against `decimal-java`. `maven:` dependencies of a
-  package are passed to Gradle unchanged, also as `api`.
+  package are passed to Gradle unchanged, also as `api` (see
+  [Maven dependencies of packages](#maven-dependencies-of-packages)).
 - A build script a package ships (`build.gradle.kts`, `build.gradle`) is never evaluated.
   Dependencies cannot run code at build time
   ([architecture.md, Integrity](architecture.md#integrity)). A `gradle.properties` in a
