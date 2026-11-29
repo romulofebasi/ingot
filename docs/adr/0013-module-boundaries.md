@@ -1,0 +1,56 @@
+# ADR 0013: Split modules when a second consumer needs the boundary
+
+## Status
+
+Accepted
+
+## Date
+
+2026-11-29
+
+## Context
+
+Ingot will grow a store, a build engine, a Maven artifact resolver, bridges, an LSP and editor clients. Splitting everything up front creates ceremony; never splitting lets heavy dependencies leak into the JDK-only core.
+
+## Decision
+
+Planned modules, created when the issue that needs them lands:
+
+| Module | Responsibility | Created by |
+| :-- | :-- | :-- |
+| `ingot-core` | Manifest, versions, MVS, lock, model; JDK only | exists |
+| `ingot-git` | Git source and mirrors, split from the core when a second source (vendor, bundle) exists | ING-14 |
+| `ingot-store` | Content-addressed store, links, output cache | ING-31 |
+| `ingot-build` | javac worker, compile avoidance, test launcher | ING-32, ING-16 |
+| `ingot-maven-resolver` | Maven artifacts for standalone mode, via Maven Resolver | ING-34 |
+| `ingot-cli` | The command and its native image | exists |
+| `ingot-gradle-plugin`, `ingot-maven-extension` | Bridges | ING-8, ING-13 |
+| `ingot-lsp`, editor clients | Editing support | ING-12, ING-20 |
+| `ingot-bench` | Benchmarks and comparison harness | ING-24 |
+
+Rules: the core keeps no runtime dependency outside the JDK (ADR-0005); a module with third-party dependencies is never required by the core; bridges depend on the core API or on `ingot.model/1`.
+
+## Consequences
+
+### Positive
+
+- Boundaries follow real needs.
+- Third-party dependencies stay out of host class loaders.
+
+### Negative
+
+- Some moves between modules happen later, with their churn.
+
+### Risks
+
+- A convenient import crosses a boundary. Mitigation: Gradle module dependencies make each boundary explicit.
+
+## Alternatives Considered
+
+- All modules up front: ceremony without consumers.
+- One module: Maven Resolver would leak into the core.
+
+## References
+
+- Tracking: [ING-23](https://github.com/romulofebasi/ingot/issues/25), [ING-31](https://github.com/romulofebasi/ingot/issues/33), [ING-34](https://github.com/romulofebasi/ingot/issues/36)
+- [Architecture](../architecture.md)

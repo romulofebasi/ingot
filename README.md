@@ -101,6 +101,11 @@ plugins { id("br.com.febasi.ingot") version "0.3.0" }
 Any existing Gradle or Maven library becomes an Ingot package by adding an `ingot.toml`
 at its root. The standard `src/main/java` layout is the Ingot layout.
 
+Three modes, chosen per project ([ADR-0009](docs/adr/0009-usage-modes.md)): **bridge**
+(Gradle or Maven compile git packages as source projects), **hybrid** (they consume jars
+Ingot compiled once per machine) and **standalone**, an opt-in `ingot build` with no
+plugins and no build scripts for projects that can drop Gradle or Maven.
+
 ## IDE support
 
 | Editor | How |
