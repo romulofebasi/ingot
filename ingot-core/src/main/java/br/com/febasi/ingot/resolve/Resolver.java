@@ -100,7 +100,7 @@ public final class Resolver {
                 List<Node> nodes = new ArrayList<>(e.getValue().values());
                 Node a = nodes.get(0);
                 Node b = nodes.get(1);
-                throw new IngotException("two major versions of " + e.getKey() + " are required, and the class path can hold only one:\n  "
+                throw new MajorConflictException(e.getKey(), "two major versions of " + e.getKey() + " are required, and the class path can hold only one:\n  "
                         + describe(a) + "\n  " + describe(b)
                         + "\nAlign the requirements on one major, or replace one of them.");
             }
