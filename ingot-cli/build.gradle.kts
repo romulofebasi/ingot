@@ -7,6 +7,7 @@ description = "The ingot command-line interface."
 
 dependencies {
     implementation(project(":ingot-core"))
+    implementation(project(":ingot-lsp"))
     testImplementation(testFixtures(project(":ingot-core")))
 }
 

@@ -1,0 +1,468 @@
+package br.com.febasi.ingot.lsp;
+
+import static br.com.febasi.ingot.lsp.Protocol.list;
+import static br.com.febasi.ingot.lsp.Protocol.map;
+import static br.com.febasi.ingot.lsp.Protocol.obj;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import br.com.febasi.ingot.Workspace;
+import br.com.febasi.ingot.source.git.GitRunner;
+import br.com.febasi.ingot.source.git.GitSource;
+import br.com.febasi.ingot.testing.CountingGit;
+import br.com.febasi.ingot.testing.GitFixture;
+import br.com.febasi.ingot.toml.TomlException;
+import br.com.febasi.ingot.toml.TomlParser;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Conformance of {@code ingot lsp}: real LSP messages over the framed stream, against git
+ * repositories built by {@link GitFixture}.
+ */
+class LanguageServerTest {
+    private static final String MONEY = "example.com/acme/money";
+    private static final String DECIMAL = "example.com/acme/decimal";
+    private static final String LEDGER = "example.com/acme/ledger";
+
+    @TempDir
+    Path tmp;
+
+    private Path home;
+    private Path app;
+    private String uri;
+    private GitFixture decimal;
+    private GitFixture money;
+    private GitFixture ledger;
+    private CountingGit git;
+    private LspClient client;
+    private int version;
+
+    @BeforeEach
+    void graph() throws Exception {
+        home = tmp.resolve("home");
+        decimal = GitFixture.create(tmp.resolve("decimal"));
+        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.commit("decimal");
+        decimal.tag("v0.9.1");
+
+        money = GitFixture.create(tmp.resolve("money"));
+        String needsDecimal = "\"" + DECIMAL + "\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }";
+        money.manifest(GitFixture.packageManifest("money", needsDecimal));
+        money.commit("money 1.4.0");
+        money.tag("v1.4.0");
+        money.file("README.md", "1.5.0\n").commit("money 1.5.0");
+        money.annotatedTag("v1.5.0");
+        money.file("README.md", "2.0.0\n").commit("money 2.0.0");
+        money.tag("v2.0.0");
+        money.file("README.md", "2.1.0-rc.1\n").commit("money 2.1.0-rc.1");
+        money.tag("v2.1.0-rc.1");
+        money.tag("nightly");
+
+        ledger = GitFixture.create(tmp.resolve("ledger"));
+        ledger.manifest(GitFixture.packageManifest("ledger",
+                "\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }"));
+        ledger.commit("ledger");
+        ledger.tag("v1.0.0");
+
+        app = tmp.resolve("billing");
+        Files.createDirectories(app);
+        uri = app.resolve("ingot.toml").toUri().toString();
+        git = CountingGit.create(tmp.resolve("counting"));
+        client = new LspClient(home, git.runner());
+        client.initialize();
+    }
+
+    @AfterEach
+    void stop() {
+        client.shutdown();
+    }
+
+    /** Line 4 is money, line 5 decimal, line 6 a Maven artifact; extra lines follow. */
+    private String manifest(String moneyValue, String... extra) {
+        StringBuilder sb = new StringBuilder("""
+                [package]
+                name = "billing"
+
+                [dependencies]
+                "%s" = %s
+                "%s" = { version = "0.9.1", git = "%s" }
+                "maven:org.slf4j:slf4j-api" = "2.0.16"
+                """.formatted(MONEY, moneyValue, DECIMAL, decimal.url()));
+        for (String line : extra) {
+            sb.append(line).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private String moneyVersion(String version) {
+        return "{ version = \"" + version + "\", git = \"" + money.url() + "\" }";
+    }
+
+    private void save(String text) throws Exception {
+        Files.writeString(app.resolve("ingot.toml"), text, StandardCharsets.UTF_8);
+    }
+
+    /** Writes ingot.lock for the saved manifest through the core, as `ingot lock` does. */
+    private void lock() {
+        new Workspace(app, new GitSource(home, new GitRunner(), w -> {})).lock(false, true);
+    }
+
+    private List<Map<String, Object>> open(String text) {
+        int from = client.mark();
+        version = 1;
+        client.notify("textDocument/didOpen", obj("textDocument", obj("uri", uri, "languageId", "toml", "version", version, "text", text)));
+        return diagnostics(from, version);
+    }
+
+    private List<Map<String, Object>> change(String text) {
+        int from = client.mark();
+        version++;
+        client.notify("textDocument/didChange", obj("textDocument", obj("uri", uri, "version", version),
+                "contentChanges", List.of(obj("text", text))));
+        return diagnostics(from, version);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> diagnostics(int from, int expectedVersion) {
+        Map<String, Object> params = client.await(from, "textDocument/publishDiagnostics",
+                p -> uri.equals(p.get("uri")) && Long.valueOf(expectedVersion).equals(p.get("version")));
+        return (List<Map<String, Object>>) params.get("diagnostics");
+    }
+
+    private static Map<String, Object> at(int line, int character) {
+        return obj("line", line, "character", character);
+    }
+
+    private Map<String, Object> textPosition(int line, int character) {
+        return obj("textDocument", obj("uri", uri), "position", at(line, character));
+    }
+
+    private static List<String> labels(Object completion) {
+        return list(map(completion).get("items")).stream().map(i -> (String) map(i).get("label")).toList();
+    }
+
+    private static Map<String, Object> rangeOf(Object o) {
+        return map(map(o).get("range"));
+    }
+
+    private static Map<String, Object> range(int line, int start, int end) {
+        return obj("start", obj("line", (long) line, "character", (long) start), "end", obj("line", (long) line, "character", (long) end));
+    }
+
+    private static List<Object> codes(List<Map<String, Object>> diagnostics) {
+        return diagnostics.stream().map(d -> d.get("code")).toList();
+    }
+
+    private List<Map<String, Object>> codeActions(int line) {
+        Object result = client.request("textDocument/codeAction", obj("textDocument", obj("uri", uri),
+                "range", obj("start", at(line, 0), "end", at(line, 0)), "context", obj("diagnostics", List.of())));
+        return list(result).stream().map(Protocol::map).toList();
+    }
+
+    private String commit(GitFixture repo, String tag) {
+        return repo.git("rev-parse", tag + "^{commit}").strip();
+    }
+
+    // initialize
+
+    @Test
+    void initializeAdvertisesEachCapability() {
+        LspClient fresh = new LspClient(home, new GitRunner());
+        Map<String, Object> caps = map(fresh.initialize().get("capabilities"));
+        assertEquals(1L, map(caps.get("textDocumentSync")).get("change"));
+        assertEquals(Boolean.TRUE, map(caps.get("textDocumentSync")).get("openClose"));
+        assertTrue(list(map(caps.get("completionProvider")).get("triggerCharacters")).contains("\""));
+        assertEquals(Boolean.TRUE, caps.get("hoverProvider"));
+        assertEquals(List.of("quickfix", "source"), map(caps.get("codeActionProvider")).get("codeActionKinds"));
+        assertEquals(List.of(LanguageServer.LOCK_COMMAND), map(caps.get("executeCommandProvider")).get("commands"));
+        assertEquals(0, fresh.shutdown());
+    }
+
+    @Test
+    void requestsBeforeInitializeAreRejected() {
+        LspClient fresh = new LspClient(home, new GitRunner());
+        Map<String, Object> r = fresh.response("textDocument/hover", textPosition(0, 0));
+        assertEquals(-32002L, map(r.get("error")).get("code"));
+        assertEquals(1, fresh.exit(), "exit without shutdown ends with 1");
+    }
+
+    @Test
+    void unknownRequestsAnswerMethodNotFound() {
+        Map<String, Object> r = client.response("textDocument/definition", textPosition(0, 0));
+        assertEquals(-32601L, map(r.get("error")).get("code"));
+    }
+
+    // completion
+
+    @Test
+    void completionListsTheSemverTagsOfTheRepositoryNewestFirst() throws Exception {
+        String text = manifest("{ version = \"1.\", git = \"" + money.url() + "\" }");
+        open(text);
+        String line = ManifestText.lines(text)[4];
+        int contentStart = line.indexOf("\"1.") + 1;
+        Object result = client.request("textDocument/completion", textPosition(4, contentStart + 2));
+
+        assertEquals(List.of("2.1.0-rc.1", "2.0.0", "1.5.0", "1.4.0"), labels(result));
+        Map<String, Object> v150 = map(list(map(result).get("items")).get(2));
+        assertEquals("v1.5.0 at " + commit(money, "v1.5.0").substring(0, 12), v150.get("detail"));
+        Map<String, Object> edit = map(v150.get("textEdit"));
+        assertEquals("1.5.0", edit.get("newText"));
+        assertEquals(range(4, contentStart, contentStart + 2), rangeOf(edit));
+    }
+
+    @Test
+    void completionOfATagOffersTagNames() {
+        String text = manifest("{ tag = \"v\", git = \"" + money.url() + "\" }");
+        open(text);
+        int contentStart = ManifestText.lines(text)[4].indexOf("\"v\"") + 1;
+        Object result = client.request("textDocument/completion", textPosition(4, contentStart + 1));
+        assertEquals(List.of("v2.1.0-rc.1", "v2.0.0", "v1.5.0", "v1.4.0"), labels(result));
+    }
+
+    @Test
+    void completionWorksWhileTheStringIsStillOpen() {
+        String text = manifest("{ git = \"" + money.url() + "\", version = \"1");
+        open(text);
+        int end = ManifestText.lines(text)[4].length();
+        assertEquals(List.of("2.1.0-rc.1", "2.0.0", "1.5.0", "1.4.0"), labels(client.request("textDocument/completion", textPosition(4, end))));
+    }
+
+    @Test
+    void completionOutsideAVersionOffersNothingAndListsNoTags() {
+        open(manifest(moneyVersion("1.4.0")));
+        git.reset();
+        assertEquals(List.of(), labels(client.request("textDocument/completion", textPosition(4, 3))));
+        assertEquals(List.of(), labels(client.request("textDocument/completion", textPosition(6, 33))));
+        assertEquals(List.of(), git.networkCalls());
+    }
+
+    // no hidden network
+
+    @Test
+    void openHoverAndCodeActionsNeverContactAHostAndCompletionListsTagsOnce() throws Exception {
+        String text = manifest(moneyVersion("1.4.0"));
+        save(text);
+        lock();
+        git.reset();
+
+        open(text);
+        client.request("textDocument/hover", textPosition(4, 2));
+        codeActions(4);
+        assertEquals(List.of(), git.networkCalls(), "opening, hovering and code actions must stay local");
+
+        int inside = ManifestText.lines(text)[4].indexOf("\"1.4.0\"") + 2;
+        client.request("textDocument/completion", textPosition(4, inside));
+        client.request("textDocument/completion", textPosition(4, inside));
+        assertEquals(List.of("ls-remote"), git.networkCalls(), "completion lists the tags once and then reuses them");
+    }
+
+    // hover
+
+    @Test
+    void hoverShowsTheLockedVersionTheCommitAndWhoRequiresIt() throws Exception {
+        String text = manifest(moneyVersion("1.4.0"));
+        save(text);
+        lock();
+        open(text);
+
+        Map<String, Object> hover = map(client.request("textDocument/hover", textPosition(5, 10)));
+        String value = (String) map(hover.get("contents")).get("value");
+        assertTrue(value.contains("| Resolved | 0.9.1 (tag `v0.9.1`) |"), value);
+        assertTrue(value.contains("| Commit | `" + commit(decimal, "v0.9.1") + "` |"), value);
+        assertTrue(value.contains("| Required by | this manifest, " + MONEY + " 1.4.0 |"), value);
+        assertEquals(range(5, 0, DECIMAL.length() + 2), rangeOf(hover));
+    }
+
+    @Test
+    void hoverBeforeTheFirstLockSaysToRunLock() {
+        open(manifest(moneyVersion("1.4.0")));
+        String value = (String) map(map(client.request("textDocument/hover", textPosition(4, 2))).get("contents")).get("value");
+        assertTrue(value.contains("Not in ingot.lock yet"), value);
+        assertNull(client.request("textDocument/hover", textPosition(1, 2)), "no hover outside the dependency tables");
+    }
+
+    // diagnostics
+
+    @Test
+    void aSyntaxErrorIsReportedWhereTheCoreParserFindsIt() {
+        String text = manifest("{ version = \"1.4.0\" ");
+        TomlException expected = null;
+        try {
+            TomlParser.parse("ingot.toml", text);
+        } catch (TomlException e) {
+            expected = e;
+        }
+        List<Map<String, Object>> diagnostics = open(text);
+        assertEquals(1, diagnostics.size(), diagnostics.toString());
+        Map<String, Object> d = diagnostics.getFirst();
+        assertEquals("syntax", d.get("code"));
+        assertEquals(1L, d.get("severity"));
+        Map<String, Object> start = map(rangeOf(d).get("start"));
+        assertEquals((long) expected.position().line() - 1, start.get("line"));
+        assertEquals((long) expected.position().column() - 1, start.get("character"));
+    }
+
+    @Test
+    void aManifestErrorPointsAtTheValue() {
+        List<Map<String, Object>> diagnostics = open("[package]\nname = \"billing\"\njava = 25\n");
+        assertEquals(1, diagnostics.size(), diagnostics.toString());
+        assertEquals("manifest", diagnostics.getFirst().get("code"));
+        assertEquals("java must be a string", diagnostics.getFirst().get("message"));
+        assertEquals(range(2, 7, 9), rangeOf(diagnostics.getFirst()));
+    }
+
+    @Test
+    void everyInvalidPackagePathIsReportedOnItsKey() {
+        List<Map<String, Object>> diagnostics = open("""
+                [package]
+                name = "billing"
+
+                [dependencies]
+                "acme/money" = "1.0.0"
+                "example.com/acme/money.git" = "1.0.0"
+                """);
+        assertEquals(List.of("package-path", "package-path"), codes(diagnostics), diagnostics.toString());
+        assertEquals(range(4, 0, 12), rangeOf(diagnostics.get(0)));
+        assertEquals(range(5, 0, 28), rangeOf(diagnostics.get(1)));
+        assertTrue(((String) diagnostics.get(1).get("message")).contains("drop the .git suffix"), diagnostics.toString());
+    }
+
+    @Test
+    void aManifestWithoutALockSuggestsLocking() {
+        List<Map<String, Object>> diagnostics = open(manifest(moneyVersion("1.4.0")));
+        assertEquals(List.of("lock-missing"), codes(diagnostics));
+        assertEquals(3L, diagnostics.getFirst().get("severity"));
+        assertEquals(range(3, 0, 14), rangeOf(diagnostics.getFirst()), "on the [dependencies] header");
+    }
+
+    @Test
+    void lockDriftIsReportedOnTheDependencyThatChanged() throws Exception {
+        String text = manifest(moneyVersion("1.4.0"));
+        save(text);
+        lock();
+        assertEquals(List.of(), open(text), "a current lock has nothing to say");
+
+        List<Map<String, Object>> raised = change(manifest(moneyVersion("1.5.0")));
+        assertEquals(List.of("lock-stale"), codes(raised), raised.toString());
+        assertEquals(4L, map(rangeOf(raised.getFirst()).get("start")).get("line"));
+        assertTrue(((String) raised.getFirst().get("message")).contains("ingot.lock has " + MONEY + " 1.4.0"), raised.toString());
+
+        List<Map<String, Object>> added = change(manifest(moneyVersion("1.4.0"),
+                "\"" + LEDGER + "\" = { version = \"1.0.0\", git = \"" + ledger.url() + "\" }"));
+        assertEquals(List.of("lock-missing-entry"), codes(added), added.toString());
+        assertEquals(7L, map(rangeOf(added.getFirst()).get("start")).get("line"));
+
+        assertEquals(List.of(), change(text), "back to what the lock was written for");
+    }
+
+    @Test
+    void twoMajorsKnownFromTheCacheAreReportedWithoutNetwork() throws Exception {
+        String withLedger = "\"" + LEDGER + "\" = { version = \"1.0.0\", git = \"" + ledger.url() + "\" }";
+        String text = manifest(moneyVersion("1.4.0"), withLedger);
+        save(text);
+        lock();
+        git.reset();
+
+        List<Map<String, Object>> diagnostics = open(manifest(moneyVersion("2.0.0"), withLedger));
+        Map<String, Object> majors = diagnostics.stream().filter(d -> "two-majors".equals(d.get("code"))).findFirst()
+                .orElseThrow(() -> new AssertionError(diagnostics.toString()));
+        assertEquals(1L, majors.get("severity"));
+        assertEquals(4L, map(rangeOf(majors).get("start")).get("line"), "on the root requirement of " + MONEY);
+        assertTrue(((String) majors.get("message")).startsWith("two major versions of " + MONEY), majors.toString());
+        assertEquals(List.of(), git.networkCalls());
+    }
+
+    @Test
+    void otherTomlFilesAreLeftAlone() {
+        String other = app.resolve("Cargo.toml").toUri().toString();
+        int from = client.mark();
+        client.notify("textDocument/didOpen", obj("textDocument", obj("uri", other, "languageId", "toml", "version", 1,
+                "text", "[dependencies]\nserde = { version = \"1.\" \n")));
+        assertNull(client.request("textDocument/hover", obj("textDocument", obj("uri", other), "position", at(1, 2))));
+        assertEquals(List.of(), labels(client.request("textDocument/completion",
+                obj("textDocument", obj("uri", other), "position", at(1, 22)))));
+        open("[package]\nname = \"billing\"\n");
+        Map<String, Object> first = client.await(from, "textDocument/publishDiagnostics", p -> true);
+        assertEquals(uri, first.get("uri"), "no diagnostics are published for a file that is not ingot.toml");
+    }
+
+    @Test
+    void closingADocumentClearsItsDiagnostics() {
+        open("[package]\n");
+        int from = client.mark();
+        client.notify("textDocument/didClose", obj("textDocument", obj("uri", uri)));
+        Map<String, Object> cleared = client.await(from, "textDocument/publishDiagnostics", p -> uri.equals(p.get("uri")));
+        assertEquals(List.of(), cleared.get("diagnostics"));
+    }
+
+    // code actions
+
+    @Test
+    void updateMovesToTheLatestCompatibleTagFromTheCache() throws Exception {
+        String text = manifest(moneyVersion("1.4.0"));
+        save(text);
+        lock();
+        open(text);
+        git.reset();
+
+        List<Map<String, Object>> actions = codeActions(4);
+        assertEquals(1, actions.size(), actions.toString());
+        Map<String, Object> action = actions.getFirst();
+        assertEquals("Update " + MONEY + " to 1.5.0", action.get("title"));
+        assertEquals("quickfix", action.get("kind"));
+        Map<String, Object> edit = map(list(map(map(action.get("edit")).get("changes")).get(uri)).getFirst());
+        assertEquals("1.5.0", edit.get("newText"), "same major, no pre-release");
+        int contentStart = ManifestText.lines(text)[4].indexOf("\"1.4.0\"") + 1;
+        assertEquals(range(4, contentStart, contentStart + 5), rangeOf(edit));
+        assertEquals(List.of(), git.networkCalls());
+    }
+
+    @Test
+    void updateKeepsTheTagSpelling() throws Exception {
+        String text = manifest(moneyVersion("1.4.0"));
+        save(text);
+        lock();
+        open(manifest("{ tag = \"v1.4.0\", git = \"" + money.url() + "\" }"));
+        Map<String, Object> action = codeActions(4).getFirst();
+        Map<String, Object> edit = map(list(map(map(action.get("edit")).get("changes")).get(uri)).getFirst());
+        assertEquals("v1.5.0", edit.get("newText"));
+    }
+
+    @Test
+    void noUpdateIsOfferedAtTheLatestCompatibleTag() throws Exception {
+        String text = manifest(moneyVersion("1.5.0"));
+        save(text);
+        lock();
+        open(text);
+        assertEquals(List.of(), codeActions(4));
+    }
+
+    @Test
+    void theLockActionWritesTheLockAndClearsTheDiagnostics() throws Exception {
+        String text = manifest(moneyVersion("1.4.0"));
+        save(text);
+        assertEquals(List.of("lock-missing"), codes(open(text)));
+
+        Map<String, Object> action = codeActions(3).stream().filter(a -> "source".equals(a.get("kind"))).findFirst()
+                .orElseThrow(() -> new AssertionError("no lock action"));
+        Map<String, Object> command = map(action.get("command"));
+        assertEquals(LanguageServer.LOCK_COMMAND, command.get("command"));
+
+        int from = client.mark();
+        Object result = client.request("workspace/executeCommand", obj("command", command.get("command"), "arguments", command.get("arguments")));
+        assertEquals("wrote ingot.lock", result);
+        assertTrue(Files.exists(app.resolve("ingot.lock")));
+        assertEquals(List.of(), diagnostics(from, version), "the lock now matches the manifest");
+        assertFalse(codeActions(3).stream().anyMatch(a -> "source".equals(a.get("kind"))), "nothing left to lock");
+    }
+}

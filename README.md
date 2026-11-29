@@ -160,7 +160,7 @@ plugins and no build scripts for projects that can drop Gradle or Maven.
 | IntelliJ IDEA, Eclipse, VS Code, NetBeans | Through the Gradle or Maven bridge: dependencies appear as modules with sources |
 | VS Code, Neovim, Zed, Helix, Eclipse | `ingot ide sync` writes the files jdt.ls reads, for projects without Gradle or Maven |
 | Any editor with TOML support | JSON Schema for `ingot.toml`: completion, hover docs, validation |
-| Any LSP client | `ingot lsp`: version completion from git tags, lock drift diagnostics |
+| Any LSP client | `ingot lsp`: version completion from git tags, hover with the locked commit, lock drift diagnostics, quick fixes |
 
 Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.md).
 
@@ -174,6 +174,7 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 | `ingot fetch` | Download and verify the sources of every locked package |
 | `ingot tree` | Show the dependency graph with resolved versions and commits |
 | `ingot model` | Emit `ingot.model/1` JSON for bridges and tools |
+| `ingot lsp` | Serve the `ingot.toml` language server on stdin and stdout, for editors |
 
 Add `--locked` to fail instead of changing the lock, and `--json` for machine output.
 When `ingot.lock` and the cache already answer, `lock`, `fetch` and `model` make no network
