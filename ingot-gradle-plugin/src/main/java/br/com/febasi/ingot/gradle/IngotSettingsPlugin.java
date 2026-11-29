@@ -17,7 +17,9 @@ import org.gradle.api.provider.ProviderFactory;
  *
  * <p>Gradle properties: {@code ingot.locked=true} fails instead of writing
  * {@code ingot.lock} (use it in CI); {@code ingot.refresh=true} asks the hosts even when the
- * lock already answers, as {@code ingot lock --refresh}; {@code ingot.home} overrides
+ * lock already answers, as {@code ingot lock --refresh}; {@code ingot.verify=true} hashes every
+ * cached source tree again instead of trusting its verification record, as
+ * {@code --verify}; {@code ingot.home} overrides
  * {@code INGOT_HOME}.
  */
 public class IngotSettingsPlugin implements Plugin<Settings> {
@@ -38,6 +40,9 @@ public class IngotSettingsPlugin implements Plugin<Settings> {
         Provider<Boolean> refresh = providers.gradleProperty("ingot.refresh")
                 .map(v -> v.isBlank() || Boolean.parseBoolean(v.strip()))
                 .orElse(false);
+        Provider<Boolean> verify = providers.gradleProperty("ingot.verify")
+                .map(v -> v.isBlank() || Boolean.parseBoolean(v.strip()))
+                .orElse(false);
         Provider<String> home = providers.gradleProperty("ingot.home")
                 .orElse(providers.environmentVariable("INGOT_HOME"))
                 .orElse(providers.systemProperty("user.home").map(h -> h + File.separator + ".ingot"));
@@ -48,6 +53,7 @@ public class IngotSettingsPlugin implements Plugin<Settings> {
             spec.getParameters().getHome().set(home);
             spec.getParameters().getLocked().set(locked);
             spec.getParameters().getRefresh().set(refresh);
+            spec.getParameters().getVerify().set(verify);
             spec.getParameters().getBuildRoot().set(buildRoot.getAbsolutePath());
         }).get();
         IngotBuild build = IngotBuild.decode(encoded);

@@ -214,8 +214,9 @@ When `ingot.toml` is unchanged and every locked commit is cached, the build take
 answered by its [verification record](lockfile.md#verify-once) without reading its files. It reads no tags, so a moved tag cannot change what is
 built, and it is reported by the next build that asks the hosts. Force that with
 `-Pingot.refresh=true`, the equivalent of `ingot lock --refresh`; CI that restores
-`INGOT_HOME` from a cache should run it on a schedule, and run `ingot fetch --verify`
-before the build so every cached tree is hashed again.
+`INGOT_HOME` from a cache should run it on a schedule, and pass `-Pingot.verify=true`
+(the equivalent of `--verify`) so every cached tree is hashed again instead of trusting
+its record.
 
 ## Manual check: IntelliJ IDEA import
 
