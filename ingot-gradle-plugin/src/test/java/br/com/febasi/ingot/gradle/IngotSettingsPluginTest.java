@@ -493,6 +493,25 @@ class IngotSettingsPluginTest {
     }
 
     @Test
+    void aTreeEditedInTheCacheIsCaughtWithVerify() throws Exception {
+        gradle("compileJava").build();
+        Path edited;
+        try (var files = Files.walk(home.resolve("src"))) {
+            edited = files.filter(f -> f.getFileName().toString().equals("ingot.toml"))
+                    .filter(f -> f.toString().contains("money"))
+                    .findFirst().orElseThrow();
+        }
+        assertTrue(edited.toFile().setWritable(true));
+        Files.writeString(edited, Files.readString(edited) + "# edited in place\n");
+
+        // The warm path trusts the verification record (the documented limit of ING-30).
+        gradle("compileJava").build();
+
+        BuildResult verified = gradle("compileJava", "-Pingot.verify=true").buildAndFail();
+        assertTrue(verified.getOutput().contains("do not match commit"), verified.getOutput());
+    }
+
+    @Test
     void aCleanBuildRecreatesTheSynthesizedBuildDirectories() throws Exception {
         gradle("run").build();
         gradle("clean").build();

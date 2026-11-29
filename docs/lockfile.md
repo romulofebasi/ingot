@@ -67,8 +67,9 @@ part of the hash; Java sources do not depend on them.
 | Fetched content does not match `hash` | **Fails** | **Fails** |
 
 With the [fast path](#the-fast-path), a moved tag is detected the next time the git
-host is consulted rather than on every command; fetched content is checked on every
-command either way.
+host is consulted rather than on every command. Content is checked against `hash` when a
+tree is written or read from the mirror; a tree already checked is trusted from its
+[verification record](#verify-once) until `--verify` hashes it again.
 
 A moved tag is never accepted automatically. If the change is legitimate, delete the
 entry from the lock deliberately and run `ingot lock` again, so the decision is visible
@@ -109,14 +110,14 @@ Anything else takes the network path, exactly as before. `--refresh` forces it.
 | Check | Fast path | Network path |
 | :-- | :-- | :-- |
 | The build list matches `ingot.toml` | Yes, through `inputs` | Yes, by resolving |
-| Each tree matches its locked `hash` | **Yes**, recomputed from the cache | Yes |
-| Cached source trees were not tampered with | **Yes** | Yes |
+| Each tree matches its locked `hash` | **Yes**, from its [verification record](#verify-once) | Yes, the same way |
+| Cached source trees were not edited in place | Only with `--verify` | Only with `--verify` |
 | A locked tag still points at its locked commit | No | Yes |
 | A locked tag still exists and the host still serves it | No | Yes |
 
-The fast path is safe because it never accepts different code. The lock is the
+The fast path is safe because it never accepts different code from the host. The lock is the
 integrity record ([ADR-0004](adr/0004-lockfile-as-integrity-record.md)): every tree used
-is the locked commit and is checked against the locked content hash, as on the network
+is the locked commit and was checked against the locked content hash, as on the network
 path. Minimal version selection makes the build list a function of the root
 requirements, the dependency manifests and the commit each required tag points at
 ([ADR-0003](adr/0003-minimal-version-selection.md)). The first two are covered by
@@ -135,3 +136,68 @@ accepts it when the build list matches, without writing, and so does a lock whos
 `inputs` is stale after a manifest edit that left the build list unchanged; neither takes
 the fast path until the next `ingot lock` writes the current digest. Ingot 0.2.0 ignores
 the new field, so `lock-version` stays `1` and teams can upgrade one machine at a time.
+
+## Verify once
+
+Hashing a tree means reading every file of it. Ingot does that once: when a tree is
+written to `$INGOT_HOME/src`, or found there and checked, the result is recorded in
+`$INGOT_HOME/verified`. Later commands trust the record and read no file of the tree and
+run no git process for it. With the fast path, a no-op `ingot lock --locked`, `ingot fetch`
+or `ingot model` runs no git process at all.
+
+A record is keyed by package path, commit and content hash, and holds the tree directory,
+that directory's identity (file key) and modification time, the package manifest read from
+the verified tree, and a checksum over all of it. It is written to a temporary file and
+renamed into place. A record is used only when all of these hold:
+
+1. Its key is the locked path, commit and `hash`. A record for another hash, such as one
+   written before a lock was edited, is never consulted.
+2. Its checksum matches. A truncated or corrupted record is ignored, the tree is hashed
+   again, and a fresh record replaces it.
+3. The mirror of the package and the tree directory both exist, and the directory is not a
+   link and has the recorded identity and modification time.
+
+Anything else falls back to the full check: the tree is read from the mirror, hashed, and
+the directory on disk is hashed and compared, as before. A missing tree is written again.
+
+### `--verify`
+
+`ingot fetch --verify`, `ingot lock --verify` and `ingot model --verify` trust no record:
+every tree is read from the mirror and hashed, every directory on disk is hashed again, and
+the command fails on any difference. It runs local git only; combine it with `--refresh` to
+also ask the hosts. Fresh records are written for the trees that pass.
+
+### What the warm path catches and what needs `--verify`
+
+The records protect against accidents and stale state, not against someone who can write
+to `$INGOT_HOME`. Such a person can edit a tree and its record together, just as they could
+replace the `git` on your `PATH`; `--verify` is the answer to that, because it recomputes
+everything from the mirror and compares with `ingot.lock`, which lives in your repository.
+
+| Change to the cache | Warm command | With `--verify` |
+| :-- | :-- | :-- |
+| A tree directory is deleted | Written again from the mirror and checked | Same |
+| A tree directory is replaced (deleted and created again, renamed over, or turned into a link) | **Caught**: the identity differs, so the tree is hashed again and any difference fails the command | Caught |
+| A file is added or removed at the top of a tree | **Caught**: the modification time differs, so the tree is hashed again | Caught |
+| A file is edited in place, or added or removed in a subdirectory | Not noticed | **Caught** |
+| A file is made unreadable | Not noticed | **Caught** (`cannot hash`) |
+| `ingot.lock` names another `hash` for a commit | **Caught**: no record matches, the tree is hashed and the command fails | Caught |
+| A record is truncated or corrupted | Ignored; the tree is hashed again | Ignored |
+| A record and its tree are rewritten together, checksum included | Not noticed | **Caught** |
+| A mirror's objects are rewritten | Not noticed while the record holds | **Caught**: the hash differs from `ingot.lock` |
+
+Source files are written read-only, so an editor or a build tool cannot change a tree by
+accident; changing one takes a deliberate `chmod` first. That is why an edit in place is
+left to `--verify` rather than paid for on every command.
+
+### CI
+
+- CI that starts with an empty `$INGOT_HOME` hashes every tree as it writes it, so
+  `ingot lock --locked` is already a full check.
+- CI that restores `$INGOT_HOME` from a cache should run `ingot fetch --verify` (or
+  `ingot lock --locked --verify`) before the build. A restored cache is outside the
+  repository's review, and a cache written by another branch's job could hold edited trees
+  with matching records. Add `--refresh` on a schedule or on release branches to also check
+  that locked tags have not moved.
+- On a developer machine the records are trusted. Run `ingot fetch --verify` after anything
+  unusual has touched `$INGOT_HOME`.

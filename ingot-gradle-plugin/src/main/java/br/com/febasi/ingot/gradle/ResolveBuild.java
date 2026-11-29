@@ -45,6 +45,9 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
         /** Ask the hosts even when the lock already answers, as {@code ingot lock --refresh}. */
         Property<Boolean> getRefresh();
 
+        /** Trust no verification record and hash every cached tree again, as {@code --verify}. */
+        Property<Boolean> getVerify();
+
         /** {@code build/ingot} under the root project: the directory of the {@code :ingot} project. */
         Property<String> getBuildRoot();
     }
@@ -75,6 +78,9 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
         }
         GitSource source = new GitSource(Path.of(getParameters().getHome().get()).toAbsolutePath(), new GitRunner(),
                 w -> LOGGER.warn("ingot: warning: " + w));
+        if (getParameters().getVerify().get()) {
+            source = source.verifying();
+        }
         try {
             Workspace.LockResult r = new Workspace(root, source).lock(locked, !locked, getParameters().getRefresh().get());
             if (r.changed() && !locked) {

@@ -1,0 +1,158 @@
+package br.com.febasi.ingot.source.git;
+
+import br.com.febasi.ingot.manifest.Manifest;
+import br.com.febasi.ingot.manifest.ManifestParser;
+import br.com.febasi.ingot.source.Materialized;
+import br.com.febasi.ingot.source.PackageRef;
+import br.com.febasi.ingot.source.VerifiedTree;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Verification records under {@code INGOT_HOME/verified}: one small file per source tree that
+ * {@link GitSource#materialize} hashed, keyed by package path, commit and content hash
+ * (docs/lockfile.md, "Verify once").
+ *
+ * <p>A record holds the key, the tree directory relative to the home, the identity and
+ * modification time of that directory, the manifest read from the verified tree, and a
+ * checksum over all of it. Reading one opens no file of the tree: it compares the record
+ * with the request and the directory's attributes. Anything that does not match, cannot be
+ * read or fails its checksum is ignored, so the caller hashes the tree again. Records are
+ * written to a temporary file and renamed into place.
+ */
+final class TreeRecords {
+    private static final String FORMAT = "ingot.verified/1";
+    private static final List<String> FIELDS = List.of("path", "commit", "hash", "directory", "identity", "modified", "manifest");
+
+    private final Path home;
+    private final Path dir;
+
+    TreeRecords(Path home) {
+        this.home = home;
+        this.dir = home.resolve("verified");
+    }
+
+    /** The recorded tree, when the record matches every field and the directory is the same one. */
+    Optional<VerifiedTree> read(PackageRef ref, String commit, String hash, Path tree) {
+        Path file = file(ref, commit, hash);
+        String text;
+        try {
+            text = Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException e) {
+            return Optional.empty();
+        }
+        int check = text.lastIndexOf("check ");
+        if (check < 0 || !text.equals(text.substring(0, check) + "check " + sha256(text.substring(0, check)) + "\n")) {
+            return Optional.empty();
+        }
+        String[] lines = text.substring(0, check).split("\n", -1);
+        if (lines.length != FIELDS.size() + 2 || !lines[0].equals(FORMAT) || !lines[lines.length - 1].isEmpty()) {
+            return Optional.empty();
+        }
+        String[] values = new String[FIELDS.size()];
+        for (int i = 0; i < FIELDS.size(); i++) {
+            String prefix = FIELDS.get(i) + " ";
+            if (!lines[i + 1].startsWith(prefix)) {
+                return Optional.empty();
+            }
+            values[i] = lines[i + 1].substring(prefix.length());
+        }
+        Optional<String[]> now = identity(tree);
+        if (now.isEmpty() || !values[0].equals(ref.path()) || !values[1].equals(commit) || !values[2].equals(hash)
+                || !values[3].equals(relative(tree)) || !values[4].equals(now.get()[0]) || !values[5].equals(now.get()[1])) {
+            return Optional.empty();
+        }
+        try {
+            String manifest = new String(Base64.getDecoder().decode(values[6]), StandardCharsets.UTF_8);
+            Manifest m = ManifestParser.parse(GitSource.manifestLabel(ref, commit), manifest);
+            return Optional.of(new VerifiedTree(new Materialized(tree, hash), m));
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Records that {@code tree} was just verified to have content hash {@code hash}. A record
+     * that cannot be written only costs a hash on the next run, so failures are ignored.
+     */
+    void write(PackageRef ref, String commit, String hash, Path tree, byte[] manifest) {
+        Optional<String[]> id = identity(tree);
+        if (id.isEmpty()) {
+            return;
+        }
+        StringBuilder body = new StringBuilder(FORMAT).append('\n');
+        String[] values = {ref.path(), commit, hash, relative(tree), id.get()[0], id.get()[1],
+                Base64.getEncoder().encodeToString(manifest)};
+        for (int i = 0; i < FIELDS.size(); i++) {
+            if (values[i].indexOf('\n') >= 0) {
+                return;
+            }
+            body.append(FIELDS.get(i)).append(' ').append(values[i]).append('\n');
+        }
+        String text = body + "check " + sha256(body.toString()) + "\n";
+        Path tmp = null;
+        try {
+            Files.createDirectories(dir);
+            tmp = Files.createTempFile(dir, ".tmp-", "");
+            Files.writeString(tmp, text, StandardCharsets.UTF_8);
+            Files.move(tmp, file(ref, commit, hash), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            tmp = null;
+        } catch (IOException | RuntimeException e) {
+            // Best effort, as documented above.
+        } finally {
+            if (tmp != null) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException ignored) {
+                    // A leftover .tmp- file is never read as a record.
+                }
+            }
+        }
+    }
+
+    private Path file(PackageRef ref, String commit, String hash) {
+        return dir.resolve(sha256(ref.path() + "\n" + commit + "\n" + hash).substring("sha256:".length(), "sha256:".length() + 40));
+    }
+
+    private String relative(Path tree) {
+        return home.relativize(tree).toString().replace('\\', '/');
+    }
+
+    /**
+     * The file key and modification time of {@code tree}, read without following links. A tree
+     * directory that was deleted and created again, or replaced by a link, has a different
+     * identity, and adding or removing an entry at its top level changes its modification time.
+     */
+    private static Optional<String[]> identity(Path tree) {
+        try {
+            BasicFileAttributes a = Files.readAttributes(tree, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!a.isDirectory()) {
+                return Optional.empty();
+            }
+            return Optional.of(new String[] {Objects.toString(a.fileKey(), "-"), a.lastModifiedTime().toString()});
+        } catch (IOException | RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static String sha256(String s) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));
+            return "sha256:" + HexFormat.of().formatHex(d);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("every JDK provides SHA-256", e);
+        }
+    }
+}

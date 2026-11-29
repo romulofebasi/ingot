@@ -34,6 +34,18 @@ public interface PackageSource {
     }
 
     /**
+     * The tree of {@code commit} as an earlier {@link #materialize} verified it, when the source
+     * recorded that its content hash is {@code hash} and the tree is still in place. It reads no
+     * file of the tree and runs no process, so callers trust the record instead of hashing again.
+     * A source without records, or one asked to verify every tree, answers empty, and the caller
+     * falls back to {@link #materialize}. {@code label} is the version shown in the directory
+     * name, as for {@code materialize}.
+     */
+    default Optional<VerifiedTree> verifiedTree(PackageRef ref, String label, String commit, String hash) {
+        return Optional.empty();
+    }
+
+    /**
      * A view of this source that never contacts a remote: it reads cached commits only and
      * fails for anything else. Empty when the source has no local cache.
      */

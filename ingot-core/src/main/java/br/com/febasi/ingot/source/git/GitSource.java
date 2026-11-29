@@ -8,6 +8,7 @@ import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
 import br.com.febasi.ingot.source.TaggedVersion;
+import br.com.febasi.ingot.source.VerifiedTree;
 import br.com.febasi.ingot.version.Version;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -43,6 +44,10 @@ import java.util.stream.Stream;
  *
  * <p>The {@link #offline()} view reads the mirrors only: it never runs {@code ls-remote},
  * {@code fetch} or {@code clone}, and it fails for a repository that has no mirror yet.
+ *
+ * <p>Every tree {@link #materialize} hashes is recorded under {@code INGOT_HOME/verified}, and
+ * {@link #verifiedTree} answers from those records without reading the tree or running git.
+ * The {@link #verifying()} view ignores the records, so every tree is hashed again.
  */
 public final class GitSource implements PackageSource {
     private final Path home;
@@ -51,16 +56,28 @@ public final class GitSource implements PackageSource {
     private final Map<String, List<TaggedVersion>> versions = new ConcurrentHashMap<>();
     private final Set<String> fetched = ConcurrentHashMap.newKeySet();
     private final boolean offline;
+    private final boolean trustRecords;
+    private final TreeRecords records;
 
     public GitSource(Path home, GitRunner git, Consumer<String> warnings) {
-        this(home, git, warnings, false);
+        this(home, git, warnings, false, true);
     }
 
-    private GitSource(Path home, GitRunner git, Consumer<String> warnings, boolean offline) {
+    private GitSource(Path home, GitRunner git, Consumer<String> warnings, boolean offline, boolean trustRecords) {
         this.home = home;
         this.git = git;
         this.warnings = warnings;
         this.offline = offline;
+        this.trustRecords = trustRecords;
+        this.records = new TreeRecords(home);
+    }
+
+    /**
+     * A view of this source that never trusts a verification record: every tree is hashed from
+     * the mirror and on disk again, as {@code --verify} asks. Fresh records are still written.
+     */
+    public GitSource verifying() {
+        return trustRecords ? new GitSource(home, git, warnings, offline, false) : this;
     }
 
     @Override
@@ -76,7 +93,23 @@ public final class GitSource implements PackageSource {
 
     @Override
     public Optional<PackageSource> offline() {
-        return Optional.of(offline ? this : new GitSource(home, git, warnings, true));
+        return Optional.of(offline ? this : new GitSource(home, git, warnings, true, trustRecords));
+    }
+
+    /**
+     * Answers from the verification record of the tree when the mirror and the tree directory
+     * are still there; see {@link TreeRecords} for what is compared.
+     */
+    @Override
+    public Optional<VerifiedTree> verifiedTree(PackageRef ref, String label, String commit, String hash) {
+        if (!trustRecords || !Files.isDirectory(mirror(ref))) {
+            return Optional.empty();
+        }
+        return records.read(ref, commit, hash, treeDirectory(ref, label, commit));
+    }
+
+    private Path treeDirectory(PackageRef ref, String label, String commit) {
+        return home.resolve("src").resolve(ref.path() + "@" + label + "-" + commit.substring(0, 12));
     }
 
     private Path cachedMirror(PackageRef ref) {
@@ -165,13 +198,17 @@ public final class GitSource implements PackageSource {
             throw new IngotException(ref.path() + " is not an Ingot package: there is no " + ManifestParser.FILE_NAME
                     + " at commit " + abbreviate(commit));
         }
-        return ManifestParser.parse(ref.path() + "@" + abbreviate(commit) + "/" + ManifestParser.FILE_NAME, r.out());
+        return ManifestParser.parse(manifestLabel(ref, commit), r.out());
+    }
+
+    static String manifestLabel(PackageRef ref, String commit) {
+        return ref.path() + "@" + abbreviate(commit) + "/" + ManifestParser.FILE_NAME;
     }
 
     @Override
     public Materialized materialize(PackageRef ref, String label, String commit) {
         Path mirror = fetch(ref);
-        Path dir = home.resolve("src").resolve(ref.path() + "@" + label + "-" + commit.substring(0, 12));
+        Path dir = treeDirectory(ref, label, commit);
         Tree tree = readTree(mirror, commit);
         String hash = tree.hash();
         if (Files.isDirectory(dir)) {
@@ -180,10 +217,23 @@ public final class GitSource implements PackageSource {
                 throw new IngotException("the cached sources in " + dir + " do not match commit " + abbreviate(commit)
                         + " of " + ref.path() + ". Delete that directory and run the command again.");
             }
+            record(ref, commit, hash, dir, tree);
             return new Materialized(dir, hash);
         }
-        write(tree, dir);
+        if (write(tree, dir)) {
+            record(ref, commit, hash, dir, tree);
+        }
         return new Materialized(dir, hash);
+    }
+
+    /** Records a tree that was just hashed; a tree without a manifest is not a package and is not recorded. */
+    private void record(PackageRef ref, String commit, String hash, Path dir, Tree tree) {
+        for (Blob b : tree.blobs()) {
+            if (b.path().equals(ManifestParser.FILE_NAME) && !b.mode().equals("120000")) {
+                records.write(ref, commit, hash, dir, tree.contents().get(b.oid()));
+                return;
+            }
+        }
     }
 
     private record Blob(String mode, String oid, String path) {}
@@ -238,7 +288,8 @@ public final class GitSource implements PackageSource {
         return new Tree(blobs, contents);
     }
 
-    private void write(Tree tree, Path dir) {
+    /** Writes the tree into {@code dir}; false when another process wrote it first. */
+    private boolean write(Tree tree, Path dir) {
         Path tmp = null;
         try {
             Files.createDirectories(dir.getParent());
@@ -260,8 +311,10 @@ public final class GitSource implements PackageSource {
                 Files.move(tmp, dir);
             }
             tmp = null;
+            return true;
         } catch (FileAlreadyExistsException e) {
             // Another process materialized the same tree first; its content is verified on next use.
+            return false;
         } catch (IOException e) {
             throw new IngotException("cannot write sources to " + dir + ": " + e.getMessage(), e);
         } finally {
