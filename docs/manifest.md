@@ -24,6 +24,12 @@ provides    = ["maven:com.acme:money"]
 
 A package has **no version field**. Its versions are its git tags.
 
+The first line points schema-aware editors at
+[`schemas/ingot.toml.schema.json`](../schemas/ingot.toml.schema.json), which gives
+completion, hover documentation and validation for every key below. `ingot init`
+writes it. See [IDE integration](ide-integration.md#tier-1-editing-ingottoml) for editor
+setup.
+
 ## `[package]`
 
 | Key | Required | Meaning |

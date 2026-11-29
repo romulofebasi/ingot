@@ -13,28 +13,33 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 class ManifestParserTest {
-    private static final String COMMIT = "a91f3c0b2d4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a";
+    static final String COMMIT = "a91f3c0b2d4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a";
+
+    static final String MINIMAL_MANIFEST = "[package]\nname = \"app\"\n";
+
+    /** Uses every key ManifestParser accepts; also validated against the JSON Schema. */
+    static final String FULL_MANIFEST = """
+            [package]
+            name = "billing"
+            module = "com.acme.billing"
+            java = "21"
+            description = "Billing."
+            license = "Apache-2.0"
+            provides = ["maven:com.acme:billing"]
+
+            [dependencies]
+            "github.com/acme/money-java" = "1.4.0"
+            "github.com/acme/sdk" = { tag = "v2.1.0", git = "git@github.com:acme/sdk.git" }
+            "github.com/acme/wip" = { rev = "%s" }
+            "maven:com.fasterxml.jackson.core:jackson-databind" = "2.18.2"
+
+            [dev-dependencies]
+            "maven:org.junit.jupiter:junit-jupiter" = { version = "5.11.4" }
+            """.formatted(COMMIT);
 
     @Test
     void parsesAFullManifest() {
-        Manifest m = ManifestParser.parse("ingot.toml", """
-                [package]
-                name = "billing"
-                module = "com.acme.billing"
-                java = "21"
-                description = "Billing."
-                license = "Apache-2.0"
-                provides = ["maven:com.acme:billing"]
-
-                [dependencies]
-                "github.com/acme/money-java" = "1.4.0"
-                "github.com/acme/sdk" = { tag = "v2.1.0", git = "git@github.com:acme/sdk.git" }
-                "github.com/acme/wip" = { rev = "%s" }
-                "maven:com.fasterxml.jackson.core:jackson-databind" = "2.18.2"
-
-                [dev-dependencies]
-                "maven:org.junit.jupiter:junit-jupiter" = { version = "5.11.4" }
-                """.formatted(COMMIT));
+        Manifest m = ManifestParser.parse("ingot.toml", FULL_MANIFEST);
         assertEquals(new PackageInfo("billing", "com.acme.billing", "21", "Billing.", "Apache-2.0", List.of("com.acme:billing")), m.pkg());
         assertEquals(List.of(
                 new GitDependency("github.com/acme/money-java", new Requirement.Minimum(Version.parse("1.4.0")), null),
@@ -47,7 +52,7 @@ class ManifestParserTest {
 
     @Test
     void defaultsJavaAndOptionalFields() {
-        Manifest m = ManifestParser.parse("ingot.toml", "[package]\nname = \"app\"\n");
+        Manifest m = ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST);
         assertEquals(PackageInfo.DEFAULT_JAVA, m.pkg().java());
         assertNull(m.pkg().module());
         assertEquals(List.of(), m.dependencies());

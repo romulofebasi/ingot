@@ -10,6 +10,12 @@ dependencies {
     testImplementation(testFixtures(project(":ingot-core")))
 }
 
+tasks.test {
+    // InitSchemaTest validates the manifest `ingot init` writes against the published schema.
+    systemProperty("ingot.schemas", rootProject.layout.projectDirectory.dir("schemas").asFile.absolutePath)
+    inputs.dir(rootProject.layout.projectDirectory.dir("schemas"))
+}
+
 application {
     applicationName = "ingot"
     mainClass = "br.com.febasi.ingot.cli.Main"

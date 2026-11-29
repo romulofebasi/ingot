@@ -1,0 +1,144 @@
+package br.com.febasi.ingot.manifest;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import br.com.febasi.ingot.testing.ManifestSchema;
+import br.com.febasi.ingot.toml.TomlException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+
+/**
+ * The published schema and {@link ManifestParser} agree: every manifest the parser accepts
+ * validates, and every manifest it rejects fails validation at the offending value.
+ */
+class ManifestSchemaTest {
+    private static final String COMMIT_64 = "b".repeat(64);
+
+    /** The {@code toml} code blocks of docs/manifest.md. */
+    static Stream<Arguments> documentedManifests() throws Exception {
+        String doc = Files.readString(Path.of(System.getProperty("ingot.docs"), "manifest.md"));
+        Matcher m = Pattern.compile("```toml\\n(.*?)```", Pattern.DOTALL).matcher(doc);
+        List<Arguments> out = new ArrayList<>();
+        while (m.find()) {
+            out.add(Arguments.of("docs/manifest.md block " + (out.size() + 1), m.group(1)));
+        }
+        return out.stream();
+    }
+
+    static Stream<Arguments> acceptedManifests() {
+        return Stream.of(
+                Arguments.of("ManifestParserTest full", ManifestParserTest.FULL_MANIFEST),
+                Arguments.of("ManifestParserTest minimal", ManifestParserTest.MINIMAL_MANIFEST),
+                Arguments.of("every documented requirement form", """
+                        #:schema https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.toml.schema.json
+                        [package]
+                        name = "a1-b"
+                        module = "_x.$y.Z9"
+                        java = "17"
+                        provides = []
+
+                        [dependencies]
+                        "github.com/acme/min" = "1.4.0"
+                        "github.com/acme/table" = { version = "1.4.0" }
+                        "github.com/acme/tagged" = { tag = "v1.5.0-rc.1" }
+                        "github.com/acme/rev64" = { rev = "%s" }
+                        "gitlab.com/group/sub/lib" = { version = "1.4.0", git = "git@gitlab.com:group/sub/lib.git" }
+                        "git.example.com/team/lib" = "0.1.0-alpha.1+build.5"
+                        "example.com/.hidden/..x" = "1.0.0"
+                        "maven:org.slf4j:slf4j-api" = "[2.0,3.0)"
+
+                        [dev-dependencies]
+                        "github.com/acme/test-kit" = "2.0.0"
+                        """.formatted(COMMIT_64)));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource({"documentedManifests", "acceptedManifests"})
+    void manifestsTheParserAcceptsValidate(String name, String toml) {
+        ManifestParser.parse("ingot.toml", toml);
+        assertEquals(List.of(), ManifestSchema.validate(toml));
+    }
+
+    @Test
+    void docsContainAManifestExample() throws Exception {
+        assertFalse(documentedManifests().toList().isEmpty());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', quoteCharacter = '~', textBlock = """
+            missing package   | [dependencies]                                                                  | ~~
+            missing name      | [package]\\njava = "25"                                                         | /package
+            unknown top key   | name = "x"\\n[package]\\nname = "x"                                             | /name
+            unknown pkg key   | [package]\\nname = "x"\\nversoin = "1"                                          | /package/versoin
+            package array     | [[package]]\\nname = "x"                                                        | /package
+            bad name          | [package]\\nname = "Money"                                                      | /package/name
+            bad module        | [package]\\nname = "x"\\nmodule = "com.acme-money"                             | /package/module
+            bad java          | [package]\\nname = "x"\\njava = "25.0"                                          | /package/java
+            integer java      | [package]\\nname = "x"\\njava = 25                                              | /package/java
+            boolean license   | [package]\\nname = "x"\\nlicense = true                                         | /package/license
+            provides string   | [package]\\nname = "x"\\nprovides = "maven:com.acme:x"                          | /package/provides
+            bad provides      | [package]\\nname = "x"\\nprovides = ["com.acme:x"]                              | /package/provides/0
+            deps not a table  | dependencies = "x"\\n[package]\\nname = "x"                                     | /dependencies
+            array as dep      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = ["1"]              | /dependencies/github.com~1a~1b
+            v prefix          | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = "v1.0.0"           | /dependencies/github.com~1a~1b
+            not semver        | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = "^1.0"             | /dependencies/github.com~1a~1b
+            short path        | [package]\\nname = "x"\\n[dependencies]\\n"acme/b" = "1.0.0"                    | /dependencies/acme~1b
+            host without dot  | [package]\\nname = "x"\\n[dependencies]\\n"github/a/b" = "1.0.0"                | /dependencies/github~1a~1b
+            dot dot segment   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/../b" = "1.0.0"           | /dependencies/github.com~1..~1b
+            git suffix        | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b.git" = "1.0.0"        | /dependencies/github.com~1a~1b.git
+            maven no prefix   | [package]\\nname = "x"\\n[dependencies]\\n"org.slf4j:slf4j-api" = "2.0.0"       | /dependencies/org.slf4j:slf4j-api
+            maven no artifact | [package]\\nname = "x"\\n[dependencies]\\n"maven:org.slf4j" = "2.0.0"           | /dependencies/maven:org.slf4j
+            maven blank       | [package]\\nname = "x"\\n[dependencies]\\n"maven:a:b" = " "                     | /dependencies/maven:a:b
+            maven no version  | [package]\\nname = "x"\\n[dependencies]\\n"maven:a:b" = { }                     | /dependencies/maven:a:b
+            maven scope       | [package]\\nname = "x"\\n[dependencies]\\n"maven:a:b" = { version = "1", scope = "test" } | /dependencies/maven:a:b/scope
+            two forms         | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { version = "1.0.0", tag = "v1.0.0" } | /dependencies/github.com~1a~1b
+            git only          | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { git = "x" }      | /dependencies/github.com~1a~1b
+            blank git         | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { version = "1.0.0", git = "" } | /dependencies/github.com~1a~1b/git
+            tag without v     | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { tag = "1.0.0" }  | /dependencies/github.com~1a~1b/tag
+            short rev         | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { rev = "a91f3c0" } | /dependencies/github.com~1a~1b/rev
+            uppercase rev     | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { rev = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } | /dependencies/github.com~1a~1b/rev
+            unknown dep key   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { branch = "main" } | /dependencies/github.com~1a~1b/branch
+            dev dependency    | [package]\\nname = "x"\\n[dev-dependencies]\\n"github.com/a/b" = "1"            | /dev-dependencies/github.com~1a~1b
+            """)
+    void manifestsTheParserRejectsFailAtTheOffendingValue(String name, String input, String pointer) {
+        String toml = input.replace("\\n", "\n");
+        assertThrows(TomlException.class, () -> ManifestParser.parse("ingot.toml", toml));
+        String expected = pointer == null ? "" : pointer;
+        List<ManifestSchema.Problem> problems = ManifestSchema.validate(toml);
+        Set<String> pointers = new TreeSet<>();
+        problems.forEach(p -> pointers.add(p.pointer()));
+        // The most specific error is at the offending value; the others are its ancestors
+        // (a failed oneOf on the enclosing value), never somewhere else in the manifest.
+        assertTrue(pointers.contains(expected), problems.toString());
+        for (String p : pointers) {
+            assertTrue(expected.equals(p) || expected.startsWith(p + "/") || p.isEmpty(), problems.toString());
+        }
+    }
+
+    @Test
+    void schemaDefaultJavaIsTheParserDefault() throws Exception {
+        JsonNode schema = new ObjectMapper().readTree(Files.readString(ManifestSchema.file()));
+        String java = schema.at("/$defs/package/properties/java/default").asText();
+        assertEquals(PackageInfo.DEFAULT_JAVA, java);
+        assertEquals(PackageInfo.DEFAULT_JAVA, ManifestParser.parse("ingot.toml", MINIMAL).pkg().java());
+    }
+
+    private static final String MINIMAL = ManifestParserTest.MINIMAL_MANIFEST;
+}

@@ -52,22 +52,93 @@ at a working copy, and `ingot.lock` records that an override is active so CI ref
 
 ## Tier 1: editing `ingot.toml`
 
-`schemas/ingot.toml.schema.json` describes every key with a description, examples and
-allowed values. `ingot init` writes the directive that schema-aware TOML extensions
-read:
+[`schemas/ingot.toml.schema.json`](../schemas/ingot.toml.schema.json) (JSON Schema draft
+2020-12) describes every key `ManifestParser` accepts, with a description, examples,
+allowed values and patterns: package names, JPMS module names, the Java release,
+package paths, Maven coordinates, semantic versions, version tags and full commit ids.
+Unknown keys are reported, as the parser reports them. The test suite checks that the
+schema and the parser agree: the examples in [manifest.md](manifest.md), the parser's
+own sample manifests and the output of `ingot init` validate, and manifests the parser
+rejects fail validation at the offending key or value.
+
+`ingot init` writes the directive that schema-aware TOML extensions read on the first
+line:
 
 ```toml
 #:schema https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.toml.schema.json
 ```
 
-- **VS Code**: Even Better TOML (Taplo) honors the directive and, once registered,
-  the SchemaStore catalog entry for `ingot.toml`.
-- **IntelliJ IDEA**: the bundled TOML plugin uses SchemaStore mappings; a manual mapping
-  works before registration (Settings, Languages and Frameworks, Schemas and DTDs, JSON
-  Schema Mappings).
-- **Zed, Helix, Neovim**: through Taplo as the TOML language server.
+While the repository is private that URL needs GitHub credentials, so editors cannot
+download it yet. Until then, point the directive or the editor mapping at a local copy
+of the schema, for example `#:schema ./schemas/ingot.toml.schema.json` relative to the
+manifest, or an absolute `file://` URL.
 
-The SchemaStore registration happens when the repository is public (ING-10).
+### VS Code
+
+Install Even Better TOML (`tamasfe.even-better-toml`), which runs Taplo. It honors the
+`#:schema` directive with no further setup. Without the directive, map the file in
+`settings.json`:
+
+```json
+{
+  "evenBetterToml.schema.associations": {
+    "^(.*(/|\\\\)ingot\\.toml|ingot\\.toml)$": "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.toml.schema.json"
+  }
+}
+```
+
+Once the SchemaStore entry exists, Even Better TOML picks it up from the catalog and
+neither the directive nor the mapping is needed.
+
+### IntelliJ IDEA
+
+The bundled TOML plugin validates against JSON Schemas and reads SchemaStore mappings.
+Before registration, add a manual mapping: Settings, Languages and Frameworks, Schemas
+and DTDs, JSON Schema Mappings, then add an entry with the schema URL (or the local
+file), schema version "JSON Schema version 2020-12" if offered, and a file path pattern
+`ingot.toml`.
+
+### Zed, Helix and Neovim
+
+These editors use Taplo as the TOML language server, which honors the `#:schema`
+directive. To map the file without the directive, add a `.taplo.toml` at the
+repository root:
+
+```toml
+[[rule]]
+include = ["**/ingot.toml"]
+
+[rule.schema]
+path = "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.toml.schema.json"
+```
+
+- **Zed**: the TOML extension starts Taplo; no editor setting is needed.
+- **Helix**: Taplo is the default TOML language server once `taplo` is on the `PATH`
+  (`hx --health toml` shows it).
+- **Neovim**: enable `taplo` in nvim-lspconfig (`vim.lsp.enable("taplo")` or
+  `require("lspconfig").taplo.setup({})`).
+
+The schema carries Taplo hints (`x-taplo`): documentation links on keys and the keys
+inserted when a table is created.
+
+### SchemaStore registration
+
+Registration in the [SchemaStore catalog](https://www.schemastore.org) waits until the
+repository is public (ING-18), because the catalog must be able to fetch the schema.
+The entry to add to `src/api/json/catalog.json` in SchemaStore is:
+
+```json
+{
+  "name": "Ingot manifest",
+  "description": "Ingot git-native JVM dependency manifest (ingot.toml)",
+  "fileMatch": ["ingot.toml"],
+  "url": "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.toml.schema.json"
+}
+```
+
+The pull request description can read: "Add the schema for `ingot.toml`, the manifest of
+Ingot, a git-native dependency layer for the JVM. The schema is maintained in the Ingot
+repository and tested against the manifest parser."
 
 ## Tier 2: projects without Gradle or Maven
 
