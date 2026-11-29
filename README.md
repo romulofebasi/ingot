@@ -175,6 +175,7 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 | `ingot tree` | Show the dependency graph with resolved versions and commits |
 | `ingot model` | Emit `ingot.model/1` JSON for bridges and tools |
 | `ingot lsp` | Serve the `ingot.toml` language server on stdin and stdout, for editors |
+| `ingot ide sync` | Write Eclipse (jdt.ls) and IntelliJ project files from the model, for projects without Gradle or Maven |
 
 Add `--locked` to fail instead of changing the lock, and `--json` for machine output.
 When `ingot.lock` and the cache already answer, `lock`, `fetch` and `model` make no network

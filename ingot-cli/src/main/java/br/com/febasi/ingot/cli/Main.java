@@ -51,6 +51,7 @@ public final class Main {
               tree       Show the dependency graph with versions and commits
               model      Print ingot.model/1 JSON for bridges and tools
               lsp        Serve the ingot.toml language server on stdin and stdout
+              ide sync   Write Eclipse (jdt.ls) and IntelliJ project files from the model
 
             Options:
               -C <dir>       Run as if started in <dir>
@@ -61,11 +62,17 @@ public final class Main {
                              instead of trusting its verification record
               --json         (resolve) Print ingot.model/1 without fetching sources
               --no-fetch     (model) Do not materialize sources; directories are null
+                             (ide sync) Download nothing; use the trees already cached
+              --eclipse      (ide sync) Only .project, .classpath and .settings/
+              --idea         (ide sync) Only .idea/ and the .iml modules
               -h, --help     Show this help
               --version      Show the version
 
             Environment:
               INGOT_HOME     Cache directory (default ~/.ingot)
+              INGOT_MAVEN_REPO
+                             Local Maven repository ide sync reads passthrough artifacts
+                             from (default ~/.m2/repository)
 
             Documentation: https://github.com/romulofebasi/ingot#readme
             """;
@@ -129,6 +136,7 @@ public final class Main {
                 case "tree" -> tree(dir, options);
                 case "model" -> model(dir, options);
                 case "lsp" -> lsp(options);
+                case "ide" -> new br.com.febasi.ingot.cli.ide.IdeCommand(out, err, env, git).run(dir, args.subList(1, args.size()));
                 default -> throw new UsageException("unknown command \"" + command + "\"");
             };
         } catch (UsageException e) {
@@ -185,6 +193,9 @@ public final class Main {
             throw new IngotException("cannot write " + file + ": " + e.getMessage(), e);
         }
         out.println("wrote " + ManifestParser.FILE_NAME);
+        if (br.com.febasi.ingot.cli.ide.GitIgnore.add(dir)) {
+            out.println("updated .gitignore for the files `ingot ide sync` writes");
+        }
         return OK;
     }
 

@@ -142,18 +142,105 @@ repository and tested against the manifest parser."
 
 ## Tier 2: projects without Gradle or Maven
 
-From v0.7.0 a project can be built by Ingot alone. Editors still need a project model,
-so `ingot ide sync` writes the files they read from `ingot.model/1`:
+A project built by Ingot alone (standalone mode, [ADR-0009](adr/0009-usage-modes.md)) has
+no Gradle or Maven file for an editor to import. `ingot ide sync` writes the files editors
+read, from `ingot.model/1` ([ADR-0006](adr/0006-ingot-model-integration-contract.md)): it
+builds the model as `ingot model` does and renders it, so it never resolves on its own.
 
-| File | Read by |
-| :-- | :-- |
-| `.project`, `.classpath`, `.settings/org.eclipse.jdt.core.prefs` | Eclipse JDT and jdt.ls, which powers VS Code Java, Neovim (nvim-jdtls), Zed and Helix |
-| `.idea/modules.xml`, `*.iml`, `.idea/libraries/` | IntelliJ IDEA |
+```console
+$ ingot ide sync              # Eclipse and IntelliJ files
+$ ingot ide sync --eclipse    # only .project, .classpath and .settings/
+$ ingot ide sync --idea       # only .idea/ and the .iml modules
+$ ingot ide sync --no-fetch   # download nothing; use the trees already in the cache
+```
 
-Generated files carry a header comment, are idempotent, and are listed in
-`.gitignore` by `ingot init`. A Build Server Protocol server is a later option if file
-generation proves too static; it is deliberately not the first step because BSP
-support differs between editors.
+| File | Read by | Content |
+| :-- | :-- | :-- |
+| `.project` | Eclipse JDT and jdt.ls, which powers VS Code Java, Neovim (nvim-jdtls), Zed and Helix | A Java project named after the root, with one linked folder per source folder of every git package (`ingot-<name>-java`, `ingot-<name>-resources`) pointing at its read-only tree in the Ingot cache |
+| `.classpath` | Same | The root's standard folders (`src/main/java` always, `src/main/resources`, `src/test/java`, `src/test/resources` when present; the test ones with the `test` attribute), the linked package folders, the JRE container `JavaSE-<java>`, and every Maven passthrough artifact found in the local Maven repository, with its `-sources.jar` attached when present |
+| `.settings/org.eclipse.jdt.core.prefs` | Same | Compliance, source and target set to the root's `java`, with `--release` enabled |
+| `.idea/modules.xml`, `<name>.iml` | IntelliJ IDEA | The root module with the same standard folders |
+| `.idea/ingot/ingot.<name>.iml` | IntelliJ IDEA | One module per git package, grouped under `ingot`, whose content root is the cached tree, with `src/main/java` and `src/main/resources` marked |
+| `.idea/libraries/ingot_*.xml` | IntelliJ IDEA | One project library per Maven passthrough artifact found locally, with its sources jar |
+| `.idea/misc.xml` | IntelliJ IDEA | The project SDK named after the root's `java` (for example `25`) and its language level |
+
+How the model maps to the files:
+
+- **Packages are sources, not jars.** Every git package is presented with its source tree,
+  as the Gradle bridge does, so navigation and breakpoints land in the commit recorded in
+  `ingot.lock`. The trees are read-only, so an accidental edit fails.
+- **Scopes follow the graph.** A package that only `[dev-dependencies]` reach is marked
+  for tests (the `test` attribute in Eclipse, scope `TEST` in IntelliJ), and so is a Maven
+  artifact that only tests use. IntelliJ module dependencies follow each package's own
+  `dependencies` and are exported, so a dependency's API types reach its consumers.
+- **`provides` is honored.** A Maven entry with `providedBy` set is never listed as a
+  library; the providing package is used instead.
+- **Maven artifacts are passed through, not resolved.** Ingot does not download Maven
+  artifacts (that is Gradle's, Maven's or, later, ING-34's job). `ide sync` looks for
+  `group/artifact/version/artifact-version.jar` in `INGOT_MAVEN_REPO`, by default
+  `~/.m2/repository`, and prints a warning for each one it cannot find. Transitive Maven
+  dependencies are not added. When two packages request different versions of one
+  artifact, the root's request wins, otherwise the first package's in path order, with a
+  warning.
+- **JPMS.** The Eclipse files place every package on the root project's source path, with
+  each package's `module-info.java` excluded, so a root `module-info.java` cannot
+  `requires` them; `ide sync` warns when the root declares a module. IntelliJ, with a
+  module per package, and the Gradle bridge do not have this limit.
+
+Rules:
+
+- **Generated and overwritten.** Every file starts with a comment saying that
+  `ingot ide sync` generated it and that the next sync overwrites it. Edits are lost,
+  including those an IDE makes to these files; change `ingot.toml` and sync again.
+- **Idempotent and deterministic.** The output depends only on the model, the trees it
+  names and the local Maven repository. A file whose content did not change is not
+  written, so a second run prints `IDE files are up to date` and leaves every byte and
+  timestamp as it was. Modules and libraries in `.idea/ingot/` and `.idea/libraries/ingot_*`
+  that the model no longer names are removed.
+- **No hidden network.** Like `ingot model`, a sync answers from `ingot.lock` and the cache
+  when they are current, with no git host contacted. Otherwise it resolves and fetches as
+  `ingot model` does. With `--no-fetch`, trees are read from the mirrors already in the
+  cache; when the cache cannot answer, the files are written without the packages that
+  have no tree, and a warning names each one.
+- **Ignored by git.** `ingot init` appends the generated paths to `.gitignore` (creating
+  it when needed): `/.project`, `/.classpath`, `/.settings/`, `/bin/`, `/*.iml`,
+  `/.idea/modules.xml`, `/.idea/misc.xml`, `/.idea/ingot/`, `/.idea/libraries/ingot_*.xml`
+  and `/out/` (the output folders the files name). A line already covered, such as an
+  existing `.idea/`, is not added twice. `ide sync` itself never edits `.gitignore`, a file
+  under version control the user did not ask it to touch; when lines are missing it
+  prints a `hint:` with them.
+
+A Build Server Protocol server is a later option if file generation proves too static; it
+is deliberately not the first step because BSP support differs between editors.
+
+### Manual check: VS Code with the Java extension
+
+1. Install "Extension Pack for Java" (or only "Language Support for Java by Red Hat",
+   `redhat.java`) and make a JDK of the manifest's `java` release known to it
+   (`java.configuration.runtimes` with the name `JavaSE-25`, or `JAVA_HOME`).
+2. In a project with a git dependency, run `ingot lock` and `ingot ide sync`.
+3. Open the folder. The status bar shows the Java language server importing an Eclipse
+   project (not Gradle or Maven). The Java Projects view lists `ingot-<name>-java`
+   folders.
+4. Type a class of the dependency in a root source file. Completion offers it and adds
+   the import; there is no "cannot be resolved" diagnostic.
+5. Go to Definition (F12) on that class opens the file under
+   `~/.ingot/src/<path>@<version>-<commit>/`, read-only.
+6. If the workspace was opened before the sync, run "Java: Clean Java Language Server
+   Workspace" once, since jdt.ls caches the project description.
+
+### Manual check: IntelliJ IDEA
+
+1. Run `ingot ide sync`, then File, Open, and pick the project directory (not a Gradle
+   or Maven file). IntelliJ opens the `.idea` project.
+2. If IntelliJ reports that the SDK `25` is missing, choose a JDK of that release in
+   Project Structure, Project, SDK, or name an installed JDK `25`.
+3. The Project view shows the root module and, grouped under `ingot`, one module per git
+   package whose content root is in `~/.ingot/src`.
+4. A class of a dependency resolves in a root source file, and Navigate, Declaration
+   opens the cached file; editing it reports that the file is read-only.
+5. Run `ingot ide sync` again after changing `ingot.toml`; IntelliJ reloads the changed
+   files.
 
 ## Tier 3: `ingot lsp` and the IntelliJ plugin
 
