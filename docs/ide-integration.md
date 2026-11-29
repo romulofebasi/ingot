@@ -36,8 +36,8 @@ flowchart TB
 Most Java developers already open projects through Gradle or Maven import. The bridges
 make git dependencies look like **local modules**, not like opaque jars:
 
-- The Gradle settings plugin includes each package as a `java-library` project whose
-  project directory is the cached source tree. IntelliJ shows it under the project with
+- The Gradle settings plugin ([gradle-plugin.md](gradle-plugin.md)) includes each package
+  as a `java-library` project whose project directory is the cached source tree. IntelliJ shows it under the project with
   a distinct group (`ingot`), so it is obvious which modules come from git.
 - Source navigation lands in the exact commit recorded in `ingot.lock`.
 - Breakpoints in a dependency work without attaching sources.
@@ -110,5 +110,7 @@ such as "Add dependency from git URL", and notifications when the lock drifts af
 2. **Cheap first.** Generated files and schemas before plugins.
 3. **Same answer everywhere.** The CLI, the bridge and the LSP show the same versions
    and commits because they read the same lock.
-4. **No hidden network.** Opening a project never fetches; IDEs show what is locked and
-   offer to resolve.
+4. **No hidden network.** Ingot's own editor tooling (`ide sync`, `ingot lsp`) never
+   fetches on open; it shows what is locked and offers to resolve. The Gradle bridge is
+   the exception by nature: an IDE import is a Gradle build, and the plugin resolves and
+   fetches when Gradle configures, as Gradle does for any dependency.

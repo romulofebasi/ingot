@@ -6,3 +6,4 @@ plugins {
 rootProject.name = "ingot"
 
 include("ingot-core", "ingot-cli")
+include("ingot-gradle-plugin")

@@ -44,8 +44,9 @@ billing
 ```
 
 > Status: pre-release, private. The core resolver and CLI of milestone
-> [v0.2.0](https://github.com/romulofebasi/ingot/milestone/1) are merged; v0.3.0 brings the
-> Gradle plugin, benchmarks and performance work. Nothing is published yet. See the [roadmap](ROADMAP.md).
+> [v0.2.0](https://github.com/romulofebasi/ingot/milestone/1) are merged, and so is the
+> Gradle settings plugin of v0.3.0; benchmarks and performance work are next. Nothing is
+> published yet. See the [roadmap](ROADMAP.md).
 
 ## Why
 
@@ -112,9 +113,28 @@ See [docs/lockfile.md](docs/lockfile.md) for the exact rules.
 Ingot does not ask you to leave Gradle or Maven. It adds git dependencies to them.
 
 ```kotlin
-// settings.gradle.kts (v0.3.0)
-plugins { id("br.com.febasi.ingot") version "0.3.0" }
+// settings.gradle.kts: next to ingot.toml
+pluginManagement { includeBuild("../ingot") }   // a checkout of this repository, until it is published
+plugins { id("br.com.febasi.ingot") }
 ```
+
+```kotlin
+// build.gradle.kts
+dependencies {
+    implementation(ingot("github.com/acme/money-java"))
+}
+```
+
+```console
+$ ./gradlew build                      # writes ingot.lock when the resolution changed
+$ ./gradlew build -Pingot.locked=true  # in CI: fail instead of changing ingot.lock
+```
+
+Each git package becomes a project `:ingot:<name>` whose sources are the read-only tree in
+the Ingot cache, so your IDE shows it as a module you can navigate and debug. The Gradle
+daemon needs JDK 25. Details: [docs/gradle-plugin.md](docs/gradle-plugin.md).
+
+Maven (v0.5.0, planned):
 
 ```xml
 <!-- .mvn/extensions.xml (v0.5.0) -->
@@ -195,6 +215,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [Manifest reference](docs/manifest.md): every key of `ingot.toml`
 - [Lockfile](docs/lockfile.md): format and verification rules
 - [`ingot.model/1`](docs/model.md): the integration contract
+- [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
 - [IDE integration](docs/ide-integration.md)
 - [Security model](docs/security.md)
 - [Comparison with existing tools](docs/comparison.md)

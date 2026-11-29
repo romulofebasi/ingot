@@ -74,7 +74,7 @@ flowchart LR
         model[model<br/>ingot.model/1]
     end
     cli[ingot-cli] --> core
-    gradle[ingot-gradle-plugin<br/>v0.3.0] --> core
+    gradle[ingot-gradle-plugin] --> core
     maven[ingot-maven-extension<br/>v0.5.0] --> core
     lspmod[ingot-lsp<br/>v0.4.0] --> core
 
@@ -228,15 +228,15 @@ additively within `/1`.
 
 ## How a bridge builds a git dependency
 
-The Gradle plugin (v0.3.0) is the first and most important integration:
+The Gradle plugin is the first and most important integration ([gradle-plugin.md](gradle-plugin.md)):
 
 ```mermaid
 flowchart TB
     s[settings.gradle.kts<br/>plugins id br.com.febasi.ingot] --> r[resolve ingot.toml with ingot-core]
     r --> f[materialize sources in ~/.ingot/src]
     f --> p["include(':ingot:money-java')<br/>projectDir = cached source<br/>buildDir = build/ingot/..."]
-    p --> j[apply java-library,<br/>release from manifest,<br/>dependencies from the model]
-    j --> sub[substitute maven coordinates<br/>listed in provides]
+    p --> j[apply java-library,<br/>release from manifest,<br/>dependencies from the resolution graph]
+    j --> sub[substitute the package coordinate;<br/>provides coordinates: ING-9]
     sub --> ide[IDE import: modules with sources,<br/>breakpoints, navigation]
 ```
 
@@ -250,6 +250,7 @@ breakpoints work, and Gradle compiles it incrementally.
 ingot/
 ├── ingot-core/      resolution engine (JDK only)
 ├── ingot-cli/       the ingot command
+├── ingot-gradle-plugin/  the Gradle settings plugin (bridge mode)
 ├── schemas/         JSON Schemas: ingot.toml, ingot.model/1
 ├── docs/            this documentation and the ADRs
 └── scripts/         release, toolchain check, standards scripts
