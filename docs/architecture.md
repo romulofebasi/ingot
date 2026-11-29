@@ -161,14 +161,18 @@ $INGOT_HOME (default ~/.ingot)
 │   └── <sha256(url)[0:16]>.git      bare mirror, one per repository URL
 ├── src/
 │   └── <path>@<version>-<commit[0:12]>/   read-only source tree, extracted from the mirror
+├── verified/
+│   └── <key>                        verification record of one tree (path, commit, hash)
 └── build/                           compiled outputs, content-addressed (v0.7.0)
 ```
 
 Mirrors make repeated resolution offline-capable: `ls-remote` is attempted first and a
 network failure falls back to the mirror's tags with a warning. When `ingot.lock` matches
 the manifest and the mirrors hold every locked commit, commands skip the network
-entirely ([lock fast path](lockfile.md#the-fast-path)). Source trees are never
-modified in place. Bridges write their build outputs outside `src/`.
+entirely ([lock fast path](lockfile.md#the-fast-path)). A tree is hashed once when it is
+written or checked and the result is recorded under `verified/`; later commands trust the
+record and read no file of the tree until `--verify` asks
+([verify once](lockfile.md#verify-once)). Source trees are never modified in place. Bridges write their build outputs outside `src/`.
 
 The layout above is v0.2.0. From v0.3.0 the global store of
 [ADR-0012](adr/0012-global-content-addressed-store.md) replaces per-version copies:

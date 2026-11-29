@@ -11,6 +11,7 @@ import br.com.febasi.ingot.resolve.Resolver;
 import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
+import br.com.febasi.ingot.source.VerifiedTree;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -106,7 +107,10 @@ public final class Workspace {
         Map<String, Materialized> sources = new LinkedHashMap<>();
         List<LockEntry> entries = new ArrayList<>();
         for (ResolvedPackage p : res.packages()) {
-            Materialized m = source.materialize(p.ref(), p.version(), p.commit());
+            Optional<LockEntry> same = existing.flatMap(l -> l.find(p.path())).filter(e -> e.commit().equals(p.commit()));
+            Materialized m = same.flatMap(e -> source.verifiedTree(p.ref(), p.version(), p.commit(), e.hash()))
+                    .map(VerifiedTree::tree)
+                    .orElseGet(() -> source.materialize(p.ref(), p.version(), p.commit()));
             existing.flatMap(l -> l.find(p.path())).ifPresent(e -> {
                 if (e.commit().equals(p.commit()) && !e.hash().equals(m.hash())) {
                     throw mismatch(p.path(), p.commit(), e.hash(), m.hash());
@@ -143,7 +147,8 @@ public final class Workspace {
      * Materializes every locked package and verifies its content hash, without resolving.
      * A locked commit already in the cache is read from it without contacting its host,
      * unless {@code refresh} is set; fetch never resolves, so it does not need the inputs
-     * digest to trust the lock.
+     * digest to trust the lock. Without {@code refresh}, a tree with a verification record for
+     * its locked hash is not hashed again (docs/lockfile.md, "Verify once").
      */
     public List<Materialized> fetch(boolean refresh) {
         Lockfile lock = lockfile().orElseThrow(() -> new IngotException(
@@ -152,6 +157,11 @@ public final class Workspace {
         List<Materialized> out = new ArrayList<>();
         for (LockEntry e : lock.entries()) {
             PackageRef ref = new PackageRef(e.path(), e.source());
+            Optional<VerifiedTree> known = refresh ? Optional.empty() : recorded(source, e);
+            if (known.isPresent()) {
+                out.add(known.get().tree());
+                continue;
+            }
             PackageSource from = offline.isPresent() && source.cached(ref, e.commit()) ? offline.get() : source;
             out.add(verified(from, e));
         }
@@ -203,7 +213,8 @@ public final class Workspace {
     /**
      * The offline view of the source when {@code lock} can answer for the current manifest
      * on its own: its inputs digest matches (so it was written by Ingot for exactly these
-     * root requirements and has not been edited since) and every locked commit is cached.
+     * root requirements and has not been edited since) and every locked commit is cached,
+     * either as a recorded verified tree or as a commit in the mirror.
      */
     private Optional<PackageSource> answeredByCache(Lockfile lock) {
         if (lock.inputs().isEmpty() || !lock.inputs().equals(Lockfile.inputs(manifest(), lock.entries()))) {
@@ -214,7 +225,7 @@ public final class Workspace {
             return Optional.empty();
         }
         for (LockEntry e : lock.entries()) {
-            if (!source.cached(new PackageRef(e.path(), e.source()), e.commit())) {
+            if (recorded(source, e).isEmpty() && !source.cached(new PackageRef(e.path(), e.source()), e.commit())) {
                 return Optional.empty();
             }
         }
@@ -225,7 +236,8 @@ public final class Workspace {
      * The build list recorded in {@code lock}, read through the offline {@code cache}. With
      * {@code materialize}, every tree is materialized and checked against its locked hash,
      * and each manifest is read from the verified tree; without it, manifests are read
-     * from the cache at their locked commits.
+     * from the cache at their locked commits. A tree with a verification record for its locked
+     * hash is taken from the record, with its manifest, and no file of it is read.
      */
     private LockResult fromLock(Lockfile lock, PackageSource cache, boolean materialize) {
         Map<String, Materialized> sources = new LinkedHashMap<>();
@@ -233,7 +245,13 @@ public final class Workspace {
         for (LockEntry e : lock.entries()) {
             PackageRef ref = new PackageRef(e.path(), e.source());
             Manifest m;
-            if (materialize) {
+            Optional<VerifiedTree> known = recorded(cache, e);
+            if (known.isPresent()) {
+                m = known.get().manifest();
+                if (materialize) {
+                    sources.put(e.path(), known.get().tree());
+                }
+            } else if (materialize) {
                 Materialized tree = verified(cache, e);
                 sources.put(e.path(), tree);
                 m = manifestIn(tree.directory(), e);
@@ -253,6 +271,10 @@ public final class Workspace {
         } catch (IOException ex) {
             throw new IngotException("cannot read " + file + ": " + ex.getMessage(), ex);
         }
+    }
+
+    private static Optional<VerifiedTree> recorded(PackageSource from, LockEntry e) {
+        return from.verifiedTree(new PackageRef(e.path(), e.source()), e.version(), e.commit(), e.hash());
     }
 
     private static Materialized verified(PackageSource from, LockEntry e) {

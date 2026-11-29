@@ -29,7 +29,8 @@ flowchart LR
 ## What Ingot guarantees
 
 - **Pinned content.** After `ingot lock`, every build uses exactly the commits and file
-  contents recorded in `ingot.lock`, or fails.
+  contents recorded in `ingot.lock`, or fails. The local cache is checked when it is
+  written and on `--verify`; see below for what happens between the two.
 - **Moved tags are loud.** A tag that points at a different commit than the lock says is
   an error, never an update.
 - **No credential handling.** Ingot runs the system `git` with prompts disabled. It does
@@ -44,6 +45,11 @@ flowchart LR
   what you depend on, as with any package manager.
 - **That a repository stays available.** A deleted repository cannot be fetched. Use
   `ingot vendor` (v0.6.0) or keep mirrors for anything critical.
+- **That the cache was not edited after it was verified.** Each tree in `~/.ingot` is
+  hashed once and recorded; later commands trust the record and notice a deleted or
+  replaced tree, but not a file edited in place. Anyone who can write to `~/.ingot` can
+  change what you build until `ingot fetch --verify` hashes every tree again. CI that
+  restores the cache should run it ([verify once](lockfile.md#verify-once)).
 - **Authenticity of the first resolution.** The first `ingot lock` trusts whatever the
   host serves. Signed tags and release signatures are planned for v1.0.0.
 

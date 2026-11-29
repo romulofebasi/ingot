@@ -178,6 +178,8 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 Add `--locked` to fail instead of changing the lock, and `--json` for machine output.
 When `ingot.lock` and the cache already answer, `lock`, `fetch` and `model` make no network
 call; add `--refresh` to ask the git hosts anyway ([the fast path](docs/lockfile.md#the-fast-path)).
+Each source tree is hashed once and recorded, so a warm command reads no package file; add
+`--verify` to hash every tree again, as CI should ([verify once](docs/lockfile.md#verify-once)).
 
 ## Badges for your repository
 

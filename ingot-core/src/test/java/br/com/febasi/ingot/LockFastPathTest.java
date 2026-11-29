@@ -91,8 +91,7 @@ class LockFastPathTest {
         assertEquals("ingot.model/1", model.get("schema"));
         workspace().model(false);
 
-        assertEquals(List.of(), git.networkCalls(), "calls: " + git.calls());
-        assertFalse(git.calls().isEmpty(), "the cache is still read through git");
+        assertEquals(List.of(), git.calls(), "verified trees are answered by their records (ING-30)");
     }
 
     @Test
@@ -193,7 +192,7 @@ class LockFastPathTest {
     }
 
     @Test
-    void aTamperedCacheIsCaughtOnTheFastPath() throws Exception {
+    void aTamperedCacheIsCaughtOnTheFastPathWithVerify() throws Exception {
         Path tree;
         try (Stream<Path> dirs = Files.list(tmp.resolve("home/src/example.com/acme"))) {
             tree = dirs.filter(d -> d.getFileName().toString().startsWith("decimal@")).findFirst().orElseThrow();
@@ -202,7 +201,10 @@ class LockFastPathTest {
         assertTrue(file.toFile().setWritable(true));
         Files.writeString(file, "tampered\n");
 
-        IngotException e = assertThrows(IngotException.class, () -> workspace().lock(true, true));
+        // The verification record is trusted (ING-30); --verify hashes the tree again.
+        assertTrue(workspace().lock(true, true).offline());
+        Workspace verifying = new Workspace(app, new GitSource(tmp.resolve("home"), git.runner(), w -> {}).verifying());
+        IngotException e = assertThrows(IngotException.class, () -> verifying.lock(true, true));
         assertTrue(e.getMessage().startsWith("the cached sources in " + tree + " do not match commit "), e.getMessage());
         assertEquals(List.of(), git.networkCalls());
     }

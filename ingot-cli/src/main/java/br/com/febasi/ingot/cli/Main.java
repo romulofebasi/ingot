@@ -56,6 +56,8 @@ public final class Main {
               --locked       (lock) Fail instead of changing ingot.lock
               --refresh      (lock, fetch, model) Ask the git hosts even when ingot.lock
                              and the cache already answer, so moved tags are checked
+              --verify       (lock, fetch, model) Hash every cached source tree again
+                             instead of trusting its verification record
               --json         (resolve) Print ingot.model/1 without fetching sources
               --no-fetch     (model) Do not materialize sources; directories are null
               -h, --help     Show this help
@@ -146,11 +148,16 @@ public final class Main {
     }
 
     private Workspace workspace(Path dir) {
+        return workspace(dir, Set.of());
+    }
+
+    /** With {@code --verify} among {@code options}, no verification record is trusted. */
+    private Workspace workspace(Path dir, Set<String> options) {
         String configured = env.get("INGOT_HOME");
         Path home = configured != null && !configured.isBlank() ? Path.of(configured)
                 : Path.of(System.getProperty("user.home"), ".ingot");
         GitSource source = new GitSource(home.toAbsolutePath(), git, w -> err.println("warning: " + w));
-        return new Workspace(dir, source);
+        return new Workspace(dir, options.contains("--verify") ? source.verifying() : source);
     }
 
     private int init(Path dir, Set<String> options) {
@@ -198,9 +205,9 @@ public final class Main {
     }
 
     private int lock(Path dir, Set<String> options) {
-        allow(options, "lock", "--locked", "--refresh");
+        allow(options, "lock", "--locked", "--refresh", "--verify");
         long start = System.nanoTime();
-        Workspace.LockResult r = workspace(dir).lock(options.contains("--locked"), true, options.contains("--refresh"));
+        Workspace.LockResult r = workspace(dir, options).lock(options.contains("--locked"), true, options.contains("--refresh"));
         int git = r.resolution().packages().size();
         int maven = r.resolution().mavenCoordinates().size();
         out.printf(Locale.ROOT, "resolved %d %s (%d git, %d maven) in %.1fs%s%n", git + maven, git + maven == 1 ? "package" : "packages",
@@ -210,8 +217,8 @@ public final class Main {
     }
 
     private int fetch(Path dir, Set<String> options) {
-        allow(options, "fetch", "--refresh");
-        List<Materialized> sources = workspace(dir).fetch(options.contains("--refresh"));
+        allow(options, "fetch", "--refresh", "--verify");
+        List<Materialized> sources = workspace(dir, options).fetch(options.contains("--refresh"));
         out.println("verified " + sources.size() + (sources.size() == 1 ? " package" : " packages"));
         return OK;
     }
@@ -245,8 +252,8 @@ public final class Main {
     }
 
     private int model(Path dir, Set<String> options) {
-        allow(options, "model", "--no-fetch", "--refresh");
-        Map<String, Object> model = workspace(dir).model(!options.contains("--no-fetch"), options.contains("--refresh"));
+        allow(options, "model", "--no-fetch", "--refresh", "--verify");
+        Map<String, Object> model = workspace(dir, options).model(!options.contains("--no-fetch"), options.contains("--refresh"));
         if (!ModelBuilder.SCHEMA.equals(model.get("schema"))) {
             throw new IllegalStateException("model without schema");
         }

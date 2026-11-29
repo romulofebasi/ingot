@@ -105,6 +105,33 @@ class MainTest {
     }
 
     @Test
+    void verifyHashesTheCachedTreesAgainAndFailsOnTampering() throws Exception {
+        CountingGit git = CountingGit.create(tmp.resolve("bin"));
+        assertEquals(0, run(app, git, "lock").code());
+        git.reset();
+        assertEquals(0, run(app, git, "lock", "--locked").code());
+        assertEquals(java.util.List.of(), git.calls(), "a warm no-op runs no git process");
+
+        Path tree;
+        try (java.util.stream.Stream<Path> dirs = Files.list(tmp.resolve("home/src/example.com/acme"))) {
+            tree = dirs.filter(d -> d.getFileName().toString().startsWith("decimal@")).findFirst().orElseThrow();
+        }
+        Path manifest = tree.resolve("ingot.toml");
+        assertTrue(manifest.toFile().setWritable(true));
+        Files.writeString(manifest, Files.readString(manifest) + "# tampered\n");
+
+        assertEquals(0, run(app, git, "fetch").code(), "the warm path trusts the record");
+        for (String[] args : java.util.List.of(new String[] {"fetch", "--verify"}, new String[] {"lock", "--locked", "--verify"},
+                new String[] {"model", "--verify"})) {
+            Run r = run(app, git, args);
+            assertEquals(1, r.code(), String.join(" ", args) + ": " + r.out());
+            assertTrue(r.err().startsWith("error: the cached sources in " + tree + " do not match commit "), r.err());
+        }
+        assertEquals(java.util.List.of(), git.networkCalls(), "calls: " + git.calls());
+        assertTrue(run(app, "--help").out().contains("--verify"));
+    }
+
+    @Test
     void treeShowsTheGraph() {
         Run r = run(app, "tree");
         assertEquals(0, r.code(), r.err());

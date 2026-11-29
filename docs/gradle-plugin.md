@@ -210,11 +210,12 @@ result is the same. A changed `ingot.toml`, a changed lock or a tampered cache i
 never hidden by a cached configuration.
 
 When `ingot.toml` is unchanged and every locked commit is cached, the build takes the
-[lock fast path](lockfile.md#the-fast-path): no `git ls-remote`, no fetch, every tree still
-checked against its locked hash. It reads no tags, so a moved tag cannot change what is
+[lock fast path](lockfile.md#the-fast-path): no `git ls-remote`, no fetch, and every tree
+answered by its [verification record](lockfile.md#verify-once) without reading its files. It reads no tags, so a moved tag cannot change what is
 built, and it is reported by the next build that asks the hosts. Force that with
 `-Pingot.refresh=true`, the equivalent of `ingot lock --refresh`; CI that restores
-`INGOT_HOME` from a cache should run it on a schedule.
+`INGOT_HOME` from a cache should run it on a schedule, and run `ingot fetch --verify`
+before the build so every cached tree is hashed again.
 
 ## Manual check: IntelliJ IDEA import
 
