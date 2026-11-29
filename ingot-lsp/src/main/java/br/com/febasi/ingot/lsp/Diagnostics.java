@@ -1,0 +1,212 @@
+package br.com.febasi.ingot.lsp;
+
+import static br.com.febasi.ingot.lsp.Protocol.ERROR;
+import static br.com.febasi.ingot.lsp.Protocol.INFORMATION;
+import static br.com.febasi.ingot.lsp.Protocol.WARNING;
+import static br.com.febasi.ingot.lsp.Protocol.diagnostic;
+import static br.com.febasi.ingot.lsp.Protocol.range;
+
+import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.lock.LockEntry;
+import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.manifest.GitDependency;
+import br.com.febasi.ingot.manifest.Manifest;
+import br.com.febasi.ingot.manifest.ManifestParser;
+import br.com.febasi.ingot.manifest.PackagePath;
+import br.com.febasi.ingot.resolve.MajorConflictException;
+import br.com.febasi.ingot.resolve.Resolver;
+import br.com.febasi.ingot.source.PackageSource;
+import br.com.febasi.ingot.toml.Position;
+import br.com.febasi.ingot.toml.TomlException;
+import br.com.febasi.ingot.toml.TomlParser;
+import br.com.febasi.ingot.toml.TomlTable;
+import br.com.febasi.ingot.version.Requirement;
+import br.com.febasi.ingot.version.Version;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
+
+/**
+ * The diagnostics of one {@code ingot.toml} buffer. Everything here is local: the buffer,
+ * {@code ingot.lock} on disk and the git cache. No git host is contacted (the IDE rule "no
+ * hidden network" in docs/ide-integration.md).
+ */
+final class Diagnostics {
+    static final String SYNTAX = "syntax";
+    static final String MANIFEST = "manifest";
+    static final String PACKAGE_PATH = "package-path";
+    static final String LOCK_MISSING = "lock-missing";
+    static final String LOCK_UNREADABLE = "lock-unreadable";
+    static final String LOCK_MISSING_ENTRY = "lock-missing-entry";
+    static final String LOCK_STALE = "lock-stale";
+    static final String TWO_MAJORS = "two-majors";
+
+    /** Codes that {@code ingot lock} fixes; the server offers the lock action for them. */
+    static final Set<String> LOCK_CODES = Set.of(LOCK_MISSING, LOCK_MISSING_ENTRY, LOCK_STALE);
+
+    static final String SOURCE = ManifestParser.FILE_NAME;
+
+    private final String[] lines;
+    private final List<Map<String, Object>> out = new ArrayList<>();
+    /** Where each dependency key of the buffer starts, for diagnostics about that dependency. */
+    private final Map<String, Position> keys = new HashMap<>();
+    private Position dependencies = new Position(SOURCE, 1, 1);
+
+    private Diagnostics(String text) {
+        this.lines = ManifestText.lines(text);
+    }
+
+    /**
+     * @param dir the directory of the manifest, for {@code ingot.lock}; {@code null} for a buffer that is not a file
+     * @param offline the cache-only view of the git source, used to find two majors in the graph
+     */
+    static List<Map<String, Object>> of(String text, Path dir, Supplier<Optional<PackageSource>> offline) {
+        Diagnostics d = new Diagnostics(text);
+        Optional<Manifest> manifest = d.manifest(text);
+        if (manifest.isPresent() && dir != null) {
+            d.lock(manifest.get(), dir, offline);
+        }
+        return d.out;
+    }
+
+    private Optional<Manifest> manifest(String text) {
+        TomlTable root;
+        try {
+            root = TomlParser.parse(SOURCE, text);
+        } catch (TomlException e) {
+            report(e, SYNTAX);
+            return Optional.empty();
+        }
+        Set<Position> paths = new HashSet<>();
+        for (String table : ManifestText.DEPENDENCY_TABLES) {
+            TomlTable.Entry entry = root.entry(table);
+            if (entry == null || !(entry.value() instanceof TomlTable t)) {
+                continue;
+            }
+            if (table.equals("dependencies")) {
+                dependencies = entry.keyPosition();
+            }
+            for (String key : t.keys()) {
+                Position at = t.entry(key).keyPosition();
+                keys.putIfAbsent(key, at);
+                String problem = key.startsWith("maven:") ? null : PackagePath.problem(key);
+                if (problem != null) {
+                    paths.add(at);
+                    out.add(diagnostic(range(lines, at), ERROR, PACKAGE_PATH, "\"" + key + "\": " + problem
+                            + (key.contains(":") ? " (Maven coordinates start with \"maven:\")" : "")));
+                }
+            }
+        }
+        try {
+            return Optional.of(ManifestParser.parse(SOURCE, text));
+        } catch (TomlException e) {
+            if (!paths.contains(e.position())) {
+                report(e, MANIFEST);
+            }
+            return Optional.empty();
+        }
+    }
+
+    private void report(TomlException e, String code) {
+        String prefix = e.position() + ": ";
+        String message = e.getMessage().startsWith(prefix) ? e.getMessage().substring(prefix.length()) : e.getMessage();
+        out.add(diagnostic(range(lines, e.position()), ERROR, code, message));
+    }
+
+    private void lock(Manifest manifest, Path dir, Supplier<Optional<PackageSource>> offline) {
+        List<GitDependency> roots = new ArrayList<>(manifest.gitDependencies());
+        roots.addAll(manifest.gitDevDependencies());
+        Optional<Lockfile> read;
+        try {
+            read = Lockfile.read(dir);
+        } catch (IngotException e) {
+            out.add(diagnostic(range(lines, dependencies), ERROR, LOCK_UNREADABLE, Lockfile.FILE_NAME + " cannot be read: " + e.getMessage()));
+            return;
+        }
+        if (read.isEmpty()) {
+            if (!roots.isEmpty()) {
+                out.add(diagnostic(range(lines, dependencies), INFORMATION, LOCK_MISSING,
+                        "there is no " + Lockfile.FILE_NAME + " yet; run `ingot lock` to resolve and record the versions"));
+            }
+            return;
+        }
+        Lockfile lock = read.get();
+        // The inputs digest (docs/lockfile.md, "The fast path") answers "is the lock current"
+        // without resolving. A lock written by Ingot 0.2.0 has none; only the checks per
+        // dependency apply to it.
+        boolean current = !lock.inputs().isEmpty() && lock.inputs().equals(Lockfile.inputs(manifest, lock.entries()));
+        if (current) {
+            return;
+        }
+        int before = out.size();
+        for (GitDependency d : roots) {
+            stale(d, lock);
+        }
+        Set<String> required = new HashSet<>();
+        roots.forEach(d -> required.add(d.path()));
+        lock.entries().forEach(e -> required.addAll(e.dependencies()));
+        for (LockEntry e : lock.entries()) {
+            if (!required.contains(e.path())) {
+                out.add(diagnostic(range(lines, dependencies), WARNING, LOCK_STALE,
+                        Lockfile.FILE_NAME + " still lists " + e.path() + ", which nothing requires; run `ingot lock`"));
+            }
+        }
+        if (out.size() == before && !lock.inputs().isEmpty()) {
+            out.add(diagnostic(range(lines, dependencies), WARNING, LOCK_STALE,
+                    Lockfile.FILE_NAME + " was not written for this manifest; run `ingot lock`"));
+        }
+        majors(manifest, offline);
+    }
+
+    private void stale(GitDependency d, Lockfile lock) {
+        Position at = keys.getOrDefault(d.path(), dependencies);
+        Optional<LockEntry> found = lock.find(d.path());
+        if (found.isEmpty()) {
+            out.add(diagnostic(range(lines, at), WARNING, LOCK_MISSING_ENTRY,
+                    d.path() + " is not in " + Lockfile.FILE_NAME + " yet; run `ingot lock`"));
+            return;
+        }
+        LockEntry e = found.get();
+        String problem = null;
+        if (!e.source().equals(d.url())) {
+            problem = Lockfile.FILE_NAME + " fetches " + d.path() + " from " + e.source() + ", this manifest from " + d.url();
+        } else if (d.requirement() instanceof Requirement.Minimum min) {
+            Optional<Version> locked = Version.tryParse(e.version());
+            if (locked.isEmpty() || locked.get().major() != min.version().major() || locked.get().compareTo(min.version()) < 0) {
+                problem = Lockfile.FILE_NAME + " has " + d.path() + " " + e.version() + ", this manifest requires " + min.version()
+                        + " or newer within major " + min.version().major();
+            }
+        } else if (d.requirement() instanceof Requirement.Revision rev && !rev.commit().equals(e.commit())) {
+            problem = Lockfile.FILE_NAME + " has " + d.path() + " at commit " + e.commit() + ", this manifest requires rev " + rev.commit();
+        }
+        if (problem != null) {
+            out.add(diagnostic(range(lines, at), WARNING, LOCK_STALE, problem + "; run `ingot lock`"));
+        }
+    }
+
+    /**
+     * Two majors in the graph, when the cache already knows the graph: the core resolver runs
+     * against the cache-only source. Anything it cannot answer offline (a tag the cache has
+     * not seen, a repository never fetched) is left to {@code ingot lock}, not reported.
+     */
+    private void majors(Manifest manifest, Supplier<Optional<PackageSource>> offline) {
+        Optional<PackageSource> cache = offline.get();
+        if (cache.isEmpty()) {
+            return;
+        }
+        try {
+            new Resolver(cache.get()).resolve(manifest);
+        } catch (MajorConflictException e) {
+            Position at = keys.getOrDefault(e.path(), dependencies);
+            out.add(diagnostic(range(lines, at), ERROR, TWO_MAJORS, e.getMessage()));
+        } catch (IngotException e) {
+            // Not answerable from the cache alone; `ingot lock` reports it with the network.
+        }
+    }
+}

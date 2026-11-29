@@ -159,20 +159,186 @@ support differs between editors.
 
 Some help needs live data: which tags exist, what the lock says, whether a newer
 version is out. `ingot lsp` is a language server for `ingot.toml` that uses the core
-directly:
+directly. It speaks LSP over stdin and stdout (`ingot lsp`, or `ingot lsp --stdio` for
+clients that pass the flag) and only handles files named `ingot.toml`, so it can be
+attached to every TOML file next to Taplo.
 
-| Capability | Example |
-| :-- | :-- |
-| Completion | Typing a version lists the semver tags of that repository |
-| Hover | `money-java 1.4.0` shows the resolved version, commit, and who requires it |
-| Diagnostics | Unknown repository, tag not found, lock out of date, two majors in the graph |
-| Code actions | Update to the latest compatible tag, add the missing lock entry |
+| Capability | What it does | Network |
+| :-- | :-- | :-- |
+| Completion | Inside a version string (`"1.4.0"`, `{ version = "..." }`) lists the semver tags of that repository, newest first; inside `{ tag = "..." }` lists the tag names. Tags that are not versions are left out. | Yes: `git ls-remote`, only when completion is requested, cached for 5 minutes per URL |
+| Hover | On a dependency: the locked version and tag, the full commit, the source URL, and who requires it (this manifest and every locked package that depends on it) | No: reads `ingot.lock` |
+| Diagnostics | TOML syntax and manifest errors at the position the core parser reports; every invalid package path; no `ingot.lock` yet; lock out of date, on the dependency that changed; two majors of one package in the graph, when the git cache already holds the graph | No: the buffer, `ingot.lock` and the git cache |
+| Code action: update | Update to the latest compatible tag: same major, no pre-release, keeping the `version` or `tag` spelling | No: tags from the last completion or from the cache |
+| Code action: lock | "Run ingot lock" when the lock is missing or out of date, through the `ingot.lock` command | Yes: it is `ingot lock`, run because the user asked |
 
-One server serves every editor: VS Code through a thin extension, IntelliJ through its
-LSP API, Neovim, Zed and Helix through their standard LSP configuration. The IntelliJ
-plugin (v1.0.0) adds what LSP cannot express: a dependency graph tool window, actions
-such as "Add dependency from git URL", and notifications when the lock drifts after a
-`git pull`.
+How the checks work, so the answers match the CLI:
+
+- **Lock out of date** compares the lock's `inputs` digest with the open buffer
+  ([the fast path](lockfile.md#the-fast-path)), with no resolution. When it differs, each
+  dependency is checked against its `[[package]]` entry (missing, a requirement above the
+  locked version or on another major, another URL, another `rev`).
+- **Two majors** runs the core resolver against the cache-only view of the git source,
+  so it is the same rule `ingot lock` applies. Anything the cache cannot answer (a tag it
+  has not seen, a repository never fetched) is not reported; `ingot lock` reports it.
+- **Not reported:** an unknown repository and a tag that does not exist. Both need the
+  git host, and the server never contacts it on open or on edit.
+- **The lock command** locks the saved `ingot.toml`, as `ingot lock` in a terminal would;
+  save the buffer first. A lock written from a terminal is picked up on the next save or
+  edit of the manifest.
+
+The server reads `INGOT_HOME` like the CLI, so it shares the git cache with `ingot lock`.
+Its protocol is implemented on the JDK (no LSP library), which keeps the CLI a single
+dependency-free distribution and native-image friendly.
+
+### VS Code
+
+There is no published extension yet. A thin one is enough; it needs only the
+`vscode-languageclient` package:
+
+```json
+{
+  "name": "ingot-lsp",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.82.0" },
+  "activationEvents": ["workspaceContains:**/ingot.toml", "onLanguage:toml"],
+  "main": "./extension.js",
+  "dependencies": { "vscode-languageclient": "^9.0.1" }
+}
+```
+
+```js
+// extension.js
+const { LanguageClient } = require("vscode-languageclient/node");
+let client;
+exports.activate = () => {
+  client = new LanguageClient("ingot", "Ingot",
+    { command: "ingot", args: ["lsp"] },
+    { documentSelector: [{ scheme: "file", pattern: "**/ingot.toml" }] });
+  return client.start();
+};
+exports.deactivate = () => client && client.stop();
+```
+
+Any generic LSP client extension works the same way: command `ingot`, arguments
+`["lsp"]`, document pattern `**/ingot.toml`.
+
+### IntelliJ IDEA
+
+Without writing a plugin, install LSP4IJ and add a server under Settings, Languages and
+Frameworks, Language Servers: command `ingot lsp`, and a file name pattern mapping for
+`ingot.toml` (language TOML).
+
+A plugin built on the IntelliJ Platform LSP API registers the same command:
+
+```kotlin
+class IngotLspSupport : LspServerSupportProvider {
+    override fun fileOpened(project: Project, file: VirtualFile, starter: LspServerSupportProvider.LspServerStarter) {
+        if (file.name == "ingot.toml") starter.ensureServerStarted(IngotLspDescriptor(project))
+    }
+}
+
+private class IngotLspDescriptor(project: Project) : ProjectWideLspServerDescriptor(project, "Ingot") {
+    override fun isSupportedFile(file: VirtualFile) = file.name == "ingot.toml"
+    override fun createCommandLine() = GeneralCommandLine("ingot", "lsp")
+}
+```
+
+```xml
+<depends>com.intellij.modules.lsp</depends>
+<extensions defaultExtensionNs="com.intellij">
+  <platform.lsp.serverSupportProvider implementation="IngotLspSupport"/>
+</extensions>
+```
+
+### Neovim
+
+Start the server for each `ingot.toml`, next to `taplo`:
+
+```lua
+vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
+  pattern = "ingot.toml",
+  callback = function(args)
+    vim.lsp.start({
+      name = "ingot",
+      cmd = { "ingot", "lsp" },
+      root_dir = vim.fs.dirname(vim.api.nvim_buf_get_name(args.buf)),
+    })
+  end,
+})
+```
+
+With Neovim 0.11 and nvim-lspconfig style configuration:
+
+```lua
+vim.lsp.config("ingot", {
+  cmd = { "ingot", "lsp" },
+  filetypes = { "toml" },
+  root_markers = { "ingot.toml" },
+})
+vim.lsp.enable("ingot")
+```
+
+The server ignores TOML files that are not `ingot.toml`, so the wider `filetypes` is safe.
+
+### Helix
+
+In `languages.toml` (user or `.helix/languages.toml` in the repository):
+
+```toml
+[language-server.ingot]
+command = "ingot"
+args = ["lsp"]
+
+[[language]]
+name = "toml"
+language-servers = ["taplo", "ingot"]
+```
+
+### Zed
+
+Zed registers language servers through extensions. Until an Ingot extension is
+published, a development extension (Extensions, Install Dev Extension) needs two files:
+
+```toml
+# extension.toml
+id = "ingot"
+name = "Ingot"
+version = "0.0.1"
+schema_version = 1
+
+[language_servers.ingot]
+name = "Ingot"
+languages = ["TOML"]
+```
+
+```rust
+// src/lib.rs
+use zed_extension_api::{self as zed, LanguageServerId, Result};
+
+struct Ingot;
+
+impl zed::Extension for Ingot {
+    fn new() -> Self {
+        Ingot
+    }
+
+    fn language_server_command(&mut self, _id: &LanguageServerId, worktree: &zed::Worktree) -> Result<zed::Command> {
+        let ingot = worktree.which("ingot").ok_or("ingot is not on the PATH")?;
+        Ok(zed::Command { command: ingot, args: vec!["lsp".into()], env: Default::default() })
+    }
+}
+
+zed::register_extension!(Ingot);
+```
+
+Then keep Taplo next to it in `settings.json`:
+`"languages": { "TOML": { "language_servers": ["taplo", "ingot"] } }`.
+
+### The IntelliJ plugin
+
+The IntelliJ plugin (v1.0.0) adds what LSP cannot express: a dependency graph tool
+window, actions such as "Add dependency from git URL", and notifications when the lock
+drifts after a `git pull`.
 
 ## Design rules for every integration
 

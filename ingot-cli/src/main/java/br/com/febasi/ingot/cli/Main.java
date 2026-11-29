@@ -50,6 +50,7 @@ public final class Main {
               fetch      Download and verify the sources of every locked package
               tree       Show the dependency graph with versions and commits
               model      Print ingot.model/1 JSON for bridges and tools
+              lsp        Serve the ingot.toml language server on stdin and stdout
 
             Options:
               -C <dir>       Run as if started in <dir>
@@ -127,6 +128,7 @@ public final class Main {
                 case "fetch" -> fetch(dir, options);
                 case "tree" -> tree(dir, options);
                 case "model" -> model(dir, options);
+                case "lsp" -> lsp(options);
                 default -> throw new UsageException("unknown command \"" + command + "\"");
             };
         } catch (UsageException e) {
@@ -259,6 +261,15 @@ public final class Main {
         }
         out.print(Json.write(model));
         return OK;
+    }
+
+    /** The language server (docs/ide-integration.md, Tier 3). It owns stdin and stdout until the client exits. */
+    private int lsp(Set<String> options) {
+        allow(options, "lsp", "--stdio");
+        String configured = env.get("INGOT_HOME");
+        Path home = configured != null && !configured.isBlank() ? Path.of(configured)
+                : Path.of(System.getProperty("user.home"), ".ingot");
+        return new br.com.febasi.ingot.lsp.LanguageServer(System.in, out, home, git, version()).run();
     }
 
     static String version() {

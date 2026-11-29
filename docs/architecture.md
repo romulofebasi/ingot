@@ -92,7 +92,7 @@ flowchart LR
 | `ingot-cli` | Command-line entry point and output formatting | `ingot-core` |
 | `ingot-gradle-plugin` | Settings plugin that turns packages into source projects | `ingot-core`, Gradle API |
 | `ingot-maven-extension` | Core extension with a workspace reader | `ingot-core`, Maven API |
-| `ingot-lsp` | Language server for `ingot.toml` | `ingot-core` |
+| `ingot-lsp` | Language server for `ingot.toml` (`ingot lsp`), with JSON-RPC on the JDK | `ingot-core` |
 
 `ingot-core` has **no third-party dependencies** ([ADR-0005](adr/0005-jdk-only-core-and-system-git.md)).
 It is loaded inside Gradle and Maven class loaders, where a second copy of a TOML or

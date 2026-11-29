@@ -135,7 +135,8 @@ class ResolverTest {
                 .add(B, "1.0.0", "\"" + C + "\" = \"2.1.0\"")
                 .add(C, "1.0.0").add(C, "2.1.0");
         Manifest root = Universe.manifest("app", "\"" + A + "\" = \"1.0.0\"", "\"" + B + "\" = \"1.0.0\"");
-        IngotException e = assertThrows(IngotException.class, () -> new Resolver(u).resolve(root));
+        MajorConflictException e = assertThrows(MajorConflictException.class, () -> new Resolver(u).resolve(root));
+        assertEquals(C, e.path());
         assertEquals("two major versions of " + C + " are required, and the class path can hold only one:\n"
                 + "  root -> " + A + "@1.0.0 -> " + C + "@1.0.0\n"
                 + "  root -> " + B + "@1.0.0 -> " + C + "@2.1.0\n"
