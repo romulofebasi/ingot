@@ -156,10 +156,15 @@ project's `gradle.properties`, or local builds can no longer update the lock.
 
 The plugin is compatible with the configuration cache. Resolution runs as a Gradle value
 source, so it runs again on every build and a cached configuration is reused only when the
-result is the same. A changed `ingot.toml`, a changed lock or a moved tag is therefore never
-hidden by a cached configuration. The cost is one `git ls-remote` per repository per build
-until the lock fast path of [ADR-0011](adr/0011-performance-budgets-and-benchmarking.md)
-lands.
+result is the same. A changed `ingot.toml`, a changed lock or a tampered cache is therefore
+never hidden by a cached configuration.
+
+When `ingot.toml` is unchanged and every locked commit is cached, the build takes the
+[lock fast path](lockfile.md#the-fast-path): no `git ls-remote`, no fetch, every tree still
+checked against its locked hash. It reads no tags, so a moved tag cannot change what is
+built, and it is reported by the next build that asks the hosts. Force that with
+`-Pingot.refresh=true`, the equivalent of `ingot lock --refresh`; CI that restores
+`INGOT_HOME` from a cache should run it on a schedule.
 
 ## Manual check: IntelliJ IDEA import
 
