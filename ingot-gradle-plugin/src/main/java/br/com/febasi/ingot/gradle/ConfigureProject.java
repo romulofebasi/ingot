@@ -14,7 +14,7 @@ import org.gradle.api.tasks.compile.JavaCompile;
 
 /**
  * Runs before every project script. Every project gets the {@code ingot} extension and the
- * substitution of package coordinates; synthesized projects also become {@code java-library}
+ * substitution of package coordinates and of the Maven coordinates packages provide; synthesized projects also become {@code java-library}
  * projects with their build directory outside the read-only source cache.
  *
  * <p>Its only state is strings, so it is isolated and safe for the configuration cache.
@@ -57,6 +57,11 @@ final class ConfigureProject implements IsolatedAction<Project> {
                 s.substitute(s.module(IngotBuild.coordinate(p.path())))
                         .using(s.project(build.projectPath(p.path())))
                         .because("ingot: " + p.path() + " " + p.version() + " is built from source");
+                for (String provided : p.provides()) {
+                    s.substitute(s.module(provided))
+                            .using(s.project(build.projectPath(p.path())))
+                            .because("ingot: " + p.path() + " " + p.version() + " provides maven:" + provided);
+                }
             }
         }));
     }

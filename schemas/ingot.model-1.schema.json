@@ -67,7 +67,11 @@
       "properties": {
         "coordinate": { "type": "string", "pattern": "^[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$" },
         "version": { "type": "string", "minLength": 1 },
-        "scope": { "enum": ["main", "test"] }
+        "scope": { "enum": ["main", "test"] },
+        "providedBy": {
+          "description": "The package path that replaces this artifact because it lists the coordinate in provides, or null when the artifact is passed through to the host tool. Added in 0.3.0; absent in documents from earlier versions.",
+          "oneOf": [{ "$ref": "#/$defs/path" }, { "type": "null" }]
+        }
       }
     }
   }

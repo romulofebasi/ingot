@@ -238,7 +238,7 @@ flowchart TB
     r --> f[materialize sources in ~/.ingot/src]
     f --> p["include(':ingot:money-java')<br/>projectDir = cached source<br/>buildDir = build/ingot/..."]
     p --> j[apply java-library,<br/>release from manifest,<br/>dependencies from the resolution graph]
-    j --> sub[substitute the package coordinate;<br/>provides coordinates: ING-9]
+    j --> sub[substitute the package coordinate<br/>and the Maven coordinates it provides]
     sub --> ide[IDE import: modules with sources,<br/>breakpoints, navigation]
 ```
 

@@ -26,12 +26,14 @@ final class IngotBuild {
      * @param directory the read-only materialized source tree
      * @param dependencies package paths this version requires, sorted
      * @param maven Maven coordinates with version ({@code group:artifact:version}), passed through
+     * @param provides Maven coordinates ({@code group:artifact}) this package replaces in every configuration
      */
     record Package(String path, String name, String version, String commit, String directory, String java,
-            List<String> dependencies, List<String> maven) {
+            List<String> dependencies, List<String> maven, List<String> provides) {
         Package {
             dependencies = List.copyOf(dependencies);
             maven = List.copyOf(maven);
+            provides = List.copyOf(provides);
         }
     }
 
@@ -98,13 +100,14 @@ final class IngotBuild {
             List<String> values = new ArrayList<>(List.of(p.path(), p.name(), p.version(), p.commit(), p.directory(), p.java()));
             values.addAll(p.dependencies());
             values.addAll(p.maven());
+            values.addAll(p.provides());
             for (String v : values) {
                 if (v.indexOf('\t') >= 0 || v.indexOf('\n') >= 0 || v.contains(LIST)) {
                     throw new IllegalArgumentException("a tab, line break or unit separator is not supported in " + v);
                 }
             }
             sb.append(String.join("\t", p.path(), p.name(), p.version(), p.commit(), p.directory(), p.java(),
-                    String.join(LIST, p.dependencies()), String.join(LIST, p.maven()))).append('\n');
+                    String.join(LIST, p.dependencies()), String.join(LIST, p.maven()), String.join(LIST, p.provides()))).append('\n');
         }
         return sb.toString();
     }
@@ -116,10 +119,10 @@ final class IngotBuild {
                 continue;
             }
             String[] f = line.split("\t", -1);
-            if (f.length != 8) {
+            if (f.length != 9) {
                 throw new IllegalArgumentException("malformed build list line: " + line);
             }
-            out.add(new Package(f[0], f[1], f[2], f[3], f[4], f[5], list(f[6]), list(f[7])));
+            out.add(new Package(f[0], f[1], f[2], f[3], f[4], f[5], list(f[6]), list(f[7]), list(f[8])));
         }
         return new IngotBuild(out);
     }

@@ -39,7 +39,7 @@ setup.
 | `java` | no | Java release the package targets, as `javac --release`. Default `25`. |
 | `description` | no | One sentence. |
 | `license` | no | SPDX expression. |
-| `provides` | no | Maven coordinates (`maven:group:artifact`) this package replaces in a consumer's graph. Use it for a fork or for the source of a published artifact. |
+| `provides` | no | Maven coordinates (`maven:group:artifact`) this package replaces in a consumer's graph. Use it for a fork or for the source of a published artifact. See [Forks and `provides`](#forks-and-provides). |
 
 Unknown keys are errors, so a typo never becomes a silently ignored setting.
 
@@ -81,6 +81,19 @@ $ git config --global url."git@github.com:".insteadOf "https://github.com/"
 the model and hands it to Gradle or Maven, which resolve it with their usual
 repositories. The version is passed as written, so a range or a BOM-managed version
 follows the host tool's rules.
+
+### Forks and `provides`
+
+When a package selected in the build list lists a coordinate in `provides`, every
+`maven:` dependency on that coordinate in the graph, from the root or from any package and
+with any version, is satisfied by the package instead. The coordinate is no longer handed
+to the host build tool, so the fork and the published artifact never share a class path.
+Bridges substitute the coordinate by the package's source project.
+
+Resolution fails with an error that names the packages involved when two packages of the
+build list provide the same coordinate, or when a package provides a coordinate that its
+own `[dependencies]` also require. `provides` of the root manifest has no effect on the
+root's own build; it applies when the package is consumed by another project.
 
 ## The TOML subset
 
