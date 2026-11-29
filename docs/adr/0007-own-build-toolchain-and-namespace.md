@@ -15,7 +15,7 @@ Ingot needs a build for itself before it can build itself. The Gradle plugin mod
 ## Decision
 
 1. The build is Gradle with the Kotlin DSL and the wrapper. One job named `Gate` runs `./gradlew check`.
-2. Sources target Java 25 (`--release 25`). The pin is repeated in `.java-version`, `.tool-versions`, `gradle.properties` and `ci.yml`, and `scripts/check-versions.sh` fails when they disagree.
+2. Sources compile on a Java 25 toolchain that Gradle provisions (foojay resolver), independent of the JDK running the daemon. The pin is repeated in `.java-version`, `.tool-versions`, `gradle.properties` and `ci.yml`, and `scripts/check-versions.sh` fails when they disagree.
 3. The Java package and Maven groupId are `br.com.febasi.ingot`; the Gradle plugin id is `br.com.febasi.ingot`. ING-18 revisits this before the first public release, when changing it is still cheap.
 4. When the standalone build exists (v0.7.0), Ingot builds itself as a release criterion.
 

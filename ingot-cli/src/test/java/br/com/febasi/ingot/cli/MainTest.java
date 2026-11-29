@@ -1,0 +1,156 @@
+package br.com.febasi.ingot.cli;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import br.com.febasi.ingot.testing.GitFixture;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class MainTest {
+    @TempDir
+    Path tmp;
+
+    private Path app;
+    private GitFixture money;
+    private GitFixture decimal;
+
+    private record Run(int code, String out, String err) {}
+
+    private Run run(Path cwd, String... args) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int code = new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
+                Map.of("INGOT_HOME", tmp.resolve("home").toString()), cwd).run(args);
+        return new Run(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+    }
+
+    @BeforeEach
+    void graph() throws Exception {
+        decimal = GitFixture.create(tmp.resolve("decimal"));
+        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.commit("decimal");
+        decimal.tag("v0.9.1");
+        money = GitFixture.create(tmp.resolve("money"));
+        money.manifest(GitFixture.packageManifest("money",
+                "\"example.com/acme/decimal\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }"));
+        money.commit("money");
+        money.tag("v1.4.0");
+
+        app = tmp.resolve("billing");
+        Files.createDirectories(app);
+        Files.writeString(app.resolve("ingot.toml"), """
+                [package]
+                name = "billing"
+
+                [dependencies]
+                "example.com/acme/money" = { version = "1.4.0", git = "%s" }
+                "maven:com.fasterxml.jackson.core:jackson-databind" = "2.18.2"
+                """.formatted(money.url()));
+    }
+
+    private String shortCommit(GitFixture repo, String tag) {
+        return repo.git("rev-parse", tag).strip().substring(0, 7);
+    }
+
+    @Test
+    void lockWritesTheLockAndReportsCounts() {
+        Run r = run(app, "lock");
+        assertEquals(0, r.code(), r.err());
+        assertTrue(r.out().matches("resolved 3 packages \\(2 git, 1 maven\\) in \\d+\\.\\ds\nwrote ingot\\.lock\n"), r.out());
+        assertTrue(Files.exists(app.resolve("ingot.lock")));
+
+        Run again = run(app, "lock", "--locked");
+        assertEquals(0, again.code(), again.err());
+        assertTrue(again.out().endsWith("ingot.lock is up to date\n"), again.out());
+    }
+
+    @Test
+    void treeShowsTheGraph() {
+        Run r = run(app, "tree");
+        assertEquals(0, r.code(), r.err());
+        assertEquals("billing\n"
+                + "└── example.com/acme/money 1.4.0 (" + shortCommit(money, "v1.4.0") + ")\n"
+                + "    └── example.com/acme/decimal 0.9.1 (" + shortCommit(decimal, "v0.9.1") + ")\n", r.out());
+    }
+
+    @Test
+    void resolvePrintsTheBuildListAndMavenPassthrough() {
+        Run r = run(app, "resolve");
+        assertEquals(0, r.code(), r.err());
+        assertEquals("example.com/acme/decimal 0.9.1 (" + shortCommit(decimal, "v0.9.1") + ")\n"
+                + "example.com/acme/money 1.4.0 (" + shortCommit(money, "v1.4.0") + ")\n"
+                + "maven:com.fasterxml.jackson.core:jackson-databind:2.18.2\n", r.out());
+        assertTrue(Files.notExists(app.resolve("ingot.lock")), "resolve writes nothing");
+    }
+
+    @Test
+    void fetchAndModelWorkFromTheLock() {
+        assertEquals(0, run(app, "lock").code());
+        Run fetch = run(app, "fetch");
+        assertEquals(0, fetch.code(), fetch.err());
+        assertEquals("verified 2 packages\n", fetch.out());
+
+        Run model = run(app, "model");
+        assertEquals(0, model.code(), model.err());
+        assertTrue(model.out().startsWith("{\n  \"schema\": \"ingot.model/1\",\n"), model.out());
+        Run json = run(app, "resolve", "--json");
+        assertTrue(json.out().contains("\"directory\": null"), json.out());
+    }
+
+    @Test
+    void runsInAnotherDirectoryWithDashC() {
+        Run r = run(tmp, "-C", "billing", "resolve");
+        assertEquals(0, r.code(), r.err());
+    }
+
+    @Test
+    void failuresExitWithOneAndExplain() throws Exception {
+        Files.writeString(app.resolve("ingot.toml"), "[package]\nname = \"billing\"\n[dependencies]\n\"example.com/acme/money\" = { version = \"9.0.0\", git = \""
+                + money.url() + "\" }\n");
+        Run r = run(app, "lock");
+        assertEquals(1, r.code());
+        assertEquals("error: root requires example.com/acme/money 9.0.0, but tag v9.0.0 does not exist; available: 1.4.0\n", r.err());
+    }
+
+    @Test
+    void usageErrorsExitWithTwo() {
+        assertEquals(2, run(app).code());
+        Run unknown = run(app, "build");
+        assertEquals(2, unknown.code());
+        assertEquals("ingot: unknown command \"build\"\nRun `ingot --help` for usage.\n", unknown.err());
+        assertEquals(2, run(app, "lock", "--force").code());
+    }
+
+    @Test
+    void helpAndVersionSucceed() {
+        Run help = run(app, "--help");
+        assertEquals(0, help.code());
+        assertTrue(help.out().startsWith("ingot: git-native dependencies for the JVM"));
+        Run version = run(app, "--version");
+        assertEquals(0, version.code());
+        assertTrue(version.out().startsWith("ingot "), version.out());
+    }
+
+    @Test
+    void initWritesAManifestOnceThatParses() throws Exception {
+        Path dir = tmp.resolve("My App");
+        Files.createDirectories(dir);
+        Run r = run(dir, "init");
+        assertEquals(0, r.code(), r.err());
+        String text = Files.readString(dir.resolve("ingot.toml"));
+        assertTrue(text.startsWith("#:schema https://"), text);
+        assertTrue(text.contains("name = \"my-app\""), text);
+        assertEquals(0, run(dir, "resolve").code(), "the generated manifest resolves");
+        Run again = run(dir, "init");
+        assertEquals(1, again.code());
+        assertTrue(again.err().endsWith("ingot.toml already exists\n"), again.err());
+    }
+}
