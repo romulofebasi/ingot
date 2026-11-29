@@ -44,7 +44,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Properties ({@code -D}): {@code ingot.locked=true} fails instead of writing
  * {@code ingot.lock}; {@code ingot.refresh=true} asks the hosts even when the lock already
- * answers; {@code ingot.home} overrides {@code INGOT_HOME}.
+ * answers; {@code ingot.verify=true} hashes every cached source tree again instead of
+ * trusting its verification record, as {@code --verify}; {@code ingot.home} overrides
+ * {@code INGOT_HOME}.
  */
 @Named("ingot")
 @Singleton
@@ -77,6 +79,9 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
         boolean locked = flag(session, "ingot.locked");
         boolean refresh = flag(session, "ingot.refresh");
         GitSource source = new GitSource(home(session), new GitRunner(), w -> LOGGER.warn("ingot: warning: {}", w));
+        if (flag(session, "ingot.verify")) {
+            source = source.verifying();
+        }
         try {
             Workspace.LockResult r = new Workspace(root, source).lock(locked, !locked, refresh);
             if (r.changed() && !locked) {

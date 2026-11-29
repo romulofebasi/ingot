@@ -474,6 +474,20 @@ class IngotMavenExtensionTest {
     }
 
     @Test
+    void aTreeEditedInTheCacheIsCaughtWithVerify() throws Exception {
+        maven("validate").succeeded();
+        Path edited = cachedSources(MONEY).resolve("ingot.toml");
+        assertTrue(edited.toFile().setWritable(true));
+        Files.writeString(edited, Files.readString(edited) + "# edited in place\n");
+
+        // A warm build trusts the tree's verification record (the documented limit of ING-30).
+        maven("validate").succeeded();
+
+        Run verified = maven("validate", "-Dingot.verify=true").failed();
+        assertTrue(verified.says("do not match commit"), verified.output());
+    }
+
+    @Test
     void packagesListedThroughTheAggregatorAreOrdinaryReactorModules() throws Exception {
         // A multi-module consumer that lists .ingot/maven, as an IDE import needs: the packages
         // are then modules of the POM tree itself, and the extension adds nothing.

@@ -140,7 +140,7 @@ For a build list with `github.com/acme/money-java` and `github.com/acme/decimal-
 | `.ingot/maven/.relocations/` | Relocation POMs written on demand for other versions and provided artifacts |
 
 - The extension writes these POMs on every build, before Maven reads any POM. Do not edit
-  them, and add `.ingot/` to `.gitignore`.
+  them. Add `.ingot/` to your `.gitignore`: everything under it is generated.
 - A module's sources are the cached tree: `sourceDirectory` is
   `~/.ingot/src/<path>@<version>-<commit>/src/main/java` and its resources are
   `src/main/resources` there. Nothing is ever written to the cache; outputs go to
@@ -186,11 +186,22 @@ that machine's environment. Do not put it in the project's `.mvn/maven.config`, 
 builds can no longer update the lock.
 
 When `ingot.toml` is unchanged and every locked commit is cached, the build takes the
-[lock fast path](lockfile.md#the-fast-path): no `git ls-remote`, no fetch, every tree still
-checked against its locked hash. It reads no tags, so a moved tag cannot change what is
-built, and it is reported by the next build that asks the hosts. Force that with
-`-Dingot.refresh=true`, the equivalent of `ingot lock --refresh`; CI that restores
-`INGOT_HOME` from a cache should run it on a schedule.
+[lock fast path](lockfile.md#the-fast-path): no `git ls-remote`, no fetch, and every tree
+answered by its [verification record](lockfile.md#verify-once) without reading its files.
+It reads no tags, so a moved tag cannot change what is built, and it is reported by the
+next build that asks the hosts. Force that with `-Dingot.refresh=true`, the equivalent of
+`ingot lock --refresh`. Pass `-Dingot.verify=true`, the equivalent of `--verify`, to hash
+every cached tree again instead of trusting its record: a file edited in the cache then
+fails the build with "do not match commit".
+
+Recommended in CI:
+
+```console
+$ mvn verify -Dingot.locked=true -Dingot.verify=true
+```
+
+When CI restores `INGOT_HOME` from a cache, also run a build with `-Dingot.refresh=true` on
+a schedule, so a moved tag is reported even though the fast path never asks the hosts.
 
 ## IDEs
 
