@@ -1,0 +1,78 @@
+package br.com.febasi.ingot.manifest;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import br.com.febasi.ingot.toml.TomlException;
+import br.com.febasi.ingot.version.Requirement;
+import br.com.febasi.ingot.version.Version;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+class ManifestParserTest {
+    private static final String COMMIT = "a91f3c0b2d4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a";
+
+    @Test
+    void parsesAFullManifest() {
+        Manifest m = ManifestParser.parse("ingot.toml", """
+                [package]
+                name = "billing"
+                module = "com.acme.billing"
+                java = "21"
+                description = "Billing."
+                license = "Apache-2.0"
+                provides = ["maven:com.acme:billing"]
+
+                [dependencies]
+                "github.com/acme/money-java" = "1.4.0"
+                "github.com/acme/sdk" = { tag = "v2.1.0", git = "git@github.com:acme/sdk.git" }
+                "github.com/acme/wip" = { rev = "%s" }
+                "maven:com.fasterxml.jackson.core:jackson-databind" = "2.18.2"
+
+                [dev-dependencies]
+                "maven:org.junit.jupiter:junit-jupiter" = { version = "5.11.4" }
+                """.formatted(COMMIT));
+        assertEquals(new PackageInfo("billing", "com.acme.billing", "21", "Billing.", "Apache-2.0", List.of("com.acme:billing")), m.pkg());
+        assertEquals(List.of(
+                new GitDependency("github.com/acme/money-java", new Requirement.Minimum(Version.parse("1.4.0")), null),
+                new GitDependency("github.com/acme/sdk", new Requirement.Minimum(Version.parse("2.1.0")), "git@github.com:acme/sdk.git"),
+                new GitDependency("github.com/acme/wip", new Requirement.Revision(COMMIT), null)), m.gitDependencies());
+        assertEquals(List.of(new MavenDependency("com.fasterxml.jackson.core", "jackson-databind", "2.18.2")), m.mavenDependencies());
+        assertEquals(List.of(new MavenDependency("org.junit.jupiter", "junit-jupiter", "5.11.4")), m.mavenDevDependencies());
+        assertEquals("https://github.com/acme/money-java.git", m.gitDependencies().getFirst().url());
+    }
+
+    @Test
+    void defaultsJavaAndOptionalFields() {
+        Manifest m = ManifestParser.parse("ingot.toml", "[package]\nname = \"app\"\n");
+        assertEquals(PackageInfo.DEFAULT_JAVA, m.pkg().java());
+        assertNull(m.pkg().module());
+        assertEquals(List.of(), m.dependencies());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', quoteCharacter = '~', textBlock = """
+            missing package   | [dependencies]                                     | ingot.toml:1:1: missing [package] table
+            missing name      | [package]\\njava = "25"                            | ingot.toml:1:1: [package] needs a name, for example name = "money-java"
+            unknown top key   | name = "x"                                         | ingot.toml:1:1: unknown key "name" (expected [package], [dependencies] or [dev-dependencies])
+            unknown pkg key   | [package]\\nname = "x"\\nversoin = "1"             | ingot.toml:3:1: unknown key "versoin" in [package] (expected one of description, java, license, module, name, provides)
+            bad name          | [package]\\nname = "Money"                         | ingot.toml:2:8: name must be lowercase letters, digits and '-', starting with a letter
+            bad java          | [package]\\nname = "x"\\njava = "25.0"             | ingot.toml:3:8: java must be a release number such as "25"
+            array as dep      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = ["1"] | ingot.toml:4:20: expected a string, an inline table or a version, found an array
+            v prefix          | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = "v1.0.0" | ingot.toml:4:20: write the version without the v ("1.0.0"), or use { tag = "v1.0.0" }
+            not semver        | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = "^1.0" | ingot.toml:4:20: "^1.0" is not a semantic version (expected MAJOR.MINOR.PATCH, for example 1.4.0)
+            short path        | [package]\\nname = "x"\\n[dependencies]\\n"acme/b" = "1.0.0" | ingot.toml:4:1: "acme/b": a package path needs a host and at least two segments, for example github.com/acme/money-java
+            maven no prefix   | [package]\\nname = "x"\\n[dependencies]\\n"org.slf4j:slf4j-api" = "2.0.0" | ingot.toml:4:1: "org.slf4j:slf4j-api": a package path needs a host and at least two segments, for example github.com/acme/money-java (Maven coordinates start with "maven:")
+            two forms         | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { version = "1.0.0", tag = "v1.0.0" } | ingot.toml:4:20: "github.com/a/b" needs exactly one of version, tag or rev
+            short rev         | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { rev = "a91f3c0" } | ingot.toml:4:28: rev must be a full lowercase commit id (40 or 64 hex digits)
+            unknown dep key   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { branch = "main" } | ingot.toml:4:22: unknown key "branch" for "github.com/a/b" (expected one of git, rev, tag, version)
+            bad provides      | [package]\\nname = "x"\\nprovides = ["com.acme:x"] | ingot.toml:3:12: provides entries must look like "maven:group:artifact", found com.acme:x
+            """)
+    void rejectsInvalidManifestsWithPositions(String name, String input, String message) {
+        TomlException e = assertThrows(TomlException.class, () -> ManifestParser.parse("ingot.toml", input.replace("\\n", "\n")));
+        assertEquals(message, e.getMessage());
+    }
+}

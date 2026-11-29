@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.model-1.schema.json",
+  "title": "ingot.model/1",
+  "description": "The resolved dependency graph of an Ingot project, read by bridges, IDE tooling and third-party tools (docs/model.md). Fields are only added within /1; consumers ignore unknown fields.",
+  "type": "object",
+  "required": ["schema", "root", "packages"],
+  "properties": {
+    "schema": { "const": "ingot.model/1" },
+    "root": {
+      "type": "object",
+      "required": ["name", "module", "java", "directory", "dependencies", "devDependencies", "maven"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "module": { "$ref": "#/$defs/optionalString" },
+        "java": { "$ref": "#/$defs/java" },
+        "directory": { "$ref": "#/$defs/absolutePath" },
+        "dependencies": { "$ref": "#/$defs/paths" },
+        "devDependencies": { "$ref": "#/$defs/paths" },
+        "maven": { "type": "array", "items": { "$ref": "#/$defs/maven" } }
+      }
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "name", "module", "java", "version", "tag", "commit", "hash", "source", "directory", "dependencies", "maven", "provides"],
+        "properties": {
+          "path": { "$ref": "#/$defs/path" },
+          "name": { "$ref": "#/$defs/name" },
+          "module": { "$ref": "#/$defs/optionalString" },
+          "java": { "$ref": "#/$defs/java" },
+          "version": {
+            "description": "The selected semantic version, or \"rev\" for a root revision requirement.",
+            "type": "string",
+            "pattern": "^(rev|(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)([-+].+)?)$"
+          },
+          "tag": { "type": ["string", "null"] },
+          "commit": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" },
+          "hash": {
+            "description": "Content hash of the source tree (docs/lockfile.md), or null when unknown.",
+            "type": ["string", "null"],
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "source": { "type": "string", "minLength": 1 },
+          "directory": {
+            "description": "Materialized source tree, or null when not fetched.",
+            "oneOf": [{ "$ref": "#/$defs/absolutePath" }, { "type": "null" }]
+          },
+          "dependencies": { "$ref": "#/$defs/paths" },
+          "maven": { "type": "array", "items": { "$ref": "#/$defs/maven" } },
+          "provides": { "type": "array", "items": { "type": "string", "pattern": "^maven:[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$" } }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "java": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+    "optionalString": { "type": ["string", "null"] },
+    "path": { "type": "string", "pattern": "^[A-Za-z0-9._-]+\\.[A-Za-z0-9._-]*(/[A-Za-z0-9._-]+){2,}$" },
+    "paths": { "type": "array", "items": { "$ref": "#/$defs/path" }, "uniqueItems": true },
+    "absolutePath": { "type": "string", "pattern": "^(/|[A-Za-z]:\\\\)" },
+    "maven": {
+      "type": "object",
+      "required": ["coordinate", "version", "scope"],
+      "properties": {
+        "coordinate": { "type": "string", "pattern": "^[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$" },
+        "version": { "type": "string", "minLength": 1 },
+        "scope": { "enum": ["main", "test"] }
+      }
+    }
+  }
+}

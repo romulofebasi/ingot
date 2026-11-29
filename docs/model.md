@@ -8,9 +8,10 @@ Maven extension, `ingot ide sync`, `ingot lsp` and any third-party tool
 $ ingot model > model.json
 ```
 
-`ingot model` resolves (honoring `ingot.lock` when present), materializes the source
-of every package, and prints the document. With `--no-fetch`, `directory` is `null`
-for packages that are not in the cache yet.
+`ingot model` resolves, materializes the source of every package, and prints the
+document. When `ingot.lock` exists it must be up to date, as with `ingot lock --locked`.
+With `--no-fetch`, nothing is materialized, every `directory` is `null`, and `hash` comes
+from the lock when the locked commit matches. `ingot resolve --json` prints the same.
 
 ```json
 {

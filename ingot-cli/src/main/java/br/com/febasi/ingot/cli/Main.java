@@ -1,0 +1,260 @@
+package br.com.febasi.ingot.cli;
+
+import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.Workspace;
+import br.com.febasi.ingot.json.Json;
+import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.manifest.ManifestParser;
+import br.com.febasi.ingot.model.ModelBuilder;
+import br.com.febasi.ingot.resolve.Resolution;
+import br.com.febasi.ingot.resolve.ResolvedPackage;
+import br.com.febasi.ingot.source.Materialized;
+import br.com.febasi.ingot.source.git.GitRunner;
+import br.com.febasi.ingot.source.git.GitSource;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+
+/**
+ * The {@code ingot} command. Exit codes: 0 success, 1 a failure the user can act on
+ * (resolution, verification, git), 2 a usage error.
+ */
+public final class Main {
+    static final int OK = 0;
+    static final int FAILED = 1;
+    static final int USAGE = 2;
+
+    private static final String SCHEMA_URL =
+            "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.toml.schema.json";
+
+    private static final String HELP = """
+            ingot: git-native dependencies for the JVM
+
+            Usage: ingot [-C <dir>] <command> [options]
+
+            Commands:
+              init       Write an ingot.toml for the current directory
+              resolve    Print the build list without writing anything
+              lock       Resolve and write ingot.lock
+              fetch      Download and verify the sources of every locked package
+              tree       Show the dependency graph with versions and commits
+              model      Print ingot.model/1 JSON for bridges and tools
+
+            Options:
+              -C <dir>       Run as if started in <dir>
+              --locked       (lock) Fail instead of changing ingot.lock
+              --json         (resolve) Print ingot.model/1 without fetching sources
+              --no-fetch     (model) Do not materialize sources; directories are null
+              -h, --help     Show this help
+              --version      Show the version
+
+            Environment:
+              INGOT_HOME     Cache directory (default ~/.ingot)
+
+            Documentation: https://github.com/romulofebasi/ingot#readme
+            """;
+
+    private final PrintStream out;
+    private final PrintStream err;
+    private final Map<String, String> env;
+    private final Path cwd;
+
+    Main(PrintStream out, PrintStream err, Map<String, String> env, Path cwd) {
+        this.out = out;
+        this.err = err;
+        this.env = env;
+        this.cwd = cwd;
+    }
+
+    public static void main(String[] args) {
+        PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+        PrintStream err = new PrintStream(System.err, true, StandardCharsets.UTF_8);
+        int code = new Main(out, err, System.getenv(), Path.of("").toAbsolutePath()).run(args);
+        System.exit(code);
+    }
+
+    private static final class UsageException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        UsageException(String message) {
+            super(message);
+        }
+    }
+
+    int run(String[] argv) {
+        List<String> args = new ArrayList<>(List.of(argv));
+        try {
+            Path dir = cwd;
+            if (args.size() >= 2 && args.getFirst().equals("-C")) {
+                dir = cwd.resolve(args.get(1)).normalize();
+                args = args.subList(2, args.size());
+            }
+            if (args.isEmpty() || args.contains("-h") || args.contains("--help") || args.getFirst().equals("help")) {
+                out.print(HELP);
+                return args.isEmpty() ? USAGE : OK;
+            }
+            if (args.getFirst().equals("--version")) {
+                out.println("ingot " + version());
+                return OK;
+            }
+            String command = args.getFirst();
+            Set<String> options = new HashSet<>(args.subList(1, args.size()));
+            return switch (command) {
+                case "init" -> init(dir, options);
+                case "resolve" -> resolve(dir, options);
+                case "lock" -> lock(dir, options);
+                case "fetch" -> fetch(dir, options);
+                case "tree" -> tree(dir, options);
+                case "model" -> model(dir, options);
+                default -> throw new UsageException("unknown command \"" + command + "\"");
+            };
+        } catch (UsageException e) {
+            err.println("ingot: " + e.getMessage());
+            err.println("Run `ingot --help` for usage.");
+            return USAGE;
+        } catch (IngotException e) {
+            err.println("error: " + e.getMessage());
+            return FAILED;
+        }
+    }
+
+    private static void allow(Set<String> options, String command, String... allowed) {
+        Set<String> rest = new HashSet<>(options);
+        List.of(allowed).forEach(rest::remove);
+        if (!rest.isEmpty()) {
+            throw new UsageException("unknown option " + rest.iterator().next() + " for " + command);
+        }
+    }
+
+    private Workspace workspace(Path dir) {
+        String configured = env.get("INGOT_HOME");
+        Path home = configured != null && !configured.isBlank() ? Path.of(configured)
+                : Path.of(System.getProperty("user.home"), ".ingot");
+        GitSource source = new GitSource(home.toAbsolutePath(), new GitRunner(), w -> err.println("warning: " + w));
+        return new Workspace(dir, source);
+    }
+
+    private int init(Path dir, Set<String> options) {
+        allow(options, "init");
+        Path file = dir.resolve(ManifestParser.FILE_NAME);
+        String name = dir.getFileName() == null ? "app" : dir.getFileName().toString().toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9-]+", "-").replaceAll("^[^a-z]+", "").replaceAll("-+$", "");
+        if (name.isEmpty()) {
+            name = "app";
+        }
+        String text = "#:schema " + SCHEMA_URL + "\n\n"
+                + "[package]\n"
+                + "name = \"" + name + "\"\n"
+                + "java = \"25\"\n\n"
+                + "[dependencies]\n"
+                + "# \"github.com/owner/repo\" = \"1.0.0\"\n"
+                + "# \"maven:group:artifact\" = \"1.0.0\"\n";
+        try {
+            Files.writeString(file, text, StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
+        } catch (FileAlreadyExistsException e) {
+            throw new IngotException(file + " already exists");
+        } catch (IOException e) {
+            throw new IngotException("cannot write " + file + ": " + e.getMessage(), e);
+        }
+        out.println("wrote " + ManifestParser.FILE_NAME);
+        return OK;
+    }
+
+    private int resolve(Path dir, Set<String> options) {
+        allow(options, "resolve", "--json");
+        Workspace ws = workspace(dir);
+        if (options.contains("--json")) {
+            out.print(Json.write(ws.model(false)));
+            return OK;
+        }
+        Resolution res = ws.resolve();
+        for (ResolvedPackage p : res.packages()) {
+            out.println(p.path() + " " + p.version() + " (" + p.commit().substring(0, 7) + ")");
+        }
+        for (String m : res.mavenCoordinates()) {
+            out.println("maven:" + m);
+        }
+        return OK;
+    }
+
+    private int lock(Path dir, Set<String> options) {
+        allow(options, "lock", "--locked");
+        long start = System.nanoTime();
+        Workspace.LockResult r = workspace(dir).lock(options.contains("--locked"), true);
+        int git = r.resolution().packages().size();
+        int maven = r.resolution().mavenCoordinates().size();
+        out.printf(Locale.ROOT, "resolved %d %s (%d git, %d maven) in %.1fs%n", git + maven, git + maven == 1 ? "package" : "packages",
+                git, maven, (System.nanoTime() - start) / 1e9);
+        out.println(r.changed() ? "wrote " + Lockfile.FILE_NAME : Lockfile.FILE_NAME + " is up to date");
+        return OK;
+    }
+
+    private int fetch(Path dir, Set<String> options) {
+        allow(options, "fetch");
+        List<Materialized> sources = workspace(dir).fetch();
+        out.println("verified " + sources.size() + (sources.size() == 1 ? " package" : " packages"));
+        return OK;
+    }
+
+    private int tree(Path dir, Set<String> options) {
+        allow(options, "tree");
+        Resolution res = workspace(dir).resolve();
+        out.println(res.root().pkg().name());
+        record Top(String path, boolean dev) {}
+        List<Top> top = new ArrayList<>();
+        res.root().gitDependencies().forEach(d -> top.add(new Top(d.path(), false)));
+        res.root().gitDevDependencies().forEach(d -> top.add(new Top(d.path(), true)));
+        top.sort((a, b) -> a.path().compareTo(b.path()));
+        for (int i = 0; i < top.size(); i++) {
+            branch(res, top.get(i).path(), "", i == top.size() - 1, top.get(i).dev(), new HashSet<>());
+        }
+        return OK;
+    }
+
+    private void branch(Resolution res, String path, String indent, boolean last, boolean dev, Set<String> ancestors) {
+        ResolvedPackage p = res.find(path).orElseThrow();
+        out.println(indent + (last ? "└── " : "├── ") + path + " " + p.version() + " (" + p.commit().substring(0, 7) + ")"
+                + (dev ? " [dev]" : "") + (ancestors.contains(path) ? " (cycle)" : ""));
+        if (!ancestors.add(path)) {
+            return;
+        }
+        List<String> children = p.dependencies();
+        for (int i = 0; i < children.size(); i++) {
+            branch(res, children.get(i), indent + (last ? "    " : "│   "), i == children.size() - 1, false, new HashSet<>(ancestors));
+        }
+    }
+
+    private int model(Path dir, Set<String> options) {
+        allow(options, "model", "--no-fetch");
+        Map<String, Object> model = workspace(dir).model(!options.contains("--no-fetch"));
+        if (!ModelBuilder.SCHEMA.equals(model.get("schema"))) {
+            throw new IllegalStateException("model without schema");
+        }
+        out.print(Json.write(model));
+        return OK;
+    }
+
+    static String version() {
+        try (InputStream in = Main.class.getResourceAsStream("version.properties")) {
+            if (in == null) {
+                return "development";
+            }
+            Properties p = new Properties();
+            p.load(in);
+            return p.getProperty("version", "development");
+        } catch (IOException e) {
+            return "development";
+        }
+    }
+}

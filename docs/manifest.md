@@ -86,5 +86,5 @@ dotted keys are not accepted. The `#:schema` line is an ordinary comment.
 Errors point at the exact place:
 
 ```text
-ingot.toml:7:31: expected a string, an inline table or a version, found '['
+ingot.toml:7:31: expected a string, an inline table or a version, found an array
 ```

@@ -160,7 +160,7 @@ $INGOT_HOME (default ~/.ingot)
 ├── git/
 │   └── <sha256(url)[0:16]>.git      bare mirror, one per repository URL
 ├── src/
-│   └── <path>@<version>-<commit[0:12]>/   read-only source tree (git archive)
+│   └── <path>@<version>-<commit[0:12]>/   read-only source tree, extracted from the mirror
 └── build/                           compiled outputs, content-addressed (v0.7.0)
 ```
 
