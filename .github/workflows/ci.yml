@@ -1,0 +1,91 @@
+name: CI
+
+# Quality gate (Febasi standard, Gradle/Java). Adapted from the Rust overlay of
+# febasi-standards until a Java overlay exists upstream. See CI.md there for the reasoning.
+#
+# 1. It does NOT run on push to main: a squash merge is the tree the pull request validated.
+# 2. It runs on EVERY pull request and decides inside the job whether the build is needed,
+#    so a documentation-only pull request still reports the required check.
+# 3. One job, named `Gate`. Branch protection requires it by name; never rename it.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate task branch path
+        env:
+          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+        run: sh scripts/check-branch-name.sh "$BRANCH_NAME"
+
+      - name: Grandfathered branch list only shrinks
+        run: sh scripts/check-grandfathered-branches.sh
+
+      - name: What changed
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "reason=manual run" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          if [ -z "$changed" ]; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "reason=no files changed" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf 'changed files:\n%s\n' "$changed"
+          if printf '%s\n' "$changed" | grep -qvE '^(docs/|infra/|LICENSE|.*\.md$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "reason=code changed" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "reason=documentation only" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Toolchain version pins
+        run: sh scripts/check-versions.sh
+
+      - name: JDK
+        if: steps.scope.outputs.code == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Gradle
+        if: steps.scope.outputs.code == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Check
+        if: steps.scope.outputs.code == 'true'
+        run: ./gradlew check --no-daemon
+
+      - name: Report
+        if: always()
+        run: |
+          if [ "${{ steps.scope.outputs.code }}" != "true" ]; then
+            {
+              echo "> Nothing to build (${{ steps.scope.outputs.reason }}). The gate reports"
+              echo "> green so the pull request is mergeable, and no runner time went to the"
+              echo "> build."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=CI::Skipped (${{ steps.scope.outputs.reason }})"
+          fi

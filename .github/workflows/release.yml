@@ -1,0 +1,67 @@
+name: Release
+
+# Publishes a GitHub Release when a version tag is pushed. Release notes are
+# generated from Conventional Commits with git-cliff. Cut the tag locally with
+# scripts/release.sh (Node repos may alias it as `pnpm release`), then
+# `git push --follow-tags`.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git-cliff needs full history and all tags
+
+      # An explicit range from the previous comparable tag: a final release lists
+      # everything since the previous final (its pre-releases folded in), a
+      # pre-release lists what changed since the previous tag of any kind.
+      # `--latest` is avoided: with pre-release tags it can return an empty range.
+      - name: Select the release notes range
+        id: range
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          case "$TAG" in
+            # ^$ matches no tag; a pre-release range has no inner tags to fold.
+            *-*) prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^" 2>/dev/null || true)"
+                 ignore='^$' ;;
+            *)   prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "$TAG^" 2>/dev/null || true)"
+                 ignore='v[0-9]+\.[0-9]+\.[0-9]+-.*' ;;
+          esac
+          # The first tag has no predecessor: the checked-out tag's whole history.
+          echo "range=${prev:+$prev..$TAG}" >> "$GITHUB_OUTPUT"
+          echo "ignore=$ignore" >> "$GITHUB_OUTPUT"
+
+      - name: Generate release notes for this tag
+        id: cliff
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --strip header ${{ steps.range.outputs.range }}
+        env:
+          # No GITHUB_TOKEN/GITHUB_REPO here: the changelog is fully offline
+          # (links come from link_parsers). Passing the token makes git-cliff call
+          # the GitHub PR API, which 403s without pull-requests: read.
+          OUTPUT: RELEASE_NOTES.md
+          # Passed as an environment variable so the regex is never shell-expanded.
+          GIT_CLIFF_IGNORE_TAGS: ${{ steps.range.outputs.ignore }}
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body: ${{ steps.cliff.outputs.content }}
+          # ADR-0002: a tag with a pre-release suffix (v1.2.0-rc.1) is never "Latest".
+          prerelease: ${{ contains(github.ref_name, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

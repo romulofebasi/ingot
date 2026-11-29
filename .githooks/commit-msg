@@ -1,0 +1,71 @@
+#!/bin/sh
+#
+# commit-msg hook (Febasi standard). Single POSIX-sh implementation, shared by
+# every stack: git runs hooks under sh everywhere (including git-bash on Windows),
+# so this needs no language runtime. Enforces the commit convention:
+#   - Conventional Commits header: type(scope): subject
+#   - No co-authorship trailer, no emoji, no em-dash
+#   - When the scope is a task id (PREFIX-N), a "Refs: PREFIX-N (#num)" footer is
+#     required so decision -> work -> code stays traceable
+#
+# Install (any stack): git config core.hooksPath .githooks
+#   - Node repos self-install it from a package.json "prepare" script.
+#   - Rust/other repos install it from scripts/setup.sh (or run the line once).
+set -u
+
+msg_file="${1:-}"
+[ -z "$msg_file" ] && exit 0
+
+# Message with comment lines removed; first non-empty line is the subject.
+message="$(grep -v '^#' "$msg_file" || true)"
+subject="$(printf '%s\n' "$message" | sed '/^[[:space:]]*$/d' | head -n1)"
+
+case "$subject" in
+  Merge*|Revert*|fixup!*|squash!*) exit 0 ;;
+esac
+
+errors=""
+add_error() { errors="${errors}\n  - $1"; }
+
+types='feat|fix|docs|chore|ci|refactor|test|build|perf|style|revert'
+
+# Header: type(scope)!: subject  (scope optional).
+if ! printf '%s' "$subject" | grep -Eq "^(${types})(\([^)]+\))?!?: .+"; then
+  add_error "header must be \"type(scope): subject\" (type one of ${types}). got: \"${subject}\""
+fi
+
+# Extract the scope, if any: type(scope): -> scope
+scope="$(printf '%s' "$subject" | sed -n -E "s/^(${types})\(([^)]+)\)!?:.*/\2/p")"
+
+# No co-authorship trailer.
+if printf '%s' "$message" | grep -iq 'co-authored-by:'; then
+  add_error 'remove the "Co-authored-by:" trailer (no co-authorship).'
+fi
+
+# No em-dash (byte match, locale-independent).
+if printf '%s' "$message" | grep -q '—'; then
+  add_error 'replace the em-dash with a regular hyphen or rephrase.'
+fi
+
+# No emoji. Prefer perl (present on macOS and CI runners); fall back to grep -P.
+if command -v perl >/dev/null 2>&1; then
+  printf '%s' "$message" | perl -CSD -ne 'exit 1 if /[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{1F1E6}-\x{1F1FF}\x{FE0F}\x{2122}]/' \
+    || add_error 'remove emoji from the commit message.'
+elif printf '%s' "$message" | grep -P '[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}]' >/dev/null 2>&1; then
+  add_error 'remove emoji from the commit message.'
+fi
+
+# Task-id scope (e.g. AUTH-12) requires a Refs footer to the issue.
+if printf '%s' "$scope" | grep -Eq '^[A-Z][A-Z0-9]*-[0-9]+$'; then
+  if ! printf '%s' "$message" | grep -Eq "^Refs: ${scope} \(#[0-9]+\)"; then
+    add_error "scope ${scope} requires a footer line \"Refs: ${scope} (#<issue>)\"."
+  fi
+fi
+
+if [ -n "$errors" ]; then
+  printf '\nCommit message rejected (Febasi commit convention):' >&2
+  printf '%b\n' "$errors" >&2
+  printf '\nExample:\n  feat(AUTH-12): add the refresh-token introspection endpoint\n\n  <body>\n\n  Refs: AUTH-12 (#34)\n\n' >&2
+  exit 1
+fi
+exit 0

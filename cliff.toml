@@ -1,0 +1,75 @@
+# git-cliff configuration ~ https://git-cliff.org/docs/configuration
+# Febasi standard. sync.sh leaves two placeholders to fill: the repository URL and
+# the baseline tag (for example v1.0.0). Conventions: Conventional
+# Commits with a task-id scope (PREFIX-N) and a "Refs: PREFIX-N (#123)" footer.
+# Professional, compact, emoji-free. Requires git-cliff >= 2.2.
+
+[changelog]
+header = """
+# Changelog
+
+All notable changes to this project are documented here. Follows Conventional
+Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
+Versions before the baseline predate this changelog.
+
+"""
+body = """
+{% set repo = "https://github.com/romulofebasi/ingot" -%}
+{% if version -%}
+## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else -%}
+## [Unreleased]
+{% endif -%}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim | upper_first }}
+{% for commit in commits -%}
+- {% if commit.scope %}**{{ commit.scope }}** {% endif %}{% if commit.breaking %}[breaking] {% endif %}{{ commit.message | upper_first }} ([`{{ commit.id | truncate(length=7, end="") }}`]({{ repo }}/commit/{{ commit.id }})){% if commit.links %} [{{ commit.links.0.text }}]({{ commit.links.0.href }}){% endif %}
+{% endfor -%}
+{% endfor %}
+"""
+footer = ""
+trim = true
+render_always = true
+postprocessors = [
+  { pattern = ' [—―] ', replace = " - " },
+  { pattern = '[—―]', replace = "-" },
+]
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+require_conventional = false
+split_commits = false
+protect_breaking_commits = true
+filter_commits = false
+tag_pattern = "v[0-9]+.*"
+topo_order = false
+sort_commits = "newest"
+
+commit_parsers = [
+  { message = "^chore\\(release\\)", skip = true },
+  { message = "^chore\\(deps.*\\)", skip = true },
+  { message = "^[Mm]erge ", skip = true },
+  { message = "^feat", group = "<!-- 00 -->Features" },
+  { message = "^fix", group = "<!-- 01 -->Bug Fixes" },
+  { message = "^perf", group = "<!-- 02 -->Performance" },
+  { message = "^refactor", group = "<!-- 03 -->Refactoring" },
+  { message = "^doc", group = "<!-- 04 -->Documentation" },
+  { message = "^test", group = "<!-- 05 -->Testing" },
+  { message = "^build", group = "<!-- 06 -->Build System" },
+  { message = "^ci", group = "<!-- 07 -->Continuous Integration" },
+  { message = "^style", group = "<!-- 08 -->Styling" },
+  { message = "^revert", group = "<!-- 09 -->Reverts" },
+  { message = "^chore", group = "<!-- 10 -->Miscellaneous" },
+  { message = ".*", group = "<!-- 10 -->Miscellaneous" },
+]
+
+# #123 (from the Refs/Closes footer) -> issue link. The task id shows via scope.
+link_parsers = [
+  { pattern = "#(\\d+)", href = "https://github.com/romulofebasi/ingot/issues/$1" },
+]
+
+[bump]
+features_always_bump_minor = true
+breaking_always_bump_major = true
+initial_tag = "__BASELINE__"

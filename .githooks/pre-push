@@ -1,0 +1,120 @@
+#!/bin/sh
+#
+# pre-push hook (Febasi standard). Runs the repo's own gate before the push costs runner
+# minutes: Actions is billed on private repositories, and a typo that fails typecheck should
+# never reach a runner to find that out.
+#
+# One POSIX-sh file for every stack, like commit-msg: it detects the stack from the files in
+# the repo rather than being written twice. Node runs the package scripts (through turbo when
+# the repo has it), Rust runs fmt, clippy and test, Swift runs build and test.
+#
+# Skip deliberately with `git push --no-verify`, or set FEBASI_SKIP_GATE=1 for a session (a
+# long rebase, an offline machine). A documentation-only branch skips itself, matching what CI
+# does, so the two never disagree about what counts as code.
+
+set -eu
+
+repo_root=$(git rev-parse --show-toplevel)
+
+# A branch delete pushes an all-zero sha and needs no gate; skip only when every
+# pushed ref is a delete, so `git push origin main :old` still checks main.
+refs=0
+deletes=0
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+    refs=$((refs + 1))
+    case "$local_sha" in
+        0000000000000000000000000000000000000000) deletes=$((deletes + 1)) ;;
+    esac
+    if [ "$local_sha" != "0000000000000000000000000000000000000000" ]; then
+        for branch_ref in "$_local_ref" "$_remote_ref"; do
+            case "$branch_ref" in
+                refs/heads/*)
+                    sh "$repo_root/scripts/check-branch-name.sh" "${branch_ref#refs/heads/}"
+                    ;;
+            esac
+        done
+    fi
+done
+if [ "$refs" -gt 0 ] && [ "$refs" = "$deletes" ]; then
+    exit 0
+fi
+# The grandfather list may only shrink after adoption (GITFLOW.md); not skippable.
+sh "$repo_root/scripts/check-grandfathered-branches.sh"
+
+if [ "${FEBASI_SKIP_GATE:-0}" = "1" ]; then
+    printf '[pre-push] FEBASI_SKIP_GATE=1, skipping the gate\n'
+    exit 0
+fi
+
+# A hook inherits repository-local Git variables. Tests may initialize child
+# repositories; let those children discover their own Git directory from cwd.
+# Use a POSIX for loop: a piped while loop would unset only in its subshell.
+for git_local_var in $(git rev-parse --local-env-vars); do
+    unset "$git_local_var"
+done
+cd "$repo_root"
+
+# Same rule as the CI job: docs and operator runbooks cannot break a build.
+changed=$(git diff --name-only "@{push}" HEAD 2>/dev/null || git diff --name-only origin/main...HEAD 2>/dev/null || true)
+if [ -n "$changed" ] &&
+    ! printf '%s\n' "$changed" | grep -qvE '^(docs/|infra/|LICENSE|.*\.md$)'; then
+    printf '[pre-push] documentation only, skipping the gate\n'
+    exit 0
+fi
+
+fail() {
+    printf '\n[pre-push] gate failed. Fix it, or push with --no-verify if you mean to.\n'
+    exit 1
+}
+
+# Toolchain pins first: milliseconds, and it catches the drift that had one repo verifying on a
+# different Node than production ran (TOOLCHAIN.md).
+if [ -f scripts/check-versions.mjs ] && command -v node >/dev/null 2>&1; then
+    printf '[pre-push] toolchain version pins\n'
+    node scripts/check-versions.mjs || fail
+fi
+
+# Every detected stack runs; a repository can hold more than one (a Swift package
+# with Node tooling, for example). A Node tree without node_modules skips only Node.
+ran=0
+if [ -f package.json ]; then
+    if [ ! -d node_modules ]; then
+        printf '[pre-push] node_modules missing; run pnpm install. Skipping the Node gate.\n'
+    elif [ -f turbo.json ]; then
+        printf '[pre-push] typecheck + lint + test (turbo, cached)\n'
+        pnpm turbo typecheck lint test || fail
+        ran=1
+    else
+        printf '[pre-push] typecheck + lint + test\n'
+        pnpm run --if-present typecheck || fail
+        pnpm run --if-present lint || fail
+        pnpm run --if-present test || fail
+        ran=1
+    fi
+fi
+if [ -f Cargo.toml ]; then
+    printf '[pre-push] fmt + clippy + test\n'
+    cargo fmt --all --check || fail
+    cargo clippy --all-targets --all-features -- -D warnings || fail
+    cargo test --all-features --locked || fail
+    ran=1
+fi
+if [ -f Package.swift ]; then
+    printf '[pre-push] swift build + test\n'
+    swift build || fail
+    swift test || fail
+    ran=1
+fi
+# Local addition (ING-1): Gradle stack, until febasi-standards ships a Java overlay.
+if [ -f settings.gradle.kts ] && [ -x gradlew ]; then
+    printf '[pre-push] toolchain pins + gradle check\n'
+    sh scripts/check-versions.sh || fail
+    ./gradlew check -q || fail
+    ran=1
+fi
+if [ "$ran" = 0 ]; then
+    printf '[pre-push] no known stack gate ran\n'
+    exit 0
+fi
+
+printf '[pre-push] gate green\n'
