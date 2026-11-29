@@ -1,0 +1,26 @@
+# Ingot: agent instructions
+
+Ingot is a git-native dependency layer for the JVM (see README.md and docs/architecture.md).
+Task prefix: `ING`. Standards: <https://github.com/romulofebasi/febasi-standards>.
+
+## Rules
+
+- Follow the [writing rule](https://github.com/romulofebasi/febasi-standards/blob/main/CONVENTIONS.md#0-writing-rule-applies-everywhere):
+  documentation, comments, issues and PRs in English, no emojis, no em dashes.
+- Branches `type/ING-N/description`; commits `type(ING-N): subject` with a `Refs: ING-N (#N)` footer.
+  No co-authorship trailers or tool attribution.
+- `ingot-core` depends on the JDK only (ADR-0005). Test dependencies are fine. Do not add a
+  runtime library to the core.
+- Git runs through `GitRunner` only, never with credentials in arguments or URLs.
+- Integrations read `ingot.model/1` or the core API; they never re-implement resolution (ADR-0006).
+- Tests execute behavior. Never assert on source text. Git tests build real repositories
+  in a temporary directory with `GitFixture`.
+- Every pull request answers the documentation question in its template.
+
+## Commands
+
+```console
+./gradlew check                    # the gate: compile with -Werror and run all tests
+sh scripts/check-versions.sh       # Java pin consistency
+./gradlew :ingot-cli:installDist   # build/install/ingot/bin/ingot
+```

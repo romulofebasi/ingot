@@ -1,0 +1,60 @@
+# Security model
+
+Ingot downloads source code written by other people and makes it part of your build.
+This page states what Ingot protects, what it does not, and where the trust boundaries
+are.
+
+## Trust boundaries
+
+```mermaid
+flowchart LR
+    subgraph trusted [You trust]
+        m[your ingot.toml]
+        l[your ingot.lock,<br/>reviewed in pull requests]
+        g[your git and its credentials]
+    end
+    subgraph verified [Ingot verifies]
+        t[tags to commits]
+        c[content hash of every tree]
+    end
+    subgraph untrusted [Untrusted until verified]
+        h[(git hosts)]
+        cache[(~/.ingot caches)]
+    end
+    h --> t --> c
+    cache --> c
+    c --> l
+```
+
+## What Ingot guarantees
+
+- **Pinned content.** After `ingot lock`, every build uses exactly the commits and file
+  contents recorded in `ingot.lock`, or fails.
+- **Moved tags are loud.** A tag that points at a different commit than the lock says is
+  an error, never an update.
+- **No credential handling.** Ingot runs the system `git` with prompts disabled. It does
+  not read, store, forward or print credentials, and it never puts tokens in URLs.
+- **No build-time code from dependencies.** An Ingot package has no build script. The
+  standalone build (v0.7.0) will run annotation processors only when the consumer
+  enables them per package.
+
+## What Ingot does not guarantee
+
+- **That the code is safe.** A locked commit can still contain malicious code. Review
+  what you depend on, as with any package manager.
+- **That a repository stays available.** A deleted repository cannot be fetched. Use
+  `ingot vendor` (v0.6.0) or keep mirrors for anything critical.
+- **Authenticity of the first resolution.** The first `ingot lock` trusts whatever the
+  host serves. Signed tags and release signatures are planned for v1.0.0.
+
+## CI and private repositories
+
+A credential in a workflow that a pull request can modify can be read by that pull
+request. For private dependencies in CI, follow
+[ADR-0008](adr/0008-private-libraries-vendor-and-export.md): vendor the sources, or let a
+protected worker export a verified bundle to the credentialless job.
+
+## Reporting a vulnerability
+
+While the repository is private, report issues directly to the maintainer. A public
+security policy ships with the public release (ING-18).

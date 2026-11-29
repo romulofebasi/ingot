@@ -1,0 +1,90 @@
+# Manifest reference: `ingot.toml`
+
+Every Ingot package has an `ingot.toml` at its repository root. The same file describes
+an application that only consumes packages.
+
+```toml
+#:schema https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.toml.schema.json
+
+[package]
+name        = "money-java"
+module      = "com.acme.money"
+java        = "25"
+description = "Money and currency arithmetic."
+license     = "Apache-2.0"
+provides    = ["maven:com.acme:money"]
+
+[dependencies]
+"github.com/acme/decimal-java" = "0.9.0"
+"maven:org.slf4j:slf4j-api"    = "2.0.16"
+
+[dev-dependencies]
+"maven:org.junit.jupiter:junit-jupiter" = "5.11.4"
+```
+
+A package has **no version field**. Its versions are its git tags.
+
+## `[package]`
+
+| Key | Required | Meaning |
+| :-- | :-- | :-- |
+| `name` | yes | Short name: lowercase letters, digits and `-`, starting with a letter. Used for display and generated project names. |
+| `module` | no | JPMS module name (or `Automatic-Module-Name`), for example `com.acme.money`. |
+| `java` | no | Java release the package targets, as `javac --release`. Default `25`. |
+| `description` | no | One sentence. |
+| `license` | no | SPDX expression. |
+| `provides` | no | Maven coordinates (`maven:group:artifact`) this package replaces in a consumer's graph. Use it for a fork or for the source of a published artifact. |
+
+Unknown keys are errors, so a typo never becomes a silently ignored setting.
+
+## `[dependencies]` and `[dev-dependencies]`
+
+`[dev-dependencies]` are used to compile and run the package's own tests. They are not
+inherited by consumers.
+
+A key is either a **package path** or a **Maven coordinate**.
+
+### Package paths
+
+A path is a host followed by at least two segments: `github.com/acme/money-java`,
+`gitlab.com/group/sub/lib`, `git.example.com/team/lib`. The default git URL is
+`https://<path>.git`.
+
+| Value | Meaning |
+| :-- | :-- |
+| `"1.4.0"` | Minimum version 1.4.0 within major 1. The build uses the highest minimum anyone in the graph requires. |
+| `{ version = "1.4.0" }` | Same as above. |
+| `{ tag = "v1.4.0" }` | Same requirement, spelled as the tag. The tag must be a semver tag. |
+| `{ rev = "a91f3c0e..." }` | A full 40 or 64 character commit. Only allowed in the root manifest, for validating an unreleased change; replace it with a version before release. |
+| `{ version = "1.4.0", git = "git@github.com:acme/money-java.git" }` | Override the URL. Any key also accepts `git`. |
+
+Versions are written without the `v`; tags are `vMAJOR.MINOR.PATCH` with an optional
+pre-release (`v1.5.0-rc.1`). A pre-release is only selected when a manifest asks for it
+explicitly.
+
+To use SSH for every GitHub repository instead of HTTPS, configure git once; Ingot uses
+your git configuration unchanged:
+
+```console
+$ git config --global url."git@github.com:".insteadOf "https://github.com/"
+```
+
+### Maven coordinates
+
+`"maven:group:artifact" = "version"` declares a published artifact. Ingot records it in
+the model and hands it to Gradle or Maven, which resolve it with their usual
+repositories. The version is passed as written, so a range or a BOM-managed version
+follows the host tool's rules.
+
+## The TOML subset
+
+The parser implements the part of TOML that manifests need and rejects everything
+else with a clear error: tables, arrays of tables, basic and literal strings, integers,
+booleans, arrays, inline tables and comments. Dates, floats, multi-line strings and
+dotted keys are not accepted. The `#:schema` line is an ordinary comment.
+
+Errors point at the exact place:
+
+```text
+ingot.toml:7:31: expected a string, an inline table or a version, found '['
+```
