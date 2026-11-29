@@ -1,0 +1,99 @@
+package br.com.febasi.ingot.source.git;
+
+import br.com.febasi.ingot.IngotException;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Runs the system {@code git} (ADR-0005). The developer's configuration, SSH agent and
+ * credential helpers apply unchanged; Ingot never passes credentials itself. Prompts are
+ * disabled so a missing credential fails instead of hanging a build.
+ */
+public final class GitRunner {
+    /** Output of a finished git command. */
+    public record Result(int exitCode, byte[] stdout, String stderr) {
+        public String out() {
+            return new String(stdout, StandardCharsets.UTF_8);
+        }
+    }
+
+    private final String executable;
+
+    public GitRunner() {
+        this("git");
+    }
+
+    public GitRunner(String executable) {
+        this.executable = executable;
+    }
+
+    /** Runs git in {@code dir} (or the current directory when {@code null}). */
+    public Result run(Path dir, List<String> args) {
+        return run(dir, args, null);
+    }
+
+    /** Runs git with {@code stdin} written from a separate thread, so large inputs cannot deadlock. */
+    public Result run(Path dir, List<String> args, byte[] stdin) {
+        List<String> command = new ArrayList<>();
+        command.add(executable);
+        command.addAll(args);
+        ProcessBuilder pb = new ProcessBuilder(command);
+        if (dir != null) {
+            pb.directory(dir.toFile());
+        }
+        pb.environment().put("GIT_TERMINAL_PROMPT", "0");
+        pb.environment().put("LC_ALL", "C");
+        Process p;
+        try {
+            p = pb.start();
+        } catch (IOException e) {
+            throw new IngotException("cannot run git (" + e.getMessage() + "). Ingot needs git 2.30 or newer on the PATH.", e);
+        }
+        Thread writer = Thread.ofVirtual().start(() -> {
+            try (OutputStream in = p.getOutputStream()) {
+                if (stdin != null) {
+                    in.write(stdin);
+                }
+            } catch (IOException ignored) {
+                // git exited early; its exit code and stderr report why.
+            }
+        });
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        Thread errReader = Thread.ofVirtual().start(() -> drain(p.getErrorStream(), err));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        drain(p.getInputStream(), out);
+        try {
+            int code = p.waitFor();
+            writer.join();
+            errReader.join();
+            return new Result(code, out.toByteArray(), err.toString(StandardCharsets.UTF_8).strip());
+        } catch (InterruptedException e) {
+            p.destroyForcibly();
+            Thread.currentThread().interrupt();
+            throw new IngotException("interrupted while running git " + String.join(" ", args), e);
+        }
+    }
+
+    /** Runs git and fails with its stderr when the exit code is not zero. */
+    public Result check(Path dir, List<String> args) {
+        Result r = run(dir, args);
+        if (r.exitCode() != 0) {
+            throw new IngotException("git " + String.join(" ", args) + " failed: " + r.stderr());
+        }
+        return r;
+    }
+
+    private static void drain(InputStream in, ByteArrayOutputStream sink) {
+        try (in) {
+            in.transferTo(sink);
+        } catch (IOException ignored) {
+            // The process ended; whatever was read is all there is.
+        }
+    }
+}
