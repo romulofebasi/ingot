@@ -55,7 +55,7 @@ package is created in the tree as a link, as before, and has no entry.
 
 | Value | Non-executable file | Executable file | Entries kept |
 | :-- | :-- | :-- | :-- |
-| `auto` (default) | `clone` on APFS, `copy` elsewhere | the same | on APFS |
+| `auto` (default) | `clone` on APFS, `hardlink` on Linux file systems, `copy` elsewhere | the same as that link | on APFS and Linux |
 | `clone` | Copy-on-write clone of the entry | Clone, then made executable | yes |
 | `hardlink` | Hard link to the entry | Copy | yes, except for executables |
 | `copy` | The bytes written into the tree | the same | no |
@@ -71,11 +71,13 @@ package is created in the tree as a link, as before, and has no entry.
 - **Copy.** The tree holds the only copy and no entry is written: the layout of Ingot 0.2.
   `copy` never uses more disk than 0.2 did.
 
-`auto` clones only on APFS, the one file system where the clone was measured. Recent OpenJDK
-releases also try a reflink (`FICLONE`) in `Files.copy` on Linux, so Btrfs and XFS with
-reflinks may behave like APFS with `INGOT_STORE_LINK=clone`; that was not verified, so `auto`
-copies there. On ext4, the common Linux and CI file system, nothing can be
-cloned, and `auto` keeps the 0.2 layout.
+`auto` clones only on APFS, the one file system where the clone was measured. On Linux file
+systems (ext2, ext3, ext4, XFS, Btrfs, ZFS, F2FS, overlay and tmpfs) it hard-links, because
+nothing can be cloned on ext4, the common Linux and CI file system, and a hard link is the only
+way to share files there (ING-39). Recent OpenJDK releases also try a reflink (`FICLONE`) in
+`Files.copy`, so Btrfs and XFS with reflinks may behave like APFS with
+`INGOT_STORE_LINK=clone`; that was not verified. On any other file system (NTFS, FAT, network
+mounts) `auto` copies and keeps the 0.2 layout.
 
 ### The fallback chain
 
@@ -124,11 +126,20 @@ modes stop accidental writes, not a tool that changes the mode first. Mitigation
 - Clones do not have the problem: a write to a clone changes that file only.
 
 The remaining risk is a tree that was linked before the write: it changes with the entry, and
-a warm command, which trusts its verification record, does not notice until `--verify`. That
-is why `hardlink` is opt-in. On APFS a hard link saves only the clone's metadata (2.0 MiB
-against 2.3 MiB for ten versions) and is slower to create than a clone. On ext4 it is the only
-way to share files; set `INGOT_STORE_LINK=hardlink` there if the disk matters more than that
-risk.
+a warm command, which trusts its verification record, does not notice until `--verify`.
+
+Writing through a link is the exception, not the rule, which is why `auto` hard-links on Linux:
+
+- In binary mode, the Gradle default, IDEs show sources jars, never the store's trees.
+- Tree files are read-only, so formatters and scripts fail instead of writing; a write needs an
+  explicit "make writable" or a process running as root (some containers).
+- Dependencies are debugged with breakpoints, not edited in place.
+- pnpm has hard-linked by default since 2017, with rare reports of damage.
+
+Where the exception is likely (source mode with editors that offer to make files writable,
+builds running as root that rewrite sources), set `INGOT_STORE_LINK=copy`, or run
+`ingot lock --locked --verify` in CI. On APFS `auto` clones instead: a hard link there saves only
+the clone's metadata (2.0 MiB against 2.3 MiB for ten versions) and is slower to create.
 
 ## Integrity
 
