@@ -1,0 +1,220 @@
+# The content-addressed store
+
+Ingot keeps every file of a cached source tree once, under the SHA-256 of its content, and
+builds trees from those entries ([ADR-0012](adr/0012-global-content-addressed-store.md),
+ING-31). This page describes the layout, how a tree is made from the store on each file
+system, what is guaranteed when several processes share one `$INGOT_HOME`, and
+`ingot store status` and `ingot store prune`.
+
+## What the store is for
+
+Ingot 0.2 already keeps one tree per (package, version, commit) per machine in
+`$INGOT_HOME/src`, shared by every project: three projects that share their dependencies use
+1.013 times the disk of one ([benchmarks](benchmarks.md#adr-0011-budgets)). The store does not
+change that figure much. What it adds:
+
+- **Files shared across versions.** Most files of a library do not change between two
+  releases. Ten versions of a 200-file package where each release changes 10 files take
+  2.3 MiB instead of 9.0 MiB on APFS ([measurements](benchmarks.md#content-addressed-store-ing-31)).
+- **Files shared across packages**, such as license files and generated sources.
+- **One verification model per file.** An entry is named by the digest the content hash is
+  built from ([ADR-0004](adr/0004-lockfile-as-integrity-record.md)), so it is checked by
+  comparing bytes, and pruning works on whole files.
+
+It does not make materialization faster. Creating a small file and creating a clone of one
+cost about the same on APFS, and the store writes an entry before it clones it, so a tree
+whose files are all new takes longer to write. The numbers are in
+[benchmarks.md](benchmarks.md#content-addressed-store-ing-31). Warm commands are unaffected:
+they trust the verification record of each tree and open no file of it
+([verify once](lockfile.md#verify-once)).
+
+## Layout
+
+```
+$INGOT_HOME
+├── git/                              mirrors (docs/architecture.md, Caches)
+├── store/
+│   ├── sha256/<2>/<62>               one entry per content: read-only, never executable
+│   └── tmp/                          entries being written
+├── src/<path>@<version>-<commit>/    source trees, each file a clone, hard link or copy
+├── verified/<key>                    verification records of the trees
+└── projects/<key>                    projects that use this home, for prune
+```
+
+`<2>/<62>` is the lowercase hex SHA-256 of the file content split after two characters,
+the same `hex(sha256(content))` the content hash is computed from. A symbolic link in a
+package is created in the tree as a link, as before, and has no entry.
+
+## How a tree file is made
+
+`INGOT_STORE_LINK` chooses how a file of a tree is made from its entry:
+
+| Value | Non-executable file | Executable file | Entries kept |
+| :-- | :-- | :-- | :-- |
+| `auto` (default) | `clone` on APFS, `copy` elsewhere | the same | on APFS |
+| `clone` | Copy-on-write clone of the entry | Clone, then made executable | yes |
+| `hardlink` | Hard link to the entry | Copy | yes, except for executables |
+| `copy` | The bytes written into the tree | the same | no |
+
+- **Clone.** `Files.copy(entry, file, COPY_ATTRIBUTES)`. With `COPY_ATTRIBUTES` the JDK
+  on macOS calls `clonefile(2)`, so the tree file shares the entry's blocks and has its own
+  inode and mode; without it the JDK copies the bytes. That was measured on JDK 25.0.5 and
+  APFS: two copies of a 300 MiB file took 0 MiB with the option and 600 MiB without it. On a
+  file system that cannot clone the same call copies the bytes, so `clone` there keeps the
+  entry and a full copy.
+- **Hard link.** `Files.createLink`: the tree file is the entry's inode. See the
+  [risk](#hard-links) below.
+- **Copy.** The tree holds the only copy and no entry is written: the layout of Ingot 0.2.
+  `copy` never uses more disk than 0.2 did.
+
+`auto` clones only on APFS, the one file system where the clone was measured. Recent OpenJDK
+releases also try a reflink (`FICLONE`) in `Files.copy` on Linux, so Btrfs and XFS with
+reflinks may behave like APFS with `INGOT_STORE_LINK=clone`; that was not verified, so `auto`
+copies there. On ext4, the common Linux and CI file system, nothing can be
+cloned, and `auto` keeps the 0.2 layout.
+
+### The fallback chain
+
+A clone or a hard link that fails for a reason other than a missing entry (a file system
+without hard links, such as FAT, or a clone the file system refuses) is retried as a copy, a
+warning names the reason once, and that store copies for the rest of the command. A partial
+file left by the failed attempt is removed first. An entry removed by a concurrent prune
+between its check and the link is written again from the bytes in memory and the link is
+retried; that is not a failure.
+
+### No native code
+
+Java 25's foreign function API (`java.lang.foreign`) can call `clonefile(2)` or
+`ioctl(FICLONE)` directly, and it works. It was evaluated and not used:
+
+- A call to `Linker.downcallHandle` from code without native access prints a four-line
+  `WARNING: A restricted method in java.lang.foreign.Linker has been called` on every JVM
+  start. The CLI could pass `--enable-native-access`, but the core also runs inside the
+  Gradle daemon and the Maven JVM, whose command lines Ingot does not own: every build would
+  print the warning.
+- With `--illegal-native-access=deny`, which JEP 472 plans to make the default in a later
+  release, the call throws `IllegalCallerException`. A host that sets it would need a fallback anyway.
+- `Files.copy` with `COPY_ATTRIBUTES` already clones on APFS, with no restricted method and
+  no warning in any host.
+
+## Read-only files and the executable bit
+
+Entries are mode `0444`. Tree files are `0444`, or `0555` when git records the file as
+executable (`100755`), as in Ingot 0.2. The content hash ignores modes, so one entry serves
+files that differ only in their mode: a clone or a copy gets the tree file's own mode, and an
+executable is never hard-linked, because a hard link shares its mode with the entry. An entry
+whose mode was changed is set back to `0444` before it is cloned again.
+
+### Hard links
+
+A hard link is the entry itself under a second name. A tool that makes a tree file writable
+and writes to it (an editor that offers to "make the file writable", a script that runs
+`chmod -R u+w`) changes the entry and every tree of every project that links it. Read-only
+modes stop accidental writes, not a tool that changes the mode first. Mitigations:
+
+- A store entry is compared byte for byte with the content git serves before it is linked
+  into a new tree; a damaged entry is written again with a warning, so a new tree never
+  inherits the damage.
+- `ingot lock --verify` and `ingot fetch --verify` hash every tree again and fail on a
+  changed file.
+- Clones do not have the problem: a write to a clone changes that file only.
+
+The remaining risk is a tree that was linked before the write: it changes with the entry, and
+a warm command, which trusts its verification record, does not notice until `--verify`. That
+is why `hardlink` is opt-in. On APFS a hard link saves only the clone's metadata (2.0 MiB
+against 2.3 MiB for ten versions) and is slower to create than a clone. On ext4 it is the only
+way to share files; set `INGOT_STORE_LINK=hardlink` there if the disk matters more than that
+risk.
+
+## Integrity
+
+A tree made from the store holds the bytes git serves for the commit: every new entry is
+written from those bytes, and every reused entry is compared with them first. The tree's
+content hash is computed from the same bytes and checked against `ingot.lock` exactly as
+before, a verification record is written, and the lock fast path and `--verify` are
+unchanged ([lockfile.md](lockfile.md)). A tree from the store hashes the same as a tree
+written by Ingot 0.2.
+
+Vendored trees (`vendor/ingot`) and imported bundles (`.ingot/import`) are not made from the
+store: they are written file by file as regular files with a link count of one, and every
+check of [bundle.md](bundle.md) applies to them unchanged. A tree copied out of the cache into
+a bundle is read and written, never linked.
+
+## Concurrency
+
+Several processes and threads can write the same entry at once without a lock:
+
+- An entry is written to a new name in `store/tmp/` (process id and a random number), created
+  read-only, and renamed into `sha256/` atomically. A name under `sha256/` therefore always
+  holds complete content; a process killed mid-write leaves only a file in `tmp/`, which prune
+  removes.
+- Two writers of one entry write the same bytes. A writer that finds the entry already
+  published before its rename keeps that one; otherwise the last rename wins, and readers see
+  one complete file or the other.
+- Clones and copies are independent of the entry once made; a hard link keeps its inode when
+  the entry is renamed over or deleted. Deleting an entry therefore never changes a tree.
+
+## `ingot store status`
+
+```console
+$ ingot store status
+store     /Users/me/.ingot/store
+link      clone (INGOT_STORE_LINK=auto)
+entries   1203 files, 1.1 MiB
+trees     10 in src/, 7.9 MiB (logical: clones and hard links share data with the store)
+projects  3 registered
+```
+
+It reads no file content. Sizes are logical: a clone shares its blocks with the entry but
+reports its full size, so the physical use of a cache is what `df` shows for its volume.
+
+## `ingot store prune`
+
+Prune removes what no lock on this machine references. The machine knows its locks through
+`$INGOT_HOME/projects/`: every `lock` and `fetch` (and the bridges, which run the same code)
+records its project directory there, before any tree is materialized, with one `stat` when
+the project is already recorded. Prune then:
+
+1. Reads `ingot.lock` of every recorded project. A project whose lock is gone has its
+   registration removed. A lock that cannot be read stops the prune before anything is
+   deleted, since what it references is unknown.
+2. Removes every tree in `src/` that no lock references, with its verification record.
+3. Removes every entry that no remaining tree holds, and temporary files.
+
+Mirrors in `git/` are never removed, so a pruned tree that is needed again is extracted from
+its mirror without the network.
+
+Prune is safe while other commands run:
+
+- Nothing written in the last hour is removed (trees, entries, registrations and temporary
+  files). A command that is materializing a tree for a project whose lock does not exist yet
+  is covered by that grace period.
+- A tree being written uses entries that already exist; if prune deletes one between the
+  check and the link, the writer writes it again from the bytes in memory.
+
+Limits:
+
+- A project that has not run an Ingot command since this version was installed is not
+  registered, so its trees are removed after an hour. Its next command extracts them again
+  from the mirrors. Run any command (`ingot fetch`) in each project once after upgrading to
+  avoid that.
+- A project moved or deleted while a build still reads its trees loses them; the next
+  command extracts them again.
+- Branches of one checkout share one lock file: the trees of the branch not checked out are
+  removed and come back from the mirrors on the next command there.
+
+## Upgrading from Ingot 0.2
+
+Nothing is migrated. A tree written by 0.2 is a directory of regular files with a
+verification record; it keeps being used as it is, read and hashed as before. New trees are
+made from the store. `ingot store prune` treats both alike, so a 0.2 tree that no lock
+references is removed, and one that is referenced stays as copies until it is pruned and
+extracted again.
+
+## CI caches
+
+A cache action that archives `$INGOT_HOME` with tar keeps hard links as links and turns
+clones into copies when it restores them, so a restored cache can be larger than the
+original on APFS. On ephemeral runners, where the disk of one job does not matter,
+`INGOT_STORE_LINK=copy` writes each file once and is the fastest choice. As before, CI that
+restores a cache runs `ingot fetch --verify` ([verify once](lockfile.md#verify-once)).

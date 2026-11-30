@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.cli;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.StoreMaintenance;
 import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.json.Json;
 import br.com.febasi.ingot.lock.Lockfile;
@@ -12,6 +13,7 @@ import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
+import br.com.febasi.ingot.store.Store;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
@@ -19,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -56,6 +59,10 @@ public final class Main {
               model      Print ingot.model/1 JSON for bridges and tools
               lsp        Serve the ingot.toml language server on stdin and stdout
               ide sync   Write Eclipse (jdt.ls) and IntelliJ project files from the model
+              store status
+                         Show the content-addressed store and the cached source trees
+              store prune
+                         Remove trees and store entries no lock on this machine uses
 
             Options:
               -C <dir>       Run as if started in <dir>
@@ -76,6 +83,9 @@ public final class Main {
             Environment:
               INGOT_HOME     Cache directory (default ~/.ingot)
               INGOT_JOBS     Concurrent git operations per host (default 8; 1 is sequential)
+              INGOT_STORE_LINK
+                             How source files are placed from the store: auto (default),
+                             clone, hardlink or copy (docs/store.md)
               INGOT_MAVEN_REPO
                              Local Maven repository ide sync reads passthrough artifacts
                              from (default ~/.m2/repository)
@@ -143,6 +153,7 @@ public final class Main {
                 case "tree" -> tree(dir, options);
                 case "model" -> model(dir, options);
                 case "lsp" -> lsp(options);
+                case "store" -> store(args.subList(1, args.size()));
                 case "ide" -> new br.com.febasi.ingot.cli.ide.IdeCommand(out, err, env, git).run(dir, args.subList(1, args.size()));
                 default -> throw new UsageException("unknown command \"" + command + "\"");
             };
@@ -170,12 +181,65 @@ public final class Main {
 
     /** With {@code --verify} among {@code options}, no verification record is trusted. */
     private Workspace workspace(Path dir, Set<String> options) {
-        String configured = env.get("INGOT_HOME");
-        Path home = configured != null && !configured.isBlank() ? Path.of(configured)
-                : Path.of(System.getProperty("user.home"), ".ingot");
-        GitSource source = new GitSource(home.toAbsolutePath(), git, w -> err.println("warning: " + w));
+        GitSource source = source();
         return new Workspace(dir, options.contains("--verify") ? source.verifying() : source, Parallel.fromEnvironment(env),
                 w -> err.println("warning: " + w));
+    }
+
+    /** The git source of {@code INGOT_HOME}, with the store link {@code INGOT_STORE_LINK} chooses. */
+    private GitSource source() {
+        String configured = env.get("INGOT_HOME");
+        Path home = (configured != null && !configured.isBlank() ? Path.of(configured)
+                : Path.of(System.getProperty("user.home"), ".ingot")).toAbsolutePath();
+        java.util.function.Consumer<String> warn = w -> err.println("warning: " + w);
+        return new GitSource(home, git, warn, Store.forHome(home, env, warn));
+    }
+
+    private int store(List<String> args) {
+        if (args.size() != 1) {
+            throw new UsageException("store needs one subcommand: status or prune");
+        }
+        GitSource source = source();
+        switch (args.getFirst()) {
+            case "status" -> {
+                StoreMaintenance.Status s = StoreMaintenance.status(source);
+                out.println("store     " + s.store());
+                out.println("link      " + s.link().id() + " (" + Store.ENVIRONMENT + "=" + s.mode().id() + ")");
+                out.println("entries   " + s.usage().entries() + " " + plural(s.usage().entries(), "file") + ", "
+                        + bytes(s.usage().bytes()) + (s.usage().temporary() > 0 ? ", " + s.usage().temporary() + " temporary" : ""));
+                out.println("trees     " + s.trees() + " in " + GitSource.SOURCES + "/, " + bytes(s.treeBytes())
+                        + " (logical: clones and hard links share data with the store)");
+                out.println("projects  " + s.projects() + " registered");
+            }
+            case "prune" -> {
+                StoreMaintenance.Pruned p = StoreMaintenance.prune(source, Instant.now().minus(StoreMaintenance.GRACE));
+                out.println("removed " + p.trees() + " " + plural(p.trees(), "tree") + " (" + bytes(p.treeBytes()) + "), "
+                        + p.entries() + " store " + plural(p.entries(), "entry", "entries") + " (" + bytes(p.entryBytes()) + "), "
+                        + p.records() + " verification " + plural(p.records(), "record") + ", " + p.temporary() + " temporary "
+                        + plural(p.temporary(), "file") + " and " + p.projects() + " stale project "
+                        + plural(p.projects(), "registration"));
+            }
+            default -> throw new UsageException("unknown store subcommand \"" + args.getFirst() + "\"; use status or prune");
+        }
+        return OK;
+    }
+
+    private static String plural(long n, String one) {
+        return plural(n, one, one + "s");
+    }
+
+    private static String plural(long n, String one, String many) {
+        return n == 1 ? one : many;
+    }
+
+    static String bytes(long n) {
+        if (n < 1024) {
+            return n + " B";
+        }
+        if (n < 1024 * 1024) {
+            return String.format(Locale.ROOT, "%.1f KiB", n / 1024.0);
+        }
+        return String.format(Locale.ROOT, "%.1f MiB", n / (1024.0 * 1024));
     }
 
     private int init(Path dir, Set<String> options) {

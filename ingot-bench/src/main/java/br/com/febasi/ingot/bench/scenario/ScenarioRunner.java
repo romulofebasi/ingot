@@ -11,7 +11,9 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -381,8 +383,9 @@ public final class ScenarioRunner {
     }
 
     /**
-     * The cache entries a run can add: mirrors ({@code git/<key>.git}) and source trees
-     * ({@code src/<path>@<version>-<commit>}, the only directories whose name has an {@code @}).
+     * The cache entries a run can add: mirrors ({@code git/<key>.git}), source trees
+     * ({@code src/<path>@<version>-<commit>}, the only directories whose name has an {@code @})
+     * and store entries ({@code store/sha256/<2>/<62>}, docs/store.md).
      */
     private static Set<Path> entries(Path home) throws IOException {
         Set<Path> out = new HashSet<>();
@@ -398,18 +401,33 @@ public final class ScenarioRunner {
                 s.filter(d -> Files.isDirectory(d) && d.getFileName().toString().contains("@")).forEach(out::add);
             }
         }
+        Path store = home.resolve("store/sha256");
+        if (Files.isDirectory(store)) {
+            try (Stream<Path> s = Files.walk(store, 2)) {
+                s.filter(Files::isRegularFile).forEach(out::add);
+            }
+        }
         return out;
     }
 
-    /** Bytes of regular files under {@code dir}; links are not followed. */
+    /**
+     * Bytes of regular files under {@code dir}, each inode once, so a hard-linked store entry and
+     * its tree file count once; links are not followed. A copy-on-write clone cannot be told
+     * from a copy through the JDK, so clones count in full (docs/store.md, Measuring disk use).
+     */
     static long diskUsage(Path dir) {
         if (!Files.isDirectory(dir)) {
             return 0;
         }
+        Set<Object> seen = new HashSet<>();
         try (Stream<Path> walk = Files.walk(dir)) {
-            return walk.filter(Files::isRegularFile).mapToLong(f -> {
+            return walk.mapToLong(f -> {
                 try {
-                    return Files.size(f);
+                    BasicFileAttributes a = Files.readAttributes(f, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    if (!a.isRegularFile() || (a.fileKey() != null && !seen.add(a.fileKey()))) {
+                        return 0;
+                    }
+                    return a.size();
                 } catch (IOException e) {
                     throw new UncheckedIOException(e);
                 }

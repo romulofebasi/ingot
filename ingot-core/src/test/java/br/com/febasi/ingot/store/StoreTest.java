@@ -1,0 +1,382 @@
+package br.com.febasi.ingot.store;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.hash.ContentHash;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermission;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+/** ING-31: the content-addressed store and the ways a file is placed from it. */
+class StoreTest {
+    private static final byte[] MONEY = "package com.acme; public class Money {}\n".getBytes(StandardCharsets.UTF_8);
+    private static final String MONEY_DIGEST = ContentHash.fileDigest(MONEY);
+
+    @TempDir
+    Path tmp;
+
+    private final List<String> warnings = new ArrayList<>();
+
+    private Store store(Store.Mode mode) {
+        return new Store(tmp.resolve("home/store"), mode, warnings::add);
+    }
+
+    private Store store(Store.Mode mode, Store.Ops ops) {
+        return new Store(tmp.resolve("home/store"), mode, warnings::add, ops);
+    }
+
+    private Path target(String name) throws IOException {
+        Path p = tmp.resolve("trees").resolve(name);
+        Files.createDirectories(p.getParent());
+        return p;
+    }
+
+    private static Object inode(Path p) throws IOException {
+        return Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
+    }
+
+    private static Set<PosixFilePermission> perms(Path p) throws IOException {
+        return Files.getPosixFilePermissions(p, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Store.Mode.class, names = {"CLONE", "HARDLINK"})
+    void anEntryLivesUnderItsDigestAndIsReadOnly(Store.Mode mode) throws IOException {
+        Store s = store(mode);
+        Path t = target("Money.java");
+        assertEquals(mode == Store.Mode.CLONE ? Store.Link.CLONE : Store.Link.HARDLINK, s.place(MONEY, MONEY_DIGEST, t, false));
+
+        Path entry = tmp.resolve("home/store/sha256").resolve(MONEY_DIGEST.substring(0, 2)).resolve(MONEY_DIGEST.substring(2));
+        assertEquals(entry, s.entry(MONEY_DIGEST));
+        assertArrayEquals(MONEY, Files.readAllBytes(entry));
+        assertArrayEquals(MONEY, Files.readAllBytes(t));
+        for (Path p : List.of(entry, t)) {
+            Set<PosixFilePermission> perms = perms(p);
+            assertFalse(perms.contains(PosixFilePermission.OWNER_WRITE), p + " must be read-only, was " + perms);
+            assertFalse(perms.contains(PosixFilePermission.OWNER_EXECUTE), p + " must not be executable, was " + perms);
+        }
+        assertEquals(new Store.Usage(1, MONEY.length, 0), s.usage());
+    }
+
+    @Test
+    void hardLinksShareOneInodePerContent() throws IOException {
+        Store s = store(Store.Mode.HARDLINK);
+        Path a = target("v1/Money.java");
+        Path b = target("v2/Money.java");
+        s.place(MONEY, MONEY_DIGEST, a, false);
+        s.place(MONEY, MONEY_DIGEST, b, false);
+        assertEquals(inode(s.entry(MONEY_DIGEST)), inode(a));
+        assertEquals(inode(a), inode(b), "the second tree links the same entry");
+        assertEquals(1, s.usage().entries());
+    }
+
+    @Test
+    void clonesKeepOneEntryAndIndependentFiles() throws IOException {
+        Store s = store(Store.Mode.CLONE);
+        Path a = target("v1/Money.java");
+        Path b = target("v2/Money.java");
+        assertEquals(Store.Link.CLONE, s.place(MONEY, MONEY_DIGEST, a, false));
+        assertEquals(Store.Link.CLONE, s.place(MONEY, MONEY_DIGEST, b, false));
+        assertEquals(1, s.usage().entries());
+        assertNotEquals(inode(a), inode(b));
+        assertNotEquals(inode(s.entry(MONEY_DIGEST)), inode(a));
+
+        // A tool that makes a cloned file writable and edits it changes that file only.
+        Files.setPosixFilePermissions(a, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        Files.writeString(a, "edited\n");
+        assertArrayEquals(MONEY, Files.readAllBytes(b));
+        assertArrayEquals(MONEY, Files.readAllBytes(s.entry(MONEY_DIGEST)));
+    }
+
+    @Test
+    void aWriteThroughAHardLinkReachesTheEntryAndIsRepairedOnItsNextUse() throws IOException {
+        Store s = store(Store.Mode.HARDLINK);
+        Path a = target("v1/Money.java");
+        s.place(MONEY, MONEY_DIGEST, a, false);
+        // The residual risk of hard links (docs/store.md): the inode is shared.
+        Files.setPosixFilePermissions(a, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        Files.writeString(a, "edited\n");
+        assertEquals("edited\n", Files.readString(s.entry(MONEY_DIGEST)));
+
+        Path b = target("v2/Money.java");
+        s.place(MONEY, MONEY_DIGEST, b, false);
+        assertArrayEquals(MONEY, Files.readAllBytes(b), "a damaged entry is never linked into a new tree");
+        assertArrayEquals(MONEY, Files.readAllBytes(s.entry(MONEY_DIGEST)), "the entry is written again");
+        assertTrue(warnings.stream().anyMatch(w -> w.contains(MONEY_DIGEST) && w.contains("did not match")), warnings.toString());
+    }
+
+    @Test
+    void copiesKeepNoEntry() throws IOException {
+        Store s = store(Store.Mode.COPY);
+        Path t = target("Money.java");
+        assertEquals(Store.Link.COPY, s.place(MONEY, MONEY_DIGEST, t, false));
+        assertArrayEquals(MONEY, Files.readAllBytes(t));
+        assertFalse(perms(t).contains(PosixFilePermission.OWNER_WRITE));
+        assertFalse(Files.exists(s.entry(MONEY_DIGEST)), "copying keeps the old layout: no second copy of every file");
+        assertEquals(new Store.Usage(0, 0, 0), s.usage());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Store.Mode.class, names = {"CLONE", "HARDLINK", "COPY"})
+    void theExecutableBitBelongsToTheTreeFileNotToTheEntry(Store.Mode mode) throws IOException {
+        Store s = store(mode);
+        byte[] script = "#!/bin/sh\necho hi\n".getBytes(StandardCharsets.UTF_8);
+        String digest = ContentHash.fileDigest(script);
+        Path exec = target("bin/run.sh");
+        Path plain = target("docs/run.sh.txt");
+        s.place(script, digest, exec, true);
+        s.place(script, digest, plain, false);
+
+        assertTrue(perms(exec).contains(PosixFilePermission.OWNER_EXECUTE), "executable in the tree: " + perms(exec));
+        assertFalse(perms(exec).contains(PosixFilePermission.OWNER_WRITE));
+        assertFalse(perms(plain).contains(PosixFilePermission.OWNER_EXECUTE), "same content, not executable: " + perms(plain));
+        assertArrayEquals(script, Files.readAllBytes(exec));
+        if (mode != Store.Mode.COPY) {
+            assertFalse(perms(s.entry(digest)).contains(PosixFilePermission.OWNER_EXECUTE), "entries are never executable");
+            assertNotEquals(inode(s.entry(digest)), inode(exec), "an executable file never shares the entry's inode");
+        }
+    }
+
+    @Test
+    void anInterruptedWriteLeavesNoEntry() throws IOException {
+        AtomicInteger writes = new AtomicInteger();
+        Store.Ops defaults = Store.defaultOps();
+        Store.Ops crashing = new Store.Ops() {
+            @Override
+            public void write(Path file, byte[] content, boolean executable) throws IOException {
+                if (writes.getAndIncrement() == 0) {
+                    Files.write(file, Arrays.copyOf(content, content.length / 2));
+                    throw new IOException("No space left on device");
+                }
+                defaults.write(file, content, executable);
+            }
+
+            @Override
+            public void clone(Path entry, Path target) throws IOException {
+                defaults.clone(entry, target);
+            }
+
+            @Override
+            public void link(Path entry, Path target) throws IOException {
+                defaults.link(entry, target);
+            }
+        };
+        Store s = store(Store.Mode.HARDLINK, crashing);
+        Path t = target("Money.java");
+        assertThrows(IOException.class, () -> s.place(MONEY, MONEY_DIGEST, t, false));
+        assertFalse(Files.exists(s.entry(MONEY_DIGEST)), "half a file is never visible under its digest");
+        assertEquals(new Store.Usage(0, 0, 0), s.usage(), "the temporary file is removed");
+
+        assertEquals(Store.Link.HARDLINK, s.place(MONEY, MONEY_DIGEST, t, false));
+        assertArrayEquals(MONEY, Files.readAllBytes(s.entry(MONEY_DIGEST)));
+    }
+
+    @Test
+    void aWriterKilledMidWayLeavesOnlyATemporaryFileThatPruneRemoves() throws IOException {
+        Store s = store(Store.Mode.CLONE);
+        s.place(MONEY, MONEY_DIGEST, target("Money.java"), false);
+        // What a process killed before its rename leaves behind.
+        Path leftover = tmp.resolve("home/store/tmp/entry-123.tmp");
+        Files.createDirectories(leftover.getParent());
+        Files.write(leftover, Arrays.copyOf(MONEY, 7));
+        assertEquals(new Store.Usage(1, MONEY.length, 1), s.usage());
+
+        Store.Removed removed = s.retain(Set.of(MONEY_DIGEST), Instant.now().plusSeconds(60));
+        assertEquals(new Store.Removed(0, 0, 1), removed);
+        assertFalse(Files.exists(leftover));
+        assertTrue(Files.exists(s.entry(MONEY_DIGEST)));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Store.Mode.class, names = {"CLONE", "HARDLINK"})
+    void concurrentWritersOfOneEntryAgree(Store.Mode mode) throws Exception {
+        int threads = 16;
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        List<Future<Path>> done = new ArrayList<>();
+        try {
+            for (int i = 0; i < threads; i++) {
+                Path t = target("v" + i + "/Money.java");
+                // One store per thread, as separate processes would have.
+                Store s = store(mode);
+                done.add(pool.submit(() -> {
+                    start.await();
+                    s.place(MONEY, MONEY_DIGEST, t, false);
+                    return t;
+                }));
+            }
+            start.countDown();
+            for (Future<Path> f : done) {
+                assertArrayEquals(MONEY, Files.readAllBytes(f.get()));
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(new Store.Usage(1, MONEY.length, 0), store(mode).usage());
+        assertTrue(warnings.isEmpty(), warnings.toString());
+    }
+
+    /** Default operations except the ones a test replaces. */
+    private static Store.Ops failing(boolean clone, boolean link, AtomicInteger calls) {
+        Store.Ops defaults = Store.defaultOps();
+        return new Store.Ops() {
+            @Override
+            public void write(Path file, byte[] content, boolean executable) throws IOException {
+                defaults.write(file, content, executable);
+            }
+
+            @Override
+            public void clone(Path entry, Path target) throws IOException {
+                if (clone) {
+                    calls.incrementAndGet();
+                    Files.write(target, new byte[] {1, 2});
+                    throw new IOException("Operation not supported");
+                }
+                defaults.clone(entry, target);
+            }
+
+            @Override
+            public void link(Path entry, Path target) throws IOException {
+                if (link) {
+                    calls.incrementAndGet();
+                    throw new UnsupportedOperationException("hard links are not supported");
+                }
+                defaults.link(entry, target);
+            }
+        };
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Store.Mode.class, names = {"CLONE", "HARDLINK"})
+    void aStrategyThatFailsFallsBackToACopyOnceAndForAll(Store.Mode mode) throws IOException {
+        AtomicInteger calls = new AtomicInteger();
+        Store s = store(mode, failing(mode == Store.Mode.CLONE, mode == Store.Mode.HARDLINK, calls));
+        for (int i = 0; i < 3; i++) {
+            Path t = target("v" + i + "/Money.java");
+            assertEquals(Store.Link.COPY, s.place(MONEY, MONEY_DIGEST, t, false));
+            assertArrayEquals(MONEY, Files.readAllBytes(t), "a partial clone is replaced by the copy");
+            assertFalse(perms(t).contains(PosixFilePermission.OWNER_WRITE));
+        }
+        assertEquals(1, calls.get(), "the failing strategy is tried once per store");
+        assertEquals(Store.Link.COPY, s.link());
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().contains("copies"), warnings.getFirst());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Store.Mode.class, names = {"CLONE", "HARDLINK"})
+    void anEntryPrunedBeforeItIsLinkedIsWrittenAgain(Store.Mode mode) throws IOException {
+        Store.Ops defaults = Store.defaultOps();
+        AtomicInteger calls = new AtomicInteger();
+        Store.Ops racing = new Store.Ops() {
+            @Override
+            public void write(Path file, byte[] content, boolean executable) throws IOException {
+                defaults.write(file, content, executable);
+            }
+
+            @Override
+            public void clone(Path entry, Path target) throws IOException {
+                if (calls.getAndIncrement() == 0) {
+                    Files.delete(entry);
+                }
+                defaults.clone(entry, target);
+            }
+
+            @Override
+            public void link(Path entry, Path target) throws IOException {
+                if (calls.getAndIncrement() == 0) {
+                    Files.delete(entry);
+                }
+                defaults.link(entry, target);
+            }
+        };
+        Store s = store(mode, racing);
+        Path t = target("Money.java");
+        Store.Link expected = mode == Store.Mode.CLONE ? Store.Link.CLONE : Store.Link.HARDLINK;
+        assertEquals(expected, s.place(MONEY, MONEY_DIGEST, t, false));
+        assertArrayEquals(MONEY, Files.readAllBytes(t));
+        assertTrue(Files.exists(s.entry(MONEY_DIGEST)));
+        assertTrue(warnings.isEmpty(), "a concurrent prune is not a failure: " + warnings);
+    }
+
+    @Test
+    void retainDeletesOnlyOldEntriesOutsideTheSet() throws IOException {
+        Store s = store(Store.Mode.CLONE);
+        byte[] other = "other\n".getBytes(StandardCharsets.UTF_8);
+        byte[] recent = "recent\n".getBytes(StandardCharsets.UTF_8);
+        s.place(MONEY, MONEY_DIGEST, target("a"), false);
+        s.place(other, ContentHash.fileDigest(other), target("b"), false);
+        s.place(recent, ContentHash.fileDigest(recent), target("c"), false);
+        Instant cutoff = Instant.now().minusSeconds(3600);
+        for (byte[] old : List.of(MONEY, other)) {
+            Files.setLastModifiedTime(s.entry(ContentHash.fileDigest(old)), FileTime.from(cutoff.minusSeconds(60)));
+        }
+
+        Store.Removed removed = s.retain(Set.of(MONEY_DIGEST), cutoff);
+        assertEquals(new Store.Removed(1, other.length, 0), removed);
+        assertTrue(Files.exists(s.entry(MONEY_DIGEST)), "referenced");
+        assertFalse(Files.exists(s.entry(ContentHash.fileDigest(other))), "unreferenced and old");
+        assertTrue(Files.exists(s.entry(ContentHash.fileDigest(recent))), "unreferenced but written within the grace period");
+    }
+
+    @Test
+    void theModeComesFromTheEnvironment() {
+        assertEquals(Store.Mode.AUTO, Store.forHome(tmp, Map.of(), w -> {}).mode());
+        assertEquals(Store.Mode.AUTO, Store.forHome(tmp, Map.of(Store.ENVIRONMENT, " "), w -> {}).mode());
+        assertEquals(Store.Mode.HARDLINK, Store.forHome(tmp, Map.of(Store.ENVIRONMENT, "hardlink"), w -> {}).mode());
+        assertEquals(Store.Mode.CLONE, Store.forHome(tmp, Map.of(Store.ENVIRONMENT, "Clone"), w -> {}).mode());
+        assertEquals(Store.Mode.COPY, Store.forHome(tmp, Map.of(Store.ENVIRONMENT, "copy"), w -> {}).mode());
+        assertEquals(tmp.resolve("store"), Store.forHome(tmp, Map.of(), w -> {}).root());
+        IngotException e = assertThrows(IngotException.class, () -> Store.forHome(tmp, Map.of(Store.ENVIRONMENT, "symlink"), w -> {}));
+        assertTrue(e.getMessage().contains(Store.ENVIRONMENT), e.getMessage());
+    }
+
+    @Test
+    void autoClonesOnlyWhereTheJdkIsKnownToClone() {
+        assertEquals(Store.Link.CLONE, Store.autoLink("apfs"));
+        assertEquals(Store.Link.COPY, Store.autoLink("ext4"));
+        assertEquals(Store.Link.COPY, Store.autoLink("overlay"));
+        assertEquals(Store.Link.COPY, Store.autoLink("NTFS"));
+    }
+
+    @Test
+    void autoUsesTheFileSystemOfTheStore() throws IOException {
+        Store s = store(Store.Mode.AUTO);
+        Path t = target("Money.java");
+        Files.createDirectories(tmp.resolve("home"));
+        Store.Link expected = Store.autoLink(Files.getFileStore(tmp.resolve("home")).type());
+        assertEquals(expected, s.place(MONEY, MONEY_DIGEST, t, false));
+        assertEquals(expected, s.link());
+        assertEquals(expected == Store.Link.COPY ? 0 : 1, s.usage().entries());
+        try (Stream<Path> files = Files.list(t.getParent())) {
+            assertEquals(1, files.count());
+        }
+    }
+}

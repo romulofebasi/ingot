@@ -161,6 +161,7 @@ public final class Workspace {
             throw new IngotException("there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first");
         }
         PackageSource source = bundles ? commandSource(existing, locked, refresh) : this.source;
+        register();
         if (!refresh && existing.isPresent()) {
             Optional<PackageSource> cache = answeredByCache(existing.get(), source);
             if (cache.isPresent()) {
@@ -233,6 +234,7 @@ public final class Workspace {
                 "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
         PackageSource source = bundles ? commandSource(Optional.of(lock), true, refresh) : this.source;
         Optional<PackageSource> offline = refresh ? Optional.empty() : source.offline();
+        register();
         List<Materialized> out = new ArrayList<>();
         try (Batch<Materialized> batch = parallel.start(lock.entries(), LockEntry::source, e -> {
             PackageRef ref = new PackageRef(e.path(), e.source());
@@ -602,6 +604,14 @@ public final class Workspace {
         bundle.copyTo(target, scratch, IMPORT_DIRECTORY, lock);
         ImportRecords.write(this.source, dir, target);
         return lock.entries().size();
+    }
+
+    /**
+     * Records this project in the home's registry before any tree is materialized, so
+     * {@code ingot store prune} keeps the trees its lock references (docs/store.md).
+     */
+    private void register() {
+        source.home().ifPresent(home -> Projects.register(home, dir));
     }
 
     private static Optional<VerifiedTree> recorded(PackageSource from, LockEntry e) {

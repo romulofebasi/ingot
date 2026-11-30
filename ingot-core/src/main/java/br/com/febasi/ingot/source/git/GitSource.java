@@ -10,20 +10,25 @@ import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
 import br.com.febasi.ingot.source.TaggedVersion;
 import br.com.febasi.ingot.source.VerifiedTree;
+import br.com.febasi.ingot.store.Store;
 import br.com.febasi.ingot.version.Version;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -39,7 +44,8 @@ import java.util.stream.Stream;
 
 /**
  * Packages from git, through a bare mirror per URL under {@code INGOT_HOME/git} and
- * read-only source trees under {@code INGOT_HOME/src} (docs/architecture.md, Caches).
+ * read-only source trees under {@code INGOT_HOME/src} (docs/architecture.md, Caches). The files
+ * of a tree are placed from the content-addressed {@link Store} (ADR-0012, docs/store.md).
  *
  * <p>Tags reflect the server now. A repository without a mirror is asked once: the fetch that
  * creates the mirror brings every tag with its snapshot only ({@code --depth=1}), and the tags
@@ -73,18 +79,30 @@ public final class GitSource implements PackageSource {
     private final boolean offline;
     private final boolean trustRecords;
     private final TreeRecords records;
+    private final Store store;
 
+    /** A source whose store link comes from {@code INGOT_STORE_LINK} in the process environment. */
     public GitSource(Path home, GitRunner git, Consumer<String> warnings) {
-        this(home, git, warnings, false, true);
+        this(home, git, warnings, Store.forHome(home, System.getenv(), m -> Parallel.warn(warnings, m)));
     }
 
-    private GitSource(Path home, GitRunner git, Consumer<String> warnings, boolean offline, boolean trustRecords) {
+    public GitSource(Path home, GitRunner git, Consumer<String> warnings, Store store) {
+        this(home, git, warnings, false, true, store);
+    }
+
+    private GitSource(Path home, GitRunner git, Consumer<String> warnings, boolean offline, boolean trustRecords, Store store) {
         this.home = home;
         this.git = git;
         this.warnings = warnings;
         this.offline = offline;
         this.trustRecords = trustRecords;
         this.records = new TreeRecords(home);
+        this.store = store;
+    }
+
+    /** The store the files of new trees are placed from. */
+    public Store store() {
+        return store;
     }
 
     /**
@@ -92,7 +110,7 @@ public final class GitSource implements PackageSource {
      * the mirror and on disk again, as {@code --verify} asks. Fresh records are still written.
      */
     public GitSource verifying() {
-        return trustRecords ? new GitSource(home, git, warnings, offline, false) : this;
+        return trustRecords ? new GitSource(home, git, warnings, offline, false, store) : this;
     }
 
     @Override
@@ -119,7 +137,7 @@ public final class GitSource implements PackageSource {
 
     @Override
     public Optional<PackageSource> offline() {
-        return Optional.of(offline ? this : new GitSource(home, git, warnings, true, trustRecords));
+        return Optional.of(offline ? this : new GitSource(home, git, warnings, true, trustRecords, store));
     }
 
     /**
@@ -135,8 +153,16 @@ public final class GitSource implements PackageSource {
     }
 
     private Path treeDirectory(PackageRef ref, String label, String commit) {
-        return home.resolve("src").resolve(ref.path() + "@" + label + "-" + commit.substring(0, 12));
+        return home.resolve(SOURCES).resolve(treeName(ref.path(), label, commit));
     }
+
+    /** The directory under {@code INGOT_HOME/src} that holds the tree of {@code path} at {@code commit}. */
+    public static String treeName(String path, String label, String commit) {
+        return path + "@" + label + "-" + commit.substring(0, Math.min(12, commit.length()));
+    }
+
+    /** Where source trees live, relative to the home. */
+    public static final String SOURCES = "src";
 
     private Path cachedMirror(PackageRef ref) {
         Path mirror = mirror(ref);
@@ -295,11 +321,12 @@ public final class GitSource implements PackageSource {
 
     private record Blob(String mode, String oid, String path) {}
 
-    private record Tree(List<Blob> blobs, Map<String, byte[]> contents) {
+    /** The blobs of a commit, their contents and their SHA-256 digests, each by git object id. */
+    private record Tree(List<Blob> blobs, Map<String, byte[]> contents, Map<String, String> digests) {
         String hash() {
             ContentHash h = new ContentHash();
             for (Blob b : blobs) {
-                h.add(b.path(), contents.get(b.oid()));
+                h.addDigest(b.path(), digests.get(b.oid()));
             }
             return h.value();
         }
@@ -328,6 +355,7 @@ public final class GitSource implements PackageSource {
             throw new IngotException("cannot read the sources of commit " + abbreviate(commit) + ": " + cat.stderr());
         }
         Map<String, byte[]> contents = new HashMap<>();
+        Map<String, String> digests = new HashMap<>();
         byte[] out = cat.stdout();
         int i = 0;
         while (i < out.length) {
@@ -340,9 +368,10 @@ public final class GitSource implements PackageSource {
             byte[] content = new byte[size];
             System.arraycopy(out, nl + 1, content, 0, size);
             contents.put(header[0], content);
+            digests.put(header[0], ContentHash.fileDigest(content));
             i = nl + 1 + size + 1;
         }
-        return new Tree(blobs, contents);
+        return new Tree(blobs, contents, digests);
     }
 
     /** Writes the tree into {@code dir}; false when another process wrote it first. */
@@ -359,8 +388,7 @@ public final class GitSource implements PackageSource {
                     Files.createSymbolicLink(target, Path.of(new String(content, StandardCharsets.UTF_8)));
                     continue;
                 }
-                Files.write(target, content);
-                readOnly(target, b.mode().equals("100755"));
+                store.place(content, tree.digests().get(b.oid()), target, b.mode().equals("100755"));
             }
             try {
                 Files.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
@@ -385,18 +413,115 @@ public final class GitSource implements PackageSource {
         }
     }
 
-    private static void readOnly(Path file, boolean executable) throws IOException {
-        if (!file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+    /**
+     * What {@link #pruneTrees} did: the trees still present, and how many trees (with their
+     * logical size), verification records and temporary directories it deleted.
+     */
+    public record TreePrune(List<Path> kept, int removed, long bytes, int records, int temporary) {}
+
+    /**
+     * The source trees under {@code INGOT_HOME/src}, sorted. A tree is a directory whose name
+     * has an {@code @} ({@link #treeName}); links are not followed.
+     */
+    public List<Path> trees() {
+        List<Path> trees = new ArrayList<>();
+        walkSources(trees, new ArrayList<>());
+        return trees;
+    }
+
+    /**
+     * Deletes every source tree whose {@link #treeName} is not in {@code keep} and that was
+     * written before {@code cutoff}, then every verification record whose tree is gone, and
+     * every temporary directory older than {@code cutoff} (left by a process that died while it
+     * wrote a tree). A tree written after {@code cutoff} may be one a command is materializing
+     * now, before its project's lock exists, so it is kept (docs/store.md, Prune).
+     */
+    public TreePrune pruneTrees(Set<String> keep, Instant cutoff) {
+        Path src = home.resolve(SOURCES);
+        List<Path> trees = new ArrayList<>();
+        List<Path> temporary = new ArrayList<>();
+        walkSources(trees, temporary);
+        List<Path> kept = new ArrayList<>();
+        int removed = 0;
+        long bytes = 0;
+        for (Path tree : trees) {
+            String name = src.relativize(tree).toString().replace('\\', '/');
+            if (keep.contains(name) || !olderThan(tree, cutoff)) {
+                kept.add(tree);
+                continue;
+            }
+            long size = size(tree);
+            deleteQuietly(tree);
+            if (Files.exists(tree, LinkOption.NOFOLLOW_LINKS)) {
+                kept.add(tree);
+            } else {
+                removed++;
+                bytes += size;
+            }
+        }
+        int stale = 0;
+        for (Path t : temporary) {
+            if (olderThan(t, cutoff)) {
+                deleteQuietly(t);
+                stale++;
+            }
+        }
+        return new TreePrune(List.copyOf(kept), removed, bytes, records.removeOrphans(cutoff), stale);
+    }
+
+    private void walkSources(List<Path> trees, List<Path> temporary) {
+        Path src = home.resolve(SOURCES);
+        if (!Files.isDirectory(src, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
-        EnumSet<PosixFilePermission> perms = EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.GROUP_READ,
-                PosixFilePermission.OTHERS_READ);
-        if (executable) {
-            perms.add(PosixFilePermission.OWNER_EXECUTE);
-            perms.add(PosixFilePermission.GROUP_EXECUTE);
-            perms.add(PosixFilePermission.OTHERS_EXECUTE);
+        try {
+            Files.walkFileTree(src, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (dir.equals(src)) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    String name = dir.getFileName().toString();
+                    if (name.startsWith(".tmp-")) {
+                        temporary.add(dir);
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    if (name.contains("@")) {
+                        trees.add(dir);
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException e) {
+            throw new IngotException("cannot list the source trees in " + src + ": " + e.getMessage(), e);
         }
-        Files.setPosixFilePermissions(file, perms);
+        trees.sort(null);
+    }
+
+    private static boolean olderThan(Path p, Instant cutoff) {
+        try {
+            return Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).lastModifiedTime().toInstant()
+                    .isBefore(cutoff);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** The sum of the sizes of the regular files under {@code root}, without following links. */
+    public static long size(Path root) {
+        try (Stream<Path> walk = Files.walk(root)) {
+            return walk.mapToLong(p -> {
+                try {
+                    BasicFileAttributes a = Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    return a.isRegularFile() ? a.size() : 0;
+                } catch (IOException e) {
+                    return 0;
+                }
+            }).sum();
+        } catch (IOException | UncheckedIOException e) {
+            return 0;
+        }
     }
 
     private static void deleteQuietly(Path root) {

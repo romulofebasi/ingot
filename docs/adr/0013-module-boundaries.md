@@ -30,6 +30,8 @@ Planned modules, created when the issue that needs them lands:
 
 Amended 2026-11-29 (ING-14): the bundle source of ING-14 needs only the JDK and the content hash, so it lives in `ingot-core` (`br.com.febasi.ingot.bundle`). Moving `GitSource` into `ingot-git` is left to its own change, so a file move is not mixed with new behavior.
 
+Amended 2026-11-30 (ING-31): the store needs only `java.nio.file` and the content digest, and its one consumer is the git source, which is in the core. A separate `ingot-store` module would be a dependency of the core with no boundary to protect: it adds no third-party library, and the bridges would load one more jar. It lives in `ingot-core` (`br.com.febasi.ingot.store`). It moves to `ingot-store` when a consumer outside the core needs it on its own, such as the output cache of ING-32 if that lands in `ingot-build`.
+
 Rules: the core keeps no runtime dependency outside the JDK (ADR-0005); a module with third-party dependencies is never required by the core; bridges depend on the core API or on `ingot.model/1`.
 
 ## Consequences

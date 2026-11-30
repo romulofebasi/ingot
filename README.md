@@ -197,6 +197,8 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 | `ingot model` | Emit `ingot.model/1` JSON for bridges and tools |
 | `ingot lsp` | Serve the `ingot.toml` language server on stdin and stdout, for editors |
 | `ingot ide sync` | Write Eclipse (jdt.ls) and IntelliJ project files from the model, for projects without Gradle or Maven |
+| `ingot store status` | Show the content-addressed store, the cached source trees and the registered projects |
+| `ingot store prune` | Remove cached trees and store entries that no lock on this machine references |
 
 Add `--locked` to fail instead of changing the lock, and `--json` for machine output.
 When `ingot.lock` and the cache already answer, `lock`, `fetch` and `model` make no network
@@ -206,6 +208,9 @@ Each source tree is hashed once and recorded, so a warm command reads no package
 Tags, fetches and trees of different repositories are handled in parallel, at most 8 git
 operations per host at once; set `INGOT_JOBS` to change that, or to 1 to run sequentially. The
 result never depends on it ([parallel resolution](docs/architecture.md#parallel-resolution)).
+Source files are kept once per content in `$INGOT_HOME/store` and cloned into each tree where
+the file system can clone (APFS); `INGOT_STORE_LINK` chooses `clone`, `hardlink` or `copy`
+([the store](docs/store.md)).
 
 ## Badges for your repository
 
@@ -248,6 +253,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [Vendoring](docs/vendor.md): `ingot vendor`, builds without credentials
 - [Trusted export](docs/trusted-export.md): private packages in credentialless pull-request CI, with a GitHub Actions example
 - [Bundles and `ingot.provenance`](docs/bundle.md): the format and its verification
+- [The store](docs/store.md): the content-addressed store, link modes and `ingot store prune`
 - [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
 - [Maven core extension](docs/maven-extension.md): setup, coordinates, locked mode, IDE check
 - [IDE integration](docs/ide-integration.md)

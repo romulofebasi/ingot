@@ -20,6 +20,16 @@ Every package version is a full copy in `~/.ingot/src` today, and every project 
 4. The local store is not compressed. Compression (zstd bundles) is used only to move store entries and outputs between machines: CI caches and an optional team cache (ING-33).
 5. `ingot store prune` removes entries no lock on the machine references.
 
+Amended 2026-11-30 (ING-31), with the measurements in [benchmarks.md](../benchmarks.md#content-addressed-store-ing-31) and the design in [store.md](../store.md):
+
+- Rule 2's order is kept for clones, but hard links are opt-in (`INGOT_STORE_LINK=hardlink`), not the fallback. A write through a hard link changes the entry and every tree that links it; on APFS a hard link saves only the clone's metadata and is slower to create than a clone. Where nothing can be cloned, the default copies each file into its tree and keeps **no** entry, so the store never uses more disk than Ingot 0.2 did. `auto` clones only where the clone was measured (APFS); `clone` can be forced elsewhere.
+- Clones use `Files.copy` with `COPY_ATTRIBUTES`, which the JDK turns into `clonefile(2)` on macOS. The foreign function API is not used: a downcall prints a native-access warning in every JVM without `--enable-native-access`, including the Gradle daemon and the Maven JVM, which Ingot does not start.
+- Modes are not part of the content hash, so entries are `0444` and never executable; the tree file carries the mode, and an executable is never hard-linked.
+- A reused entry is compared byte for byte with the content git serves before it is cloned or linked, and written again when it differs.
+- Writes take no lock: an entry is written to a temporary name and renamed; writers of one entry write the same bytes.
+- Rule 5: the machine knows its locks through a registry of project directories (`$INGOT_HOME/projects/`) that `lock` and `fetch` write before materializing. Prune removes unreferenced trees too, and nothing written in the last hour.
+- The store does not make materialization faster: on APFS, creating a clone costs about as much as writing a small file, and the entry is written first. Its gain is disk across versions and packages.
+
 ## Consequences
 
 ### Positive
@@ -34,6 +44,7 @@ Every package version is a full copy in `~/.ingot/src` today, and every project 
 ### Risks
 
 - Interrupted writes leave partial entries. Mitigation: write to a temporary name and rename atomically.
+- A tree that was hard-linked before a tool wrote through it changes with the entry until `--verify` runs. Mitigation (amendment): hard links are opt-in, and reused entries are checked before they are linked again.
 
 ## Alternatives Considered
 

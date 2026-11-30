@@ -14,11 +14,13 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * Verification records under {@code INGOT_HOME/verified}: one small file per source tree that
@@ -120,6 +122,51 @@ final class TreeRecords {
                 }
             }
         }
+    }
+
+    /**
+     * Deletes every record whose tree directory no longer exists or that cannot be read, and
+     * every temporary file older than {@code cutoff}. Such a record is ignored by {@link #read}
+     * anyway; this only reclaims the space after trees are pruned. Returns the records deleted.
+     */
+    int removeOrphans(Instant cutoff) {
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return 0;
+        }
+        int removed = 0;
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path f : (Iterable<Path>) files::iterator) {
+                try {
+                    BasicFileAttributes a = Files.readAttributes(f, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    boolean stale;
+                    if (f.getFileName().toString().startsWith(".tmp-")) {
+                        stale = a.lastModifiedTime().toInstant().isBefore(cutoff);
+                    } else {
+                        stale = !a.isRegularFile() || directory(Files.readString(f, StandardCharsets.UTF_8))
+                                .map(d -> !Files.isDirectory(home.resolve(d), LinkOption.NOFOLLOW_LINKS)).orElse(true);
+                    }
+                    if (stale && Files.deleteIfExists(f)) {
+                        removed++;
+                    }
+                } catch (IOException | RuntimeException e) {
+                    // Best effort: a record left behind is never trusted without its tree.
+                }
+            }
+        } catch (IOException e) {
+            return removed;
+        }
+        return removed;
+    }
+
+    /** The {@code directory} field of a record's text. */
+    private static Optional<String> directory(String text) {
+        for (String line : text.split("\n")) {
+            if (line.startsWith("directory ")) {
+                String d = line.substring("directory ".length());
+                return d.isEmpty() || d.startsWith("/") || d.contains("..") ? Optional.empty() : Optional.of(d);
+            }
+        }
+        return Optional.empty();
     }
 
     private Path file(PackageRef ref, String commit, String hash) {

@@ -480,6 +480,81 @@ kind of proxy, the cache size measured with `du`.
 A cold mirror still receives the snapshot of every tag; with many releases whose trees
 differ a lot, that is most of the repository. A commit fetched later is only its snapshot.
 
+## Content-addressed store (ING-31)
+
+Before is `main` at `2ce0e13`; after is the same plus the store ([store.md](store.md)). Same
+laptop on 2026-11-30, JDK 25.0.5.1, APFS. Every number below includes the start of a JVM per
+command.
+
+**What the harness can and cannot show.** In `shared-3`, three projects already share their
+trees through `$INGOT_HOME/src` (1.013 times one project at 100 packages, 1.129 at 10), so the
+store has little left to save there. The generated graphs also write the version into every
+source file, so no two versions share a file. And the cache size the harness reports is the
+sum of file sizes: since ING-31 it counts a hard-linked inode once, but a copy-on-write clone
+cannot be told from a copy through the JDK, so on APFS a cloned tree counts in full on top of
+its store entries. Physical use was therefore measured with a separate script on a
+dedicated APFS volume (a 200 MiB sparse disk image), reading `df` before and after.
+
+**Disk, ten versions of one package.** One package of 200 Java files of 2.3 KiB plus
+`ingot.toml`; each release changes 10 files (5%). Ten projects in one home, each locking a
+different version. Physical use of the volume after the ten locks, without the mirror
+(224 KiB), median of two runs:
+
+| `INGOT_STORE_LINK` | Physical | First version alone | `du -sk src` |
+| :-- | --: | --: | --: |
+| before (0.2 layout) | 8.8 MiB | 0.9 MiB | 7.9 MiB |
+| `copy` | 8.8 MiB | 0.9 MiB | 7.9 MiB |
+| `clone` (`auto` on APFS) | 2.2 MiB | 1.1 MiB | 7.9 MiB |
+| `hardlink` | 2.0 MiB | 1.1 MiB | 1.1 MiB |
+
+Ten versions take a quarter of the disk. The store itself holds 1.1 MiB, one copy of the first
+tree and 9 times 10 changed files at one 4 KiB block each; a clone adds about 0.5 KiB of
+metadata per file, which is the difference between `clone` and `hardlink`. A single version
+costs about 20% more than before, the entry plus the clone's metadata. `du` sees a hard link
+once but cannot see a clone, so it reports the full size of a cloned tree.
+
+**Time to write a tree.** One package of 1,001 files, `ingot lock --locked` with the mirror
+in place and the tree deleted, so the tree is extracted and hashed; 7 runs, median:
+
+| `INGOT_STORE_LINK` | Store empty | Store holds every file | No-op afterwards |
+| :-- | --: | --: | --: |
+| before | 338 ms | 311 ms | 105 ms |
+| `copy` | 287 ms | 314 ms | 95 ms |
+| `clone` | 562 ms | 381 ms | 94 ms |
+| `hardlink` | 670 ms | 519 ms | 94 ms |
+
+Before and with `copy` there is no store, so the middle column is just a second extraction.
+
+Per file on APFS (2.3 KiB, 2,000 files, Java): creating a file and setting its mode takes
+about 90 us, a clone with its mode about 170 us, a hard link about 260 us, reading a file
+back about 30 us. A clone is not cheaper than writing a small file, and a new file now costs
+an entry and a clone, so writing a tree of new files takes about 0.25 ms more per file. A tree
+whose files are already in the store costs about 0.07 ms more per file (each reused entry is
+read and compared before it is cloned). `copy` creates files with their final mode instead of
+setting it afterwards, which is why it is not slower than before. The no-op path does not
+touch the store.
+
+**The scenarios, before and after.** `scripts/bench-gate.sh` with `cold`, `warm`, `no-op` and
+`shared-3`, 10 packages, 0 ms, 3 interleaved rounds of 3 runs after one warmup, on APFS
+(`auto` clones):
+
+| Scenario | Before | After | Change |
+| :-- | --: | --: | --: |
+| cold | 1193 ms | 1254 ms | +5.1% |
+| warm | 642 ms | 694 ms | +8.1% |
+| no-op | 86.9 ms | 90.5 ms | +4.1% |
+| shared-3 | 2512 ms | 2697 ms | +7.3% |
+
+All within the gate's limits. `warm` and `no-op` do not write trees, so their difference is
+within what 9 runs per side resolve. On the Linux runners of the gate, `auto` copies and the
+store is not used. The `shared-3` disk ratio went from 1.129 to 1.145 in logical bytes (clones
+counted in full); the ADR-0011 budget of 1.2 is still met by that upper bound.
+
+**Fallback.** On a FAT32 volume (no hard links), `INGOT_STORE_LINK=hardlink` printed one
+warning, `cannot hard-link files from the store ... Operation not supported; Ingot copies
+them instead`, and copied every file. (On FAT, macOS adds `._` files next to every file Ingot
+writes, so `--verify` fails there with and without the store; that predates ING-31.)
+
 ## ADR-0011 budgets
 
 | Budget | Target | v0.2.0 | Main at `1ba82da` | Status |
@@ -488,7 +563,7 @@ differ a lot, that is most of the repository. A commit fetched later is only its
 | No-op `lock --locked`, 50 packages, warm | 100 ms native, 400 ms JVM | 6.94 s at 0 ms, 17.55 s at 50 ms | 109 ms at 0 ms, 127 ms at 50 ms (p95 429 ms) | JVM budget met on main, not in v0.2.0; native not measurable |
 | One dependency changed, 50 packages, 50 ms | 1 s | `update-one` 18.03 s | 27.27 s (noisy run); 2.21 s with ING-28, 2.35 s with ING-29 | Not met |
 | Cold, 100 packages, depth 5, 100 ms | 3 s | 74.24 s | 87.50 s (noisy run); 15.84 s with ING-28, 12.95 s with ING-29 | Not met |
-| Three projects sharing dependencies, disk | 1.2 times one project | 1.013 | 1.013 at 100 packages, 1.129 at 10 | Met |
+| Three projects sharing dependencies, disk | 1.2 times one project | 1.013 | 1.013 at 100 packages, 1.129 at 10; 1.145 at 10 with the store (ING-31), logical bytes | Met |
 
 The remaining time budgets need the rest of the planned architecture work. Parallel
 resolution (ING-28) and minimal fetch (ING-29) are measured above. What is left is that a
@@ -509,6 +584,8 @@ after another, so that a change to one dependency contacts every other package.
 - **Loopback `git://`.** Real hosts add TLS and authentication round trips per connection,
   and bandwidth limits. With the same round trip, real numbers would be higher, not lower.
 - **Peak RSS** is the largest single process (the JVM); git child processes are not added.
-- **Cache size** is the sum of file sizes, not allocated blocks.
+- **Cache size** is the sum of file sizes, not allocated blocks. Since ING-31 a hard-linked
+  file counts once; a copy-on-write clone counts in full, so on APFS the reported size of a
+  store-backed cache is an upper bound ([content-addressed store](#content-addressed-store-ing-31)).
 - The raw JSON files were local and are not in the repository; rerun `scripts/bench.sh` to
   produce new ones.
