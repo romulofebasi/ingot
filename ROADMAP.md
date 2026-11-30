@@ -13,9 +13,9 @@ Last updated: 2026-11-30
 | **v0.2.0** | Core resolution | Tagged |
 | **v0.3.0** | Gradle bridge and performance | Shipped in v0.5.0 |
 | **v0.4.0** | IDE experience | Shipped in v0.5.0 |
-| **v0.5.0** | Maven bridge, vendoring and trusted export | In progress |
-| **v0.6.0** | Private libraries in CI and freshness | Planned |
-| **v0.7.0** | Standalone build and native distribution | Planned |
+| **v0.5.0** | Maven bridge, vendoring and trusted export | Tagged |
+| **v0.6.0** | Private libraries in CI and freshness | In progress |
+| **v0.7.0** | Standalone build and native distribution | In progress |
 | **v1.0.0** | Stable contracts and public organization | Planned |
 
 The v0.3.0, v0.4.0 and v0.5.0 milestones were developed together on `main`, so they ship
