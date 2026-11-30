@@ -2,7 +2,8 @@
 
 Speed is one of Ingot's claims, so it is measured from the first version
 ([ADR-0011](adr/0011-performance-budgets-and-benchmarking.md)). This page describes the
-harness in `ingot-bench`, how to run it, and the v0.2.0 baseline.
+harness in `ingot-bench`, how to run it, the v0.2.0 baseline and a first run on a later
+`main`.
 
 Comparisons with Maven and Gradle (ING-25) and the scheduled runs on a stable runner
 (ING-26) build on this harness and are not part of it yet.
@@ -254,19 +255,68 @@ first one, at 10 and 100 packages and every latency.
 - **The global cache already shares well.** Sources are stored once per
   (package, version, commit), so three projects cost 1.3% more disk than one.
 
+## Main at `1ba82da` (after v0.2.0)
+
+A reduced run on `main` at `439632e` (this branch rebased onto `1ba82da`), which includes
+the no-op fast path (ING-27) and hash-once verification (ING-30). The reported version is
+still 0.2.0. Parallel resolution (ING-28, `fbc3bc6`) landed after this run and is **not**
+measured here. Same laptop on 2026-11-30, 3 runs per cell (5 for 50 packages, with one
+warmup), and less trustworthy than the baseline: free disk was low, another job was
+running on the machine, and the `0 ms` cells at 10 packages overlapped with a
+`./gradlew check` run.
+
+| Scenario | Packages | Latency | Median | p95 | Connections | v0.2.0 median |
+| :-- | --: | --: | --: | --: | --: | --: |
+| cold | 10 | 0 ms | 2.11 s | 2.27 s | 20 | 1.77 s |
+| warm | 10 | 0 ms | 1.39 s | 1.41 s | 20 | 1.14 s |
+| no-op | 10 | 0 ms | 96 ms | 105 ms | 0 | 1.13 s |
+| add-one | 10 | 0 ms | 1.24 s | 1.26 s | 22 | 1.29 s |
+| update-one | 10 | 0 ms | 1.22 s | 1.29 s | 20 | 1.13 s |
+| clean-ci | 10 | 0 ms | 2.31 s | 2.48 s | 20 | 1.70 s |
+| shared-3 | 10 | 0 ms | 4.74 s | 5.09 s | 62 | 4.27 s |
+| cold | 10 | 50 ms | 4.96 s | 5.99 s | 20 | 5.11 s |
+| warm | 10 | 50 ms | 3.67 s | 4.09 s | 20 | 3.83 s |
+| no-op | 10 | 50 ms | 92 ms | 95 ms | 0 | 3.85 s |
+| add-one | 10 | 50 ms | 3.74 s | 3.76 s | 22 | 4.31 s |
+| update-one | 10 | 50 ms | 3.35 s | 3.36 s | 20 | 3.87 s |
+| clean-ci | 10 | 50 ms | 4.86 s | 5.24 s | 20 | 5.12 s |
+| shared-3 | 10 | 50 ms | 14.43 s | 15.13 s | 62 | 13.22 s |
+| cold | 10 | 150 ms | 9.93 s | 10.00 s | 20 | 9.94 s |
+| warm | 10 | 150 ms | 7.66 s | 7.76 s | 20 | 7.71 s |
+| no-op | 10 | 150 ms | 81 ms | 89 ms | 0 | 8.08 s |
+| add-one | 10 | 150 ms | 8.32 s | 8.90 s | 22 | 9.30 s |
+| update-one | 10 | 150 ms | 7.60 s | 7.72 s | 20 | 7.94 s |
+| clean-ci | 10 | 150 ms | 10.19 s | 10.21 s | 20 | 10.36 s |
+| shared-3 | 10 | 150 ms | 27.08 s | 28.89 s | 62 | 27.06 s |
+| no-op | 50 | 0 ms | 109 ms | 150 ms | 0 | 6.94 s |
+| update-one | 50 | 0 ms | 7.00 s | 8.58 s | 100 | not measured |
+| no-op | 50 | 50 ms | 127 ms | 429 ms | 0 | 17.55 s |
+| update-one | 50 | 50 ms | 27.27 s | 34.05 s | 100 | 18.03 s |
+| cold | 100 | 100 ms | 87.50 s | 129.90 s | 200 | 74.24 s |
+| shared-3 | 100 | 100 ms | 198.15 s | 206.24 s | 602 | not measured |
+
+The no-op fast path works: `lock --locked` with an up-to-date lock and cache opens no
+connection and takes about 0.1 s at any latency and size measured. Everything that has to
+resolve still contacts every package, so `warm`, `add-one`, `update-one` and the cold
+scenarios are unchanged within the noise of this run. The slower `update-one` at 50 ms and
+`cold` at 100 ms are within that noise (one `cold` run took 130 s); they need a quiet
+rerun before anyone reads them as a regression. In `shared-3`, the disk ratio is 1.129 at
+10 packages and 1.013 at 100 packages: the second figure matches v0.2.0, and the first
+is still within the 1.2 budget.
+
 ## ADR-0011 budgets
 
-| Budget | Target | v0.2.0 on this laptop | Status |
-| :-- | :-- | :-- | :-- |
-| `ingot --version`, native image | 50 ms | No native image yet. On the JVM, `--version` takes 38 ms (median of 10, informal timing outside the harness) | Not measurable |
-| No-op `lock --locked`, 50 packages, warm | 100 ms native, 400 ms JVM | 6.94 s at 0 ms, 17.55 s at 50 ms | Not met on the JVM (17 times the budget at 0 ms); native not measurable |
-| One dependency changed, 50 packages, 50 ms | 1 s | `update-one` 18.03 s | Not met |
-| Cold, 100 packages, depth 5, 100 ms | 3 s | 74.24 s | Not met |
-| Three projects sharing dependencies, disk | 1.2 times one project | 1.013 | Met |
+| Budget | Target | v0.2.0 | Main at `1ba82da` | Status |
+| :-- | :-- | :-- | :-- | :-- |
+| `ingot --version`, native image | 50 ms | No native image yet. On the JVM, `--version` takes 38 ms (median of 10, informal timing outside the harness) | Not measured | Not measurable |
+| No-op `lock --locked`, 50 packages, warm | 100 ms native, 400 ms JVM | 6.94 s at 0 ms, 17.55 s at 50 ms | 109 ms at 0 ms, 127 ms at 50 ms (p95 429 ms) | JVM budget met on main, not in v0.2.0; native not measurable |
+| One dependency changed, 50 packages, 50 ms | 1 s | `update-one` 18.03 s | 27.27 s (noisy run) | Not met |
+| Cold, 100 packages, depth 5, 100 ms | 3 s | 74.24 s | 87.50 s (noisy run) | Not met |
+| Three projects sharing dependencies, disk | 1.2 times one project | 1.013 | 1.013 at 100 packages, 1.129 at 10 | Met |
 
-The time budgets need the planned architecture work: a lock fast path that does not
-contact servers when the lock already answers the question, parallel resolution, fewer
-round trips per package, and verifying a cached tree once instead of on every run.
+The remaining time budgets need the rest of the planned architecture work: parallel
+resolution (ING-28, merged after these runs and not yet measured) and fewer round trips
+per package, so that a change to one dependency does not contact every other package.
 
 ## Noise and limits
 
