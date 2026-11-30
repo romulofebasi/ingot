@@ -514,8 +514,128 @@ class IngotMavenExtensionTest {
         assertTrue(Files.isRegularFile(app.resolve(".ingot/maven/money/target/money-1.4.0.jar")));
     }
 
+    /** One repository with packages in decimal/ and money/ (ING-21), tagged decimal/v0.9.0 and money/v2.0.0. */
+    private GitFixture monorepo() {
+        GitFixture mono = GitFixture.create(tmp.resolve("mono"));
+        mono.manifest(GitFixture.packageManifest("mono"));
+        mono.file("decimal/ingot.toml", GitFixture.packageManifest("decimal"));
+        mono.file("decimal/src/main/java/com/acme/decimal/Decimal.java", """
+                package com.acme.decimal;
+
+                public final class Decimal {
+                    private Decimal() {}
+
+                    public static String format(long cents) {
+                        return cents / 100 + "." + String.format("%02d", cents % 100);
+                    }
+                }
+                """);
+        mono.file("money/ingot.toml", GitFixture.packageManifest("money",
+                "\"example.com/acme/mono/decimal\" = { version = \"0.9.0\", path = \"decimal\", git = \"" + mono.url() + "\" }"));
+        mono.file("money/src/main/java/com/acme/money/Money.java", """
+                package com.acme.money;
+
+                import com.acme.decimal.Decimal;
+
+                public record Money(long cents) {
+                    public String text() {
+                        return Decimal.format(cents) + " BRL from a subdirectory";
+                    }
+                }
+                """);
+        mono.commit("mono");
+        mono.tag("v1.0.0").tag("decimal/v0.9.0").tag("money/v2.0.0");
+        return mono;
+    }
+
+    @Test
+    void packagesFromSubdirectoriesOfOneRepositoryAreModulesWithTheirOwnCoordinates() throws Exception {
+        GitFixture mono = monorepo();
+        manifest("\"example.com/acme/mono/money\" = { version = \"2.0.0\", path = \"money\", git = \"" + mono.url() + "\" }\n");
+        pom(dependency("example.com.acme.mono", "money", "0.0.0"));
+        write("src/main/java/com/acme/billing/Main.java", """
+                package com.acme.billing;
+
+                import com.acme.money.Money;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println("total: " + new Money(1250).text());
+                    }
+                }
+                """);
+
+        Run r = maven("package").succeeded();
+
+        assertTrue(r.says("total: 12.50 BRL from a subdirectory"), r.output());
+        Lockfile lock = Lockfile.read(app).orElseThrow();
+        assertEquals(List.of("example.com/acme/mono/decimal", "example.com/acme/mono/money"),
+                lock.entries().stream().map(LockEntry::path).toList());
+        assertEquals("money/v2.0.0", lock.find("example.com/acme/mono/money").orElseThrow().tag());
+        assertEquals("decimal", lock.find("example.com/acme/mono/decimal").orElseThrow().subdir());
+    }
+
+    @Test
+    void workspaceMembersAreTheBuildsOwnModules() throws Exception {
+        write("ingot.toml", "[package]\nname = \"billing\"\n\n[workspace]\nrepository = \"example.com/acme/ws\"\n"
+                + "members = [\"money\", \"cli\"]\n");
+        write("money/ingot.toml", GitFixture.packageManifest("money",
+                "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
+        String parent = """
+                <modelVersion>4.0.0</modelVersion>
+                  <parent>
+                    <groupId>com.acme</groupId>
+                    <artifactId>billing</artifactId>
+                    <version>1.0.0</version>
+                  </parent>""";
+        write("money/pom.xml", consumerPom("money-lib", dependency("example.com.acme", "decimal", "0.0.0"), "")
+                .replace("<modelVersion>4.0.0</modelVersion>", parent).replaceAll("(?s)<build>.*</build>", ""));
+        write("money/src/main/java/com/acme/money/Money.java", """
+                package com.acme.money;
+
+                import com.acme.decimal.Decimal;
+
+                public record Money(long cents) {
+                    public String text() {
+                        return Decimal.format(cents) + " BRL from the workspace";
+                    }
+                }
+                """);
+        // cli requires the member as a consumer of the published package would; the member is used.
+        write("cli/ingot.toml", GitFixture.packageManifest("cli",
+                "\"example.com/acme/ws/money\" = { version = \"7.0.0\", path = \"money\" }"));
+        write("cli/pom.xml", consumerPom("billing-cli", dependency("example.com.acme.ws", "money", "7.0.0"), "")
+                .replace("<modelVersion>4.0.0</modelVersion>", parent));
+        Files.move(app.resolve("src"), app.resolve("cli/src"));
+        write("cli/src/main/java/com/acme/billing/Main.java", """
+                package com.acme.billing;
+
+                import com.acme.money.Money;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println("total: " + new Money(1250).text());
+                    }
+                }
+                """);
+        write("pom.xml", consumerPom("billing", "", "    <module>money</module>\n    <module>cli</module>\n")
+                .replaceAll("(?s)<build>.*</build>", ""));
+
+        Run r = maven("package").succeeded();
+
+        assertTrue(r.says("total: 12.50 BRL from the workspace"), r.output());
+        Lockfile lock = Lockfile.read(app).orElseThrow();
+        assertEquals(List.of(DECIMAL), lock.entries().stream().map(LockEntry::path).toList());
+
+        write("pom.xml", consumerPom("billing", "", "    <module>cli</module>\n").replaceAll("(?s)<build>.*</build>", ""));
+        Run missing = maven("package").failed();
+        assertTrue(missing.says("depends on example.com/acme/ws/money, a member of the workspace in ingot.toml, but no module"
+                + " of this build is in " + app.resolve("money")), missing.output());
+    }
+
     @Test
     void aProjectWithoutAManifestFailsAndSaysWhereItLooked() throws Exception {
+
         Files.delete(app.resolve("ingot.toml"));
 
         Run r = maven("validate").failed();

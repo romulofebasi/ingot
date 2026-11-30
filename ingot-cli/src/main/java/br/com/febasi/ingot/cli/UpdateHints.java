@@ -1,6 +1,8 @@
 package br.com.febasi.ingot.cli;
 
+import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.freshness.Freshness;
+
 import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.GitDependency;
@@ -162,7 +164,9 @@ final class UpdateHints {
         return Lockfile.read(dir);
     }
 
+    /** What the lock was resolved from: the manifest, with a workspace's members' requirements (ADR-0016). */
     static Manifest manifest(Path dir) {
-        return ManifestParser.read(dir);
+        Manifest root = ManifestParser.read(dir);
+        return Workspace.resolutionRoot(root, Workspace.members(root, dir));
     }
 }

@@ -108,8 +108,8 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
             // One job: the configuration cache leaves untracked only the file system access of the
             // thread evaluating this value source, so the core must not hand work to other threads
             // here (docs/gradle-plugin.md, configuration).
-            Workspace.LockResult r = new Workspace(root, source, Parallel.jobs(1), w -> LOGGER.warn("ingot: warning: " + w))
-                    .lock(locked, !locked, getParameters().getRefresh().get());
+            Workspace workspace = new Workspace(root, source, Parallel.jobs(1), w -> LOGGER.warn("ingot: warning: " + w));
+            Workspace.LockResult r = workspace.lock(locked, !locked, getParameters().getRefresh().get());
             if (r.changed() && !locked) {
                 LOGGER.lifecycle("ingot: wrote " + root.resolve("ingot.lock"));
             }
@@ -149,7 +149,11 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                         m.directory().toAbsolutePath().normalize().toString(), p.manifest().pkg().java(), p.dependencies(), maven,
                         p.manifest().pkg().provides(), consumed, repository, output));
             }
-            IngotBuild build = new IngotBuild(packages);
+            // Workspace members (ADR-0016) are projects of this build; the settings plugin finds or includes them.
+            List<IngotBuild.Member> members = workspace.members().stream()
+                    .map(m -> new IngotBuild.Member(m.path(), m.directory().toAbsolutePath().normalize().toString(), "")).toList();
+            IngotBuild build = new IngotBuild(packages, members);
+
             if (!build.projects().isEmpty()) {
                 Files.createDirectories(Path.of(getParameters().getBuildRoot().get()));
             }

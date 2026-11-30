@@ -149,6 +149,15 @@ required. Major versions are different identities on the class path, so a graph 
 requires `1.x` and `2.x` of the same package is an error that shows both requirement
 paths.
 
+A repository may hold several packages, each in a subdirectory with its own `ingot.toml` and
+its own tags (`lib/v1.2.0`), and a [workspace](manifest.md#workspace) resolves the root and its
+member subdirectories together ([ADR-0016](adr/0016-subdirectory-packages-and-workspaces.md)).
+For resolution a package in a subdirectory is an ordinary package: its identity is the
+repository path plus the subdirectory, its versions are the tags with its prefix, and its tree
+is the subdirectory. Packages of one repository share the mirror and the tag listing of its
+URL; the `PackageRef` the resolver passes to the source carries the subdirectory. Workspace
+members are added to the root requirements and never resolved from git.
+
 MVS never picks "the latest tag". It picks the highest version **someone asked for**.
 Upgrading is an explicit act (`ingot update`, planned) that edits a manifest, so a
 new upstream release can never change a build by itself.
@@ -214,13 +223,15 @@ copy and an exported bundle produce the same value. See [lockfile.md](lockfile.m
 ```
 $INGOT_HOME (default ~/.ingot)
 ├── git/
-│   ├── <sha256(url)[0:16]>.git      bare, shallow mirror, one per repository URL
+│   ├── <sha256(url)[0:16]>.git      bare, shallow mirror, one per repository URL, shared by its packages
+
 │   └── <sha256(url)[0:16]>.git.lock lock file of that mirror (never deleted)
 ├── store/
 │   ├── sha256/<2>/<62>              every file once, named by the SHA-256 of its content
 │   └── tmp/                         entries being written
 ├── src/
-│   └── <path>@<version>-<commit[0:12]>/   read-only source tree, each file a clone, hard link or copy
+│   └── <path>@<version>-<commit[0:12]>/   read-only source tree, each file a clone, hard link or copy;
+│                                    for a package in a subdirectory, that subdirectory only
 ├── verified/
 │   └── <key>                        verification record of one tree (path, commit, hash)
 ├── projects/

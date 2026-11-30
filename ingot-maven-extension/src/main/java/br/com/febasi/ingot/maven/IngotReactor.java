@@ -49,9 +49,20 @@ public class IngotReactor {
         }
     }
 
-    private volatile State state = new State(Path.of("."), List.of(), Map.of());
+    /**
+     * A member of the workspace at the root (ADR-0016): one of the user's own modules, found by
+     * its directory, that stands for its package path.
+     */
+    record Member(String path, Path directory) {
+        /** {@code group:artifact} that stands for this member, as for a package. */
+        String coordinate() {
+            return IngotReactor.coordinate(path);
+        }
+    }
 
-    private record State(Path modulesDirectory, List<Package> packages, Map<String, MavenProject> projects) {}
+    private volatile State state = new State(Path.of("."), List.of(), Map.of(), List.of());
+
+    private record State(Path modulesDirectory, List<Package> packages, Map<String, MavenProject> projects, List<Member> members) {}
 
     /**
      * The module coordinate ({@code group:artifact}) of a package path: the last segment is
@@ -65,13 +76,22 @@ public class IngotReactor {
     }
 
     void reset(Path modulesDirectory, List<Package> packages) {
-        state = new State(modulesDirectory, List.copyOf(packages), Map.of());
+        reset(modulesDirectory, packages, List.of());
+    }
+
+    void reset(Path modulesDirectory, List<Package> packages, List<Member> members) {
+        state = new State(modulesDirectory, List.copyOf(packages), Map.of(), List.copyOf(members));
     }
 
     void projects(Map<String, MavenProject> byCoordinate) {
         State s = state;
-        state = new State(s.modulesDirectory(), s.packages(), Map.copyOf(byCoordinate));
+        state = new State(s.modulesDirectory(), s.packages(), Map.copyOf(byCoordinate), s.members());
     }
+
+    List<Member> members() {
+        return state.members();
+    }
+
 
     /** {@code .ingot/maven} under the root: where synthesized and relocation POMs are written. */
     Path modulesDirectory() {

@@ -122,7 +122,11 @@ wrote ingot.lock
 
 Every command that already reads a host's tags keeps what it saw in
 `$INGOT_HOME/freshness/<sha256(url)[0:16]>`: the time of the read and every version tag with
-its commit. That is `ingot lock` and `ingot resolve` whenever they go to the network, every
+its commit, including the prefixed tags of packages in subdirectories (`lib/v1.2.0`), so one
+read serves every package of the repository and each package compares with its own tags
+([ADR-0016](adr/0016-subdirectory-packages-and-workspaces.md)). Ingot 0.6 and earlier ignore a record with
+prefixed tags.
+ That is `ingot lock` and `ingot resolve` whenever they go to the network, every
 `--refresh`, `ingot outdated`, `ingot update`, and the language server's version completion.
 No command reads a host to write a record. Writing is best effort; a record that cannot be
 read counts as missing.

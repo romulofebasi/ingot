@@ -56,7 +56,13 @@ import java.util.stream.Stream;
  * the mirror lacks is then fetched alone, by its id and without its history (ING-29). When the
  * server cannot be reached and a mirror exists, the mirror's tags are used with a warning.
  *
- * <p>The {@link #offline()} view reads the mirrors only: it never runs {@code ls-remote},
+ * <p>Packages of one repository (ADR-0016) share its mirror and its listing: the tags of a URL
+ * are listed once, and each package keeps the tags with its prefix ({@code lib/v1.2.0}, or
+ * {@code v1.2.0} at the root). The tree of a package in a subdirectory is that subdirectory,
+ * with paths relative to it.
+ *
+ * <p>The {@link #offline()} view reads the mirrors only:
+ it never runs {@code ls-remote},
  * {@code fetch} or {@code clone}, and it fails for a repository that has no mirror yet.
  *
  * <p>Every tree {@link #materialize} hashes is recorded under {@code INGOT_HOME/verified}, and
@@ -74,7 +80,13 @@ public final class GitSource implements PackageSource {
     private final Path home;
     private final GitRunner git;
     private final Consumer<String> warnings;
-    private final Map<String, Once<List<TaggedVersion>>> versions = new ConcurrentHashMap<>();
+    /**
+     * Every tag of each URL, by tag name, listed once per instance. Packages of one repository
+     * (ADR-0016) share the listing and each keeps the tags with its own prefix.
+     */
+    private final Map<String, Once<Map<String, String>>> versions = new ConcurrentHashMap<>();
+    /** The version tags of each package, by {@code url + "\n" + subdir}, filtered once from {@link #versions}. */
+    private final Map<String, List<TaggedVersion>> packageVersions = new ConcurrentHashMap<>();
     /** Commits fetched alone, by {@code url + " " + commit}. */
     private final Map<String, Once<Boolean>> fetched = new ConcurrentHashMap<>();
     /** URLs whose tags this instance listed from the host itself. */
@@ -127,9 +139,17 @@ public final class GitSource implements PackageSource {
 
     /** The tags of {@code ref}, listed once per instance; {@code action} names the step in a failure. */
     private List<TaggedVersion> versions(PackageRef ref, String action) {
-        return versions.computeIfAbsent(ref.url(), url -> new Once<>())
-                .get(() -> offline ? toVersions(mirrorTags(cachedMirror(ref))) : listTags(ref, action));
+        String key = ref.url() + "\n" + ref.subdir();
+        List<TaggedVersion> known = packageVersions.get(key);
+        if (known != null) {
+            return known;
+        }
+        List<TaggedVersion> tags = toVersions(versions.computeIfAbsent(ref.url(), url -> new Once<>())
+                .get(() -> offline ? mirrorTags(cachedMirror(ref)) : listTags(ref, action)), ref.subdir());
+        packageVersions.putIfAbsent(key, tags);
+        return tags;
     }
+
 
     /**
      * The tags of the host now, from one {@code git ls-remote}: no mirror is created and none is
@@ -144,9 +164,9 @@ public final class GitSource implements PackageSource {
         if (r.exitCode() != 0) {
             throw failure(ref, "list the tags of", r.stderr());
         }
-        List<TaggedVersion> tags = toVersions(parseLsRemote(r.out()));
+        Map<String, String> tags = parseLsRemote(r.out());
         recordFreshness(ref, tags);
-        return tags;
+        return toVersions(tags, ref.subdir());
     }
 
     /** The creation dates of the tags in the mirror, from one local {@code git for-each-ref}. */
@@ -174,9 +194,12 @@ public final class GitSource implements PackageSource {
         return dates;
     }
 
-    /** Keeps what the host had for {@code ref} as its freshness record (docs/freshness.md). */
-    private void recordFreshness(PackageRef ref, List<TaggedVersion> tags) {
-        freshness.write(ref.url(), tags, Instant.now());
+    /**
+     * Keeps what the host had for {@code ref} as its freshness record (docs/freshness.md): the
+     * version tags of every package of the repository, so one host read serves them all.
+     */
+    private void recordFreshness(PackageRef ref, Map<String, String> tags) {
+        freshness.write(ref.url(), FreshnessRecords.versionTags(tags), Instant.now());
     }
 
     @Override
@@ -218,7 +241,7 @@ public final class GitSource implements PackageSource {
             }
         }
         tags.values().removeIf(c -> !present.contains(c));
-        return Optional.of(toVersions(tags));
+        return Optional.of(toVersions(tags, ref.subdir()));
     }
 
     @Override
@@ -349,37 +372,38 @@ public final class GitSource implements PackageSource {
         return mirror;
     }
 
-    private List<TaggedVersion> listTags(PackageRef ref, String action) {
+    /** Every tag of the repository of {@code ref}, by name: listed from the host, or from the mirror when the host is unreachable. */
+    private Map<String, String> listTags(PackageRef ref, String action) {
         Optional<Map<String, String>> created = createMirror(ref, action);
         if (created.isPresent()) {
             listed.add(ref.url());
-            List<TaggedVersion> tags = toVersions(created.get());
+            recordFreshness(ref, created.get());
+            return created.get();
+        }
+        GitRunner.Result r = git.run(null, List.of("ls-remote", "--tags", ref.url()));
+        if (r.exitCode() == 0) {
+            Map<String, String> tags = parseLsRemote(r.out());
+            listed.add(ref.url());
             recordFreshness(ref, tags);
             return tags;
         }
-        GitRunner.Result r = git.run(null, List.of("ls-remote", "--tags", ref.url()));
-        Map<String, String> tags;
-        if (r.exitCode() == 0) {
-            tags = parseLsRemote(r.out());
-            listed.add(ref.url());
-            List<TaggedVersion> listing = toVersions(tags);
-            recordFreshness(ref, listing);
-            return listing;
-        } else {
-            Path mirror = mirror(ref);
-            if (!Files.isDirectory(mirror)) {
-                throw failure(ref, action, r.stderr());
-            }
-            warn("cannot reach " + ref.url() + " (" + firstLine(r.stderr()) + "); using the tags cached in " + mirror);
-            tags = mirrorTags(mirror);
+        Path mirror = mirror(ref);
+        if (!Files.isDirectory(mirror)) {
+            throw failure(ref, action, r.stderr());
         }
-        return toVersions(tags);
+        warn("cannot reach " + ref.url() + " (" + firstLine(r.stderr()) + "); using the tags cached in " + mirror);
+        return mirrorTags(mirror);
     }
 
-    private static List<TaggedVersion> toVersions(Map<String, String> tags) {
+    /**
+     * The version tags of the package in {@code subdir} (ADR-0016): {@code v1.2.0} for the
+     * repository root, {@code lib/v1.2.0} for {@code lib}. The tags of other packages of the
+     * repository are left out.
+     */
+    private static List<TaggedVersion> toVersions(Map<String, String> tags, String subdir) {
         List<TaggedVersion> out = new ArrayList<>();
         for (Map.Entry<String, String> e : tags.entrySet()) {
-            Version.fromTag(e.getKey()).ifPresent(v -> out.add(new TaggedVersion(v, e.getKey(), e.getValue())));
+            Version.fromTag(e.getKey(), subdir).ifPresent(v -> out.add(new TaggedVersion(v, e.getKey(), e.getValue())));
         }
         out.sort(Comparator.comparing(TaggedVersion::version));
         return List.copyOf(out);
@@ -463,11 +487,11 @@ public final class GitSource implements PackageSource {
     @Override
     public Manifest manifest(PackageRef ref, String commit) {
         Path mirror = mirrorWith(ref, commit);
-        GitRunner.Result r = git.run(mirror, List.of("cat-file", "blob", commit + ":" + ManifestParser.FILE_NAME));
+        String file = Version.tagPrefix(ref.subdir()) + ManifestParser.FILE_NAME;
+        GitRunner.Result r = git.run(mirror, List.of("cat-file", "blob", commit + ":" + file));
         if (r.exitCode() != 0) {
             revision(ref, commit);
-            throw new IngotException(ref.path() + " is not an Ingot package: there is no " + ManifestParser.FILE_NAME
-                    + " at commit " + abbreviate(commit));
+            throw new IngotException(ref.path() + " is not an Ingot package: there is no " + file + " at commit " + abbreviate(commit));
         }
         return ManifestParser.parse(manifestLabel(ref, commit), r.out());
     }
@@ -484,7 +508,7 @@ public final class GitSource implements PackageSource {
         }
         Path mirror = mirrorWith(ref, commit);
         Path dir = treeDirectory(ref, label, commit);
-        Tree tree = readTree(mirror, commit);
+        Tree tree = readTree(ref, mirror, commit);
         String hash = tree.hash();
         if (Files.isDirectory(dir)) {
             String onDisk = ContentHash.ofDirectory(dir);
@@ -524,8 +548,20 @@ public final class GitSource implements PackageSource {
         }
     }
 
-    private Tree readTree(Path mirror, String commit) {
-        GitRunner.Result ls = git.check(mirror, List.of("ls-tree", "-r", "-z", "--full-tree", commit));
+    /**
+     * The tree of {@code ref} at {@code commit}: the whole commit for a package at the root of its
+     * repository, and only the subdirectory, with paths relative to it, for a package in a
+     * subdirectory (ADR-0016). That is what the content hash covers and what is materialized, so
+     * the hash covers exactly what is built. A package in a subdirectory may not hold a symbolic
+     * link that leaves the subdirectory: it would reach files the hash does not cover.
+     */
+    private Tree readTree(PackageRef ref, Path mirror, String commit) {
+        String treeish = ref.subdir().isEmpty() ? commit : commit + ":" + ref.subdir();
+        GitRunner.Result ls = git.run(mirror, List.of("ls-tree", "-r", "-z", "--full-tree", treeish));
+        if (ls.exitCode() != 0) {
+            throw new IngotException("cannot read the sources of " + ref.path() + " at commit " + abbreviate(commit)
+                    + (ref.subdir().isEmpty() ? "" : " (is " + ref.subdir() + " a directory there?)") + ": " + firstLine(ls.stderr()));
+        }
         List<Blob> blobs = new ArrayList<>();
         for (String entry : ls.out().split("\0")) {
             if (entry.isEmpty()) {
@@ -563,8 +599,37 @@ public final class GitSource implements PackageSource {
             digests.put(header[0], ContentHash.fileDigest(content));
             i = nl + 1 + size + 1;
         }
+        if (!ref.subdir().isEmpty()) {
+            for (Blob b : blobs) {
+                if (b.mode().equals("120000") && escapes(b.path(), new String(contents.get(b.oid()), StandardCharsets.UTF_8))) {
+                    throw new IngotException(ref.path() + " at commit " + abbreviate(commit) + " contains the symbolic link "
+                            + b.path() + " that points outside " + ref.subdir() + "; a package in a subdirectory may only"
+                            + " use files inside it");
+                }
+            }
+        }
         return new Tree(blobs, contents, digests);
     }
+
+    /** Whether a link at {@code path} (relative to the package) to {@code target} leaves the package directory. */
+    static boolean escapes(String path, String target) {
+        if (target.isEmpty() || target.startsWith("/") || target.contains("\\") || target.contains(":")) {
+            return true;
+        }
+        int depth = path.split("/", -1).length - 1;
+        for (String segment : target.split("/", -1)) {
+            if (segment.equals("..")) {
+                depth--;
+                if (depth < 0) {
+                    return true;
+                }
+            } else if (!segment.isEmpty() && !segment.equals(".")) {
+                depth++;
+            }
+        }
+        return false;
+    }
+
 
     /** Writes the tree into {@code dir}; false when another process wrote it first. */
     private boolean write(Tree tree, Path dir) {

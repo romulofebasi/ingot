@@ -28,6 +28,8 @@
 | [ADR-0013](./0013-module-boundaries.md) | Split modules when a second consumer needs the boundary | Accepted | 2026-11-29 |
 | [ADR-0014](./0014-toml-manifests.md) | Manifests are TOML; manifests are never executable | Accepted | 2026-11-29 |
 | [ADR-0015](./0015-freshness-without-phoning-home.md) | Freshness without phoning home: outdated, update hints and drift watch | Accepted | 2026-11-30 |
+| [ADR-0016](./0016-subdirectory-packages-and-workspaces.md) | Packages in repository subdirectories and workspaces | Accepted | 2026-11-30 |
+
 
 ## Conventions
 

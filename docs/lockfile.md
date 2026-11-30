@@ -1,6 +1,7 @@
 # Lockfile: `ingot.lock`
 
-`ingot.lock` is written by `ingot lock` next to `ingot.toml`. Commit it.
+`ingot.lock` is written by `ingot lock` next to `ingot.toml`. Commit it. A
+[workspace](manifest.md#workspace) has one lock, at its root, for the root and every member.
 
 Minimal version selection already makes resolution reproducible from the manifests
 alone ([ADR-0003](adr/0003-minimal-version-selection.md)). The lockfile adds
@@ -40,7 +41,8 @@ dependencies = ["github.com/acme/decimal-java"]
 | `path` | Package path. Entries are sorted by path. |
 | `version` | Selected version, or `rev` for a root `rev` requirement. |
 | `source` | The git URL used, after any `git` override in a manifest. |
-| `tag` | The tag the version came from. Empty for `rev`. |
+| `subdir` | The repository subdirectory that holds the package ([packages in subdirectories](manifest.md#packages-in-subdirectories)). Written only for such a package; absent means the repository root. |
+| `tag` | The tag the version came from (`lib/v1.2.0` for a package in `lib`). Empty for `rev`. |
 | `commit` | The full commit id the tag pointed at. |
 | `hash` | `sha256:` content hash of the tree at that commit. |
 | `dependencies` | Package paths this version requires, sorted. Maven coordinates are not listed. |
@@ -56,6 +58,19 @@ hash = "sha256:" + hex(sha256(concatenation of lines))
 The hash depends on file contents only. It is the same for a SHA-1 or SHA-256 git
 repository, for a vendored copy and for an exported bundle ([bundle.md](bundle.md)). Executable bits are not
 part of the hash; Java sources do not depend on them.
+
+For a package in a subdirectory, the tree is that subdirectory only, with paths relative to it
+(`lib/ingot.toml` is listed as `ingot.toml`), so the hash covers exactly what is built and two
+packages of one commit have different hashes ([ADR-0016](adr/0016-subdirectory-packages-and-workspaces.md)).
+
+### Packages in subdirectories and older Ingot releases
+
+The `subdir` field is written only for a package in a subdirectory, and the inputs digest
+only covers a subdirectory when a requirement has one. A lock without such packages is
+written byte for byte as before and keeps its fast path across the upgrade, so `lock-version`
+stays `1`. Ingot 0.6 and earlier refuse a lock with a `subdir` field, because they cannot
+build such a package; upgrade every machine and CI job before adding the first one.
+
 
 ## Verification rules
 
@@ -89,7 +104,9 @@ call**: no `ls-remote`, no `fetch`, no `clone`.
 
 1. `inputs` matches the current `ingot.toml`. The digest is `sha256` over a domain
    line, every git dependency and dev-dependency of the root manifest (path,
-   requirement and URL, sorted), and the `[[package]]` entries of the file as Ingot
+   requirement, URL and, when there is one, subdirectory, sorted; in a workspace, of every
+   member's manifest too, except requirements on members), and the `[[package]]` entries of the file as Ingot
+
    renders them. Maven dependencies, comments, ordering and `[package]` fields are not
    inputs of git resolution, so they do not count; the model reads them from
    `ingot.toml` directly.

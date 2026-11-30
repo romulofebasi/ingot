@@ -1,6 +1,10 @@
 package br.com.febasi.ingot.gradle;
 
 import java.io.File;
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
+
 import org.gradle.api.Plugin;
 import org.gradle.api.initialization.ProjectDescriptor;
 import org.gradle.api.initialization.Settings;
@@ -64,7 +68,8 @@ public class IngotSettingsPlugin implements Plugin<Settings> {
             spec.getParameters().getMode().set(extension.getMode());
             spec.getParameters().getSourcePackages().set(extension.getSourcePackages());
         }).get();
-        IngotBuild build = IngotBuild.decode(encoded);
+        IngotBuild build = members(settings, IngotBuild.decode(encoded));
+        encoded = build.encode();
 
         if (!build.projects().isEmpty()) {
             // ResolveBuild created buildRoot: checking it here would make it a configuration cache input.
@@ -83,6 +88,54 @@ public class IngotSettingsPlugin implements Plugin<Settings> {
                 == RepositoriesMode.PREFER_PROJECT;
         settings.getGradle().getLifecycle().beforeProject(
                 new ConfigureProject(encoded, buildRoot.getAbsolutePath(), home.get(), preferProject));
+    }
+
+    /**
+     * Makes every workspace member (ADR-0016) a project of the build: the project the settings
+     * script already includes for the member's directory, or a new one named after its
+     * subdirectory ({@code lib} is {@code :lib}, {@code tools/cli} is {@code :tools:cli}). A
+     * member keeps its own build script: it is this repository's code, not a dependency.
+     */
+    private static IngotBuild members(Settings settings, IngotBuild build) {
+        if (build.members().isEmpty()) {
+            return build;
+        }
+        Map<String, String> projects = new HashMap<>();
+        for (IngotBuild.Member m : build.members()) {
+            File dir = new File(m.directory());
+            String path = find(settings.getRootProject(), canonical(dir));
+            if (path == null) {
+                String relative = settings.getSettingsDir().toPath().toAbsolutePath().normalize()
+                        .relativize(dir.toPath().toAbsolutePath().normalize()).toString().replace(File.separatorChar, '/');
+                path = ":" + relative.replace('/', ':');
+                settings.include(path);
+                settings.project(path).setProjectDir(dir);
+            }
+            projects.put(m.path(), path);
+        }
+        return build.withMemberProjects(projects);
+    }
+
+    /** The path of the project whose directory is {@code dir}, or {@code null}. */
+    private static String find(ProjectDescriptor project, File dir) {
+        if (canonical(project.getProjectDir()).equals(dir)) {
+            return project.getPath();
+        }
+        for (ProjectDescriptor child : project.getChildren()) {
+            String found = find(child, dir);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static File canonical(File f) {
+        try {
+            return f.getCanonicalFile();
+        } catch (IOException e) {
+            return f.getAbsoluteFile();
+        }
     }
 
     private static Provider<Boolean> flag(ProviderFactory providers, String name) {

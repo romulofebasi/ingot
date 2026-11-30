@@ -74,9 +74,10 @@ Every package of the build list can be used this way, including transitive ones.
 Each package is a module with the same coordinate as in the
 [Gradle plugin](gradle-plugin.md#module-coordinates): the last path segment is the
 `artifactId` and the rest, with `/` replaced by `.`, is the `groupId`.
-`github.com/acme/money-java` is `github.com.acme:money-java`. The module's `version` is the
-version minimum version selection picked, as recorded in `ingot.lock` (`rev` for a root
-`rev` requirement).
+`github.com/acme/money-java` is `github.com.acme:money-java`, and a package in a repository
+subdirectory, `github.com/acme/mono/lib`, is `github.com.acme.mono:lib`. The module's
+`version` is the version minimum version selection picked, as recorded in `ingot.lock` (`rev`
+for a root `rev` requirement).
 
 Maven requires a version on every dependency, but the version you write does not choose
 anything: `ingot.toml` and the lock do. A dependency on a package coordinate with any
@@ -127,9 +128,21 @@ The build fails, naming the packages involved, when:
 - a package provides a coordinate it also lists in its own `[dependencies]`;
 - a package provides the module coordinate of another package of the build list.
 
+## Workspaces
+
+When `ingot.toml` next to `.mvn` has a [`[workspace]`](manifest.md#workspace), its members are
+your own modules: list each member directory as a `<module>` of the build, with the POM you
+choose. A dependency on a member's coordinate (`github.com.acme.mono:lib` for the member
+`lib` of `github.com/acme/mono`), with any version, is pointed at the module of the build in
+that member's directory, so a member requires another one the way consumers of the published
+packages do. A dependency on a member that no module of the build holds fails with the
+directory to add. One `ingot.lock` at the root holds what the root and every member require
+from git.
+
 ## Layout
 
-For a build list with `github.com/acme/money-java` and `github.com/acme/decimal-java`:
+For a build list with
+ `github.com/acme/money-java` and `github.com/acme/decimal-java`:
 
 | Path under the root | What it is |
 | :-- | :-- |

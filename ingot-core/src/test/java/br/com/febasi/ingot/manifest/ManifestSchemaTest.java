@@ -67,6 +67,19 @@ class ManifestSchemaTest {
 
                         [dev-dependencies]
                         "github.com/acme/test-kit" = "2.0.0"
+                        """.formatted(COMMIT_64)),
+                Arguments.of("a workspace root with subdirectory packages", """
+                        [package]
+                        name = "mono"
+
+                        [workspace]
+                        repository = "github.com/acme/mono"
+                        members = ["lib", "tools/cli", ".config-x"]
+
+                        [dependencies]
+                        "github.com/acme/other/libs/money" = { version = "1.2.0", path = "libs/money" }
+                        "github.com/acme/other/app" = { tag = "app/v0.3.0-rc.1", path = "app", git = "git@github.com:acme/other.git" }
+                        "github.com/acme/other/x" = { rev = "%s", path = "x" }
                         """.formatted(COMMIT_64)));
     }
 
@@ -118,6 +131,15 @@ class ManifestSchemaTest {
             uppercase rev     | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { rev = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } | /dependencies/github.com~1a~1b/rev
             unknown dep key   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { branch = "main" } | /dependencies/github.com~1a~1b/branch
             dev dependency    | [package]\\nname = "x"\\n[dev-dependencies]\\n"github.com/a/b" = "1"            | /dev-dependencies/github.com~1a~1b
+            path dot dot      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/c" = { version = "1.0.0", path = "../c" } | /dependencies/github.com~1a~1b~1c/path
+            path absolute     | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/c" = { version = "1.0.0", path = "/c" } | /dependencies/github.com~1a~1b~1c/path
+            path inner dot    | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/c" = { version = "1.0.0", path = "c/./d" } | /dependencies/github.com~1a~1b~1c/path
+            tag bad prefix    | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/c" = { tag = "../v1.0.0", path = "c" } | /dependencies/github.com~1a~1b~1c/tag
+            workspace no repo | [package]\\nname = "x"\\n[workspace]\\nmembers = ["lib"]                             | /workspace
+            workspace key     | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = ["l"]\\nexclude = ["x"] | /workspace/exclude
+            member dot dot    | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = ["../x"] | /workspace/members/0
+            no members        | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = []  | /workspace/members
+
             """)
     void manifestsTheParserRejectsFailAtTheOffendingValue(String name, String input, String pointer) {
         String toml = input.replace("\\n", "\n");

@@ -91,7 +91,7 @@ The extension also offers:
 | Member | Returns |
 | :-- | :-- |
 | `ingot.dependency("<path>")` | The same dependency as `ingot("<path>")` |
-| `ingot.projectPath("<path>")` | The Gradle project path, such as `:ingot:money-java`; fails for a package in binary mode, which has no project |
+| `ingot.projectPath("<path>")` | The Gradle project path, such as `:ingot:money-java`, or a workspace member's project, such as `:lib`; fails for a package in binary mode, which has no project |
 | `ingot.coordinate("<path>")` | The module coordinate, such as `github.com.acme:money-java` |
 | `ingot.packages` | Every package path of the build list, sorted |
 
@@ -99,7 +99,9 @@ The extension also offers:
 
 Each package also has a module coordinate: the last path segment is the name and the rest,
 with `/` replaced by `.`, is the group. `github.com/acme/money-java` is
-`github.com.acme:money-java`. In every configuration of every project, a dependency on that
+`github.com.acme:money-java`. A package in a repository subdirectory has the subdirectory in
+its path, so `github.com/acme/mono/lib` is `github.com.acme.mono:lib`, distinct from the
+repository root's package `github.com.acme:mono`. In every configuration of every project, a dependency on that
 coordinate, with any version, is substituted by the package as the build consumes it: the
 compiled module with the selected version in binary mode, the synthesized project in source
 mode:
@@ -169,7 +171,35 @@ The build fails, naming the packages involved, when:
 A package that depends on a provided coordinate compiles against the fork in binary mode
 too: the fork is part of what it is compiled against, and no Maven repository is involved.
 
+### Workspaces
+
+When `ingot.toml` next to `settings.gradle.kts` has a [`[workspace]`](manifest.md#workspace),
+every member is a project of the build: the project the settings script already includes for
+the member's directory, or a new one named after its subdirectory (`lib` is `:lib`,
+`tools/cli` is `:tools:cli`). Members keep their own build scripts; they are this
+repository's code, not dependencies.
+
+```text
+mono/
+  settings.gradle.kts      plugins { id("br.com.febasi.ingot") }
+  ingot.toml               [workspace] repository = "github.com/acme/mono", members = ["lib", "app"]
+  ingot.lock               one lock for the root and both members
+  lib/ingot.toml, lib/build.gradle.kts
+  app/ingot.toml, app/build.gradle.kts
+```
+
+```kotlin
+// app/build.gradle.kts
+dependencies {
+    implementation(ingot("github.com/acme/mono/lib"))   // the project :lib
+}
+```
+
+`ingot("<member path>")` is the member's project, and a dependency on the member's module
+coordinate (`github.com.acme.mono:lib`), with any version, is substituted by it.
+
 ## Modes
+
 
 ```kotlin
 // settings.gradle.kts, after the plugins block

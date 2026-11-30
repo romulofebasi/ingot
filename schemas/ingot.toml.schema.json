@@ -25,9 +25,40 @@
       "$ref": "#/$defs/dependencies",
       "description": "Dependencies used to compile and run the package's own tests. They are not inherited by consumers. Keys and values follow the same rules as `[dependencies]`.",
       "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#dependencies-and-dev-dependencies" } }
-    }
+    },
+    "workspace": { "$ref": "#/$defs/workspace" }
   },
   "$defs": {
+    "workspace": {
+      "description": "Makes this manifest the root of a workspace: a repository with several packages, each in its own subdirectory with its own `ingot.toml`, resolved together into one `ingot.lock` at the root. Members depend on each other as consumers would, by version and `path`; inside the workspace those requirements are satisfied by the members themselves. Nested workspaces are not supported.",
+      "type": "object",
+      "required": ["repository", "members"],
+      "additionalProperties": false,
+      "x-taplo": {
+        "initKeys": ["repository", "members"],
+        "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#workspace" }
+      },
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/packagePath",
+          "description": "The repository path the members are published from. The member in `lib` has the package path `<repository>/lib` and tags `lib/vMAJOR.MINOR.PATCH`."
+        },
+        "members": {
+          "description": "The member subdirectories. Each holds an `ingot.toml`; none may contain another.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/subdirectory" },
+          "examples": [["lib", "app"]]
+        }
+      }
+    },
+    "subdirectory": {
+      "description": "A subdirectory relative to the repository root, separated by `/`: segments of letters, digits, `.`, `_` and `-`, never `.` or `..`.",
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.\\.[A-Za-z0-9._-]+)(?:/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.\\.[A-Za-z0-9._-]+))*$",
+      "examples": ["lib", "libs/money"]
+    },
     "package": {
       "description": "The package itself. Only `name` is required.",
       "type": "object",
@@ -125,7 +156,7 @@
       "examples": ["1.4.0", "1.5.0-rc.1"]
     },
     "gitRequirement": {
-      "description": "A git package requirement: a minimum version string, or an inline table with exactly one of `version`, `tag` or `rev`, and optionally `git`.",
+      "description": "A git package requirement: a minimum version string, or an inline table with exactly one of `version`, `tag` or `rev`, and optionally `git` and `path`.",
       "oneOf": [
         { "$ref": "#/$defs/semver" },
         {
@@ -137,10 +168,14 @@
               "description": "Minimum version within its major, written without the `v`."
             },
             "tag": {
-              "description": "The same requirement spelled as the tag. The tag must be a semver tag `vMAJOR.MINOR.PATCH`, with an optional pre-release.",
+              "description": "The same requirement spelled as the tag. The tag must be a semver tag `vMAJOR.MINOR.PATCH`, with an optional pre-release; for a package in a subdirectory it starts with the subdirectory (`lib/v1.4.0`).",
               "type": "string",
-              "pattern": "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
-              "examples": ["v1.4.0", "v1.5.0-rc.1"]
+              "pattern": "^(?:(?:[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.\\.[A-Za-z0-9._-]+)/)*v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+              "examples": ["v1.4.0", "v1.5.0-rc.1", "lib/v1.4.0"]
+            },
+            "path": {
+              "$ref": "#/$defs/subdirectory",
+              "description": "The repository subdirectory that holds the package, for a repository with several packages. The package path is the repository path followed by `/<path>`, its tags are `<path>/vMAJOR.MINOR.PATCH`, and only that subdirectory is fetched, hashed and built."
             },
             "rev": {
               "description": "A full lowercase commit id (40 or 64 hex digits). Only allowed in the root manifest, for validating an unreleased change; replace it with a version before release.",
@@ -163,8 +198,10 @@
           "examples": [
             { "version": "1.4.0" },
             { "tag": "v1.4.0" },
-            { "version": "1.4.0", "git": "git@github.com:acme/money-java.git" }
+            { "version": "1.4.0", "git": "git@github.com:acme/money-java.git" },
+            { "version": "1.2.0", "path": "lib" }
           ]
+
         }
       ]
     },

@@ -22,11 +22,29 @@ public final class ModelBuilder {
     private ModelBuilder() {}
 
     /**
+     * A member of a workspace (ADR-0016), presented as a local project.
+     *
+     * @param path its package path, {@code <repository>/<subdir>}
+     * @param subdir its subdirectory, relative to the root directory
+     * @param directory its absolute directory
+     */
+    public record Member(String path, String subdir, Path directory, Manifest manifest) {}
+
+    /**
      * @param hashes content hash per package path, when known
      * @param directories materialized source directory per package path, when known
      */
     public static Map<String, Object> build(Path rootDir, Resolution res, Map<String, String> hashes, Map<String, Path> directories) {
-        Manifest root = res.root();
+        return build(rootDir, res, hashes, directories, res.root(), List.of());
+    }
+
+    /**
+     * The model of a workspace: {@code root} is the root manifest as written (the resolution
+     * starts from it and its members together), and each member is listed under {@code members}.
+     * Without members the document is the one {@link #build(Path, Resolution, Map, Map)} gives.
+     */
+    public static Map<String, Object> build(Path rootDir, Resolution res, Map<String, String> hashes, Map<String, Path> directories,
+            Manifest root, List<Member> members) {
         Map<String, Object> rootNode = new LinkedHashMap<>();
         rootNode.put("name", root.pkg().name());
         rootNode.put("module", root.pkg().module());
@@ -52,6 +70,10 @@ public final class ModelBuilder {
             n.put("commit", p.commit());
             n.put("hash", hashes.get(p.path()));
             n.put("source", p.ref().url());
+            if (!p.ref().subdir().isEmpty()) {
+                // Added in 0.7.0, only for a package in a repository subdirectory (ADR-0016).
+                n.put("subdir", p.ref().subdir());
+            }
             Path dir = directories.get(p.path());
             n.put("directory", dir == null ? null : dir.toAbsolutePath().normalize().toString());
             n.put("dependencies", p.dependencies());
@@ -64,8 +86,30 @@ public final class ModelBuilder {
         model.put("schema", SCHEMA);
         model.put("root", rootNode);
         model.put("packages", packages);
+        if (!members.isEmpty()) {
+            // Added in 0.7.0, only for the root of a workspace (ADR-0016).
+            List<Object> local = new ArrayList<>();
+            for (Member m : members) {
+                PackageInfo info = m.manifest().pkg();
+                Map<String, Object> n = new LinkedHashMap<>();
+                n.put("path", m.path());
+                n.put("name", info.name());
+                n.put("module", info.module());
+                n.put("java", info.java());
+                n.put("subdir", m.subdir());
+                n.put("directory", m.directory().toAbsolutePath().normalize().toString());
+                n.put("dependencies", paths(m.manifest().gitDependencies()));
+                n.put("devDependencies", paths(m.manifest().gitDevDependencies()));
+                List<Object> memberMaven = new ArrayList<>(maven(m.manifest().mavenDependencies(), "main", providers));
+                memberMaven.addAll(maven(m.manifest().mavenDevDependencies(), "test", providers));
+                n.put("maven", memberMaven);
+                local.add(n);
+            }
+            model.put("members", local);
+        }
         return model;
     }
+
 
     private static List<String> paths(List<GitDependency> deps) {
         return deps.stream().map(GitDependency::path).sorted().distinct().toList();

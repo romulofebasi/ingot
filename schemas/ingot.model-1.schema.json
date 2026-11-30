@@ -43,6 +43,10 @@
             "pattern": "^sha256:[0-9a-f]{64}$"
           },
           "source": { "type": "string", "minLength": 1 },
+          "subdir": {
+            "description": "The repository subdirectory that holds the package (ADR-0016); its tags are `<subdir>/vMAJOR.MINOR.PATCH` and `directory` holds that subdirectory only. Added in 0.7.0; absent for a package at the root of its repository.",
+            "$ref": "#/$defs/subdirectory"
+          },
           "directory": {
             "description": "Materialized source tree, or null when not fetched.",
             "oneOf": [{ "$ref": "#/$defs/absolutePath" }, { "type": "null" }]
@@ -52,6 +56,28 @@
           "provides": { "type": "array", "items": { "type": "string", "pattern": "^maven:[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$" } }
         }
       }
+    },
+    "members": {
+      "description": "The members of the workspace whose root this is (ADR-0016), in [workspace] order: local projects built from their directories, never resolved from git. `packages` never holds them. Added in 0.7.0; absent when the root manifest has no [workspace].",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "name", "module", "java", "subdir", "directory", "dependencies", "devDependencies", "maven"],
+        "properties": {
+          "path": { "$ref": "#/$defs/path" },
+          "name": { "$ref": "#/$defs/name" },
+          "module": { "$ref": "#/$defs/optionalString" },
+          "java": { "$ref": "#/$defs/java" },
+          "subdir": { "$ref": "#/$defs/subdirectory" },
+          "directory": { "$ref": "#/$defs/absolutePath" },
+          "dependencies": {
+            "description": "Package paths the member requires, sorted: packages in `packages` and other members.",
+            "$ref": "#/$defs/paths"
+          },
+          "devDependencies": { "$ref": "#/$defs/paths" },
+          "maven": { "type": "array", "items": { "$ref": "#/$defs/maven" } }
+        }
+      }
     }
   },
   "$defs": {
@@ -59,7 +85,12 @@
     "java": { "type": "string", "pattern": "^[1-9][0-9]*$" },
     "optionalString": { "type": ["string", "null"] },
     "path": { "type": "string", "pattern": "^[A-Za-z0-9._-]+\\.[A-Za-z0-9._-]*(/[A-Za-z0-9._-]+){2,}$" },
-    "paths": { "type": "array", "items": { "$ref": "#/$defs/path" }, "uniqueItems": true },
+    "subdirectory": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.\\.[A-Za-z0-9._-]+)(?:/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.\\.[A-Za-z0-9._-]+))*$"
+    },
+    "paths": {
+ "type": "array", "items": { "$ref": "#/$defs/path" }, "uniqueItems": true },
     "absolutePath": { "type": "string", "pattern": "^(/|[A-Za-z]:\\\\)" },
     "maven": {
       "type": "object",

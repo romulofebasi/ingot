@@ -85,6 +85,18 @@ public final class Workspace {
     private final Parallel parallel;
     private final Consumer<String> warnings;
     private Manifest manifest;
+    private List<Member> members;
+    private Manifest combined;
+
+    /**
+     * A member of a workspace (ADR-0016): a package of this repository in its own
+     * subdirectory, built from the workspace instead of resolved from git.
+     *
+     * @param path its package path, {@code <repository>/<subdir>}
+     * @param subdir its subdirectory, relative to the workspace root
+     * @param directory its absolute directory
+     */
+    public record Member(String path, String subdir, Path directory, Manifest manifest) {}
 
     /** A workspace with the concurrency limit of {@code INGOT_JOBS}. */
     public Workspace(Path dir, PackageSource source) {
@@ -123,12 +135,109 @@ public final class Workspace {
     }
 
     /**
+     * The members of the workspace this directory is the root of, in {@code [workspace]} order;
+     * empty when the manifest has no {@code [workspace]} table (ADR-0016). A member's manifest
+     * may not have a {@code [workspace]} of its own: nested workspaces are not supported.
+     */
+    public List<Member> members() {
+        if (members == null) {
+            members = members(manifest(), dir);
+        }
+        return members;
+    }
+
+    /**
+     * The members of the workspace whose root manifest is {@code root}, read from {@code dir};
+     * empty without a {@code [workspace]} table. For tools that hold the root manifest
+     * themselves, such as an editor buffer.
+     */
+    public static List<Member> members(Manifest root, Path dir) {
+        List<Member> out = new ArrayList<>();
+        root.workspaceInfo().ifPresent(w -> {
+            for (String subdir : w.members()) {
+                Path memberDir = dir.resolve(subdir).normalize();
+                if (!Files.isDirectory(memberDir)) {
+                    throw new IngotException("workspace member " + subdir + " is not a directory of " + dir);
+                }
+                Manifest m = ManifestParser.read(memberDir);
+                if (m.workspace() != null) {
+                    throw new IngotException(subdir + "/" + ManifestParser.FILE_NAME + " has a [workspace] table, but it is a"
+                            + " member of the workspace in " + dir + "; nested workspaces are not supported");
+                }
+                out.add(new Member(w.memberPath(subdir), subdir, memberDir, m));
+            }
+        });
+        return List.copyOf(out);
+    }
+
+    /**
+     * What resolution starts from: the manifest itself, or for a workspace the root manifest with
+     * the dependencies and dev-dependencies of every member added, except the ones on members,
+     * which the workspace builds (ADR-0016). Members are resolved together into one build list
+     * and one {@code ingot.lock} at the workspace root.
+     */
+    public Manifest resolutionRoot() {
+        if (combined == null) {
+            combined = resolutionRoot(manifest(), members());
+        }
+        return combined;
+    }
+
+    /** {@link #resolutionRoot()} of the root manifest {@code root} and its {@code members}. */
+    public static Manifest resolutionRoot(Manifest root, List<Member> members) {
+        if (members.isEmpty()) {
+            return root;
+        }
+        Set<String> local = memberPaths(members);
+        List<br.com.febasi.ingot.manifest.Dependency> deps = new ArrayList<>(root.dependencies());
+        List<br.com.febasi.ingot.manifest.Dependency> dev = new ArrayList<>(root.devDependencies());
+        for (Member m : members) {
+            m.manifest().dependencies().stream().filter(d -> !(d instanceof GitDependency g && local.contains(g.path())))
+                    .forEach(deps::add);
+            m.manifest().devDependencies().stream().filter(d -> !(d instanceof GitDependency g && local.contains(g.path())))
+                    .forEach(dev::add);
+        }
+        sameRevision(deps, dev);
+        return new Manifest(root.source(), root.pkg(), deps, dev, root.workspace());
+    }
+
+    /** The package paths of the members. */
+    private Set<String> memberPaths() {
+        return memberPaths(members());
+    }
+
+    /** The package paths of {@code members}. */
+    public static Set<String> memberPaths(List<Member> members) {
+        Set<String> out = new TreeSet<>();
+        members.forEach(m -> out.add(m.path()));
+        return out;
+    }
+
+
+    /** Two manifests of one workspace may not pin one package to two commits. */
+    private static void sameRevision(List<br.com.febasi.ingot.manifest.Dependency> deps, List<br.com.febasi.ingot.manifest.Dependency> dev) {
+        Map<String, String> pinned = new LinkedHashMap<>();
+        List<br.com.febasi.ingot.manifest.Dependency> all = new ArrayList<>(deps);
+        all.addAll(dev);
+        for (br.com.febasi.ingot.manifest.Dependency d : all) {
+            if (d instanceof GitDependency g && g.requirement() instanceof Requirement.Revision r) {
+                String other = pinned.putIfAbsent(g.path(), r.commit());
+                if (other != null && !other.equals(r.commit())) {
+                    throw new IngotException("the workspace pins " + g.path() + " to two commits, " + other + " and " + r.commit()
+                            + "; pin it to one");
+                }
+            }
+        }
+    }
+
+    /**
      * Resolves without touching the lock or materializing sources. It always asks the git
      * hosts, like {@code --refresh}: no package, revision pins included, is answered by a
      * vendored tree.
      */
     public Resolution resolve() {
-        return new Resolver(commandSource(lockfile(), false, true), parallel).resolve(manifest());
+        return new Resolver(commandSource(lockfile(), false, true), parallel).resolveWithLock(resolutionRoot(), memberPaths())
+                .resolution();
     }
 
     /** Same as {@link #lock(boolean, boolean, boolean)} with the fast path allowed. */
@@ -180,7 +289,7 @@ public final class Workspace {
         }
 
         Map<String, Resolver.Locked> settles = refresh ? Map.of() : existing.map(Workspace::settles).orElse(Map.of());
-        Resolver.Outcome outcome = new Resolver(source, parallel, settles).resolveWithLock(manifest());
+        Resolver.Outcome outcome = new Resolver(source, parallel, settles).resolveWithLock(resolutionRoot(), memberPaths());
         Resolution res = outcome.resolution();
         existing.ifPresent(lock -> checkTags(res, lock));
         // A settled package is read from the cache, so materializing it must not ask its host either.
@@ -190,7 +299,7 @@ public final class Workspace {
         List<LockEntry> entries = new ArrayList<>();
         List<ResolvedPackage> packages = res.packages();
         try (Batch<Materialized> batch = parallel.start(packages, p -> p.ref().url(), p -> {
-            Optional<LockEntry> same = existing.flatMap(l -> l.find(p.path())).filter(e -> e.commit().equals(p.commit()));
+            Optional<LockEntry> same = existing.flatMap(l -> l.find(p.path())).filter(e -> sameTree(e, p));
             PackageSource from = outcome.settled().contains(p.path()) ? cache : source;
             return same.flatMap(e -> source.verifiedTree(p.ref(), p.version(), p.commit(), e.hash()))
                     .map(VerifiedTree::tree)
@@ -200,16 +309,16 @@ public final class Workspace {
                 ResolvedPackage p = packages.get(i);
                 Materialized m = batch.get(i);
                 existing.flatMap(l -> l.find(p.path())).ifPresent(e -> {
-                    if (e.commit().equals(p.commit()) && !e.hash().equals(m.hash())) {
+                    if (sameTree(e, p) && !e.hash().equals(m.hash())) {
                         throw mismatch(p.path(), p.commit(), e.hash(), m.hash());
                     }
                 });
                 sources.put(p.path(), m);
-                entries.add(new LockEntry(p.path(), p.version(), p.ref().url(), p.tag() == null ? "" : p.tag(), p.commit(), m.hash(),
-                        p.dependencies()));
+                entries.add(new LockEntry(p.path(), p.version(), p.ref().url(), p.ref().subdir(), p.tag() == null ? "" : p.tag(),
+                        p.commit(), m.hash(), p.dependencies()));
             }
         }
-        Lockfile next = new Lockfile(entries).withInputs(manifest());
+        Lockfile next = new Lockfile(entries).withInputs(resolutionRoot());
         if (locked) {
             // --locked guards the build list. A lock that only lacks the current inputs digest
             // (written by Ingot 0.2.0, or before a manifest edit that left the build list as
@@ -252,7 +361,7 @@ public final class Workspace {
         register();
         List<Materialized> out = new ArrayList<>();
         try (Batch<Materialized> batch = parallel.start(lock.entries(), LockEntry::source, e -> {
-            PackageRef ref = new PackageRef(e.path(), e.source());
+            PackageRef ref = e.ref();
             Optional<VerifiedTree> known = refresh ? Optional.empty() : recorded(source, e);
             if (known.isPresent()) {
                 return known.get().tree();
@@ -286,7 +395,7 @@ public final class Workspace {
                 LockResult r = fromLock(lock.get(), cache.get(), false);
                 Map<String, String> hashes = new LinkedHashMap<>();
                 lock.get().entries().forEach(e -> hashes.put(e.path(), e.hash()));
-                return ModelBuilder.build(dir, r.resolution(), hashes, Map.of());
+                return model(r.resolution(), hashes, Map.of());
             }
         }
         if (fetch) {
@@ -297,7 +406,7 @@ public final class Workspace {
                 hashes.put(path, m.hash());
                 dirs.put(path, m.directory());
             });
-            return ModelBuilder.build(dir, r.resolution(), hashes, dirs);
+            return model(r.resolution(), hashes, dirs);
         }
         Resolution res = resolve();
         Map<String, String> hashes = new LinkedHashMap<>();
@@ -306,7 +415,14 @@ public final class Workspace {
                 lock.find(p.path()).filter(e -> e.commit().equals(p.commit())).ifPresent(e -> hashes.put(p.path(), e.hash()));
             }
         });
-        return ModelBuilder.build(dir, res, hashes, Map.of());
+        return model(res, hashes, Map.of());
+    }
+
+    /** The model of {@code res}, with the root manifest as written and the members of a workspace. */
+    private Map<String, Object> model(Resolution res, Map<String, String> hashes, Map<String, Path> dirs) {
+        List<ModelBuilder.Member> local = members().stream()
+                .map(m -> new ModelBuilder.Member(m.path(), m.subdir(), m.directory(), m.manifest())).toList();
+        return ModelBuilder.build(dir, res, hashes, dirs, manifest(), local);
     }
 
     /**
@@ -316,7 +432,7 @@ public final class Workspace {
      * either as a recorded verified tree or as a commit in the mirror.
      */
     private Optional<PackageSource> answeredByCache(Lockfile lock, PackageSource source) {
-        if (lock.inputs().isEmpty() || !lock.inputs().equals(Lockfile.inputs(manifest(), lock.entries()))) {
+        if (lock.inputs().isEmpty() || !lock.inputs().equals(Lockfile.inputs(resolutionRoot(), lock.entries()))) {
             return Optional.empty();
         }
         Optional<PackageSource> offline = source.offline();
@@ -324,7 +440,7 @@ public final class Workspace {
             return Optional.empty();
         }
         try (Batch<Boolean> batch = parallel.start(lock.entries(), LockEntry::source,
-                e -> recorded(source, e).isPresent() || source.cached(new PackageRef(e.path(), e.source()), e.commit()))) {
+                e -> recorded(source, e).isPresent() || source.cached(e.ref(), e.commit()))) {
             for (int i = 0; i < batch.size(); i++) {
                 if (!batch.get(i)) {
                     return Optional.empty();
@@ -354,7 +470,7 @@ public final class Workspace {
                 return new VerifiedTree(tree, manifestIn(tree.directory(), e));
             }
             // Only the manifest is needed; the tree stays unread.
-            return new VerifiedTree(null, cache.manifest(new PackageRef(e.path(), e.source()), e.commit()));
+            return new VerifiedTree(null, cache.manifest(e.ref(), e.commit()));
         })) {
             for (int i = 0; i < batch.size(); i++) {
                 LockEntry e = lock.entries().get(i);
@@ -362,11 +478,11 @@ public final class Workspace {
                 if (materialize) {
                     sources.put(e.path(), t.tree());
                 }
-                packages.add(new ResolvedPackage(new PackageRef(e.path(), e.source()), e.version(), e.tag().isEmpty() ? null : e.tag(),
+                packages.add(new ResolvedPackage(e.ref(), e.version(), e.tag().isEmpty() ? null : e.tag(),
                         e.commit(), t.manifest(), e.dependencies()));
             }
         }
-        return new LockResult(new Resolution(manifest(), packages), lock, sources, false, true);
+        return new LockResult(new Resolution(resolutionRoot(), packages), lock, sources, false, true);
     }
 
     private static Manifest manifestIn(Path tree, LockEntry e) {
@@ -654,7 +770,7 @@ public final class Workspace {
     }
 
     private Freshness.Report report(LockEntry e, String requirement, boolean direct) {
-        PackageRef ref = new PackageRef(e.path(), e.source());
+        PackageRef ref = e.ref();
         List<TaggedVersion> tags;
         try {
             tags = source.hostVersions(ref);
@@ -681,7 +797,8 @@ public final class Workspace {
      * again ({@code ingot update}). With {@code version} {@code null}, the target is the newest
      * release within the locked major (the required major before the first lock) that the
      * host has now; otherwise it must be a version tag of the host. Only the requirement string
-     * changes in the manifest. When locking fails, the manifest is restored and the error is
+     * changes in the manifest; in a workspace, in every manifest of the workspace that requires
+     * the package (ADR-0016). When locking fails, the manifests are restored and the error is
      * thrown, so a failed update leaves the project as it was.
      */
     public UpdateResult update(String path, String version) {
@@ -702,10 +819,10 @@ public final class Workspace {
                     + "; choose the commit by hand, or replace rev with a version");
         }
         String from = min.version().toString();
-        List<TaggedVersion> tags = source.hostVersions(new PackageRef(path, d.url()));
+        List<TaggedVersion> tags = source.hostVersions(d.ref());
         Version target;
         if (version == null) {
-            String current = lockfile().flatMap(l -> l.find(path)).filter(e -> e.source().equals(d.url()))
+            String current = lockfile().flatMap(l -> l.find(path)).filter(e -> e.ref().equals(d.ref()))
                     .map(LockEntry::version).orElse(from);
             Optional<TaggedVersion> newest = Freshness.compatible(current, tags);
             if (newest.isEmpty()) {
@@ -715,33 +832,58 @@ public final class Workspace {
         } else {
             target = Version.parse(version.startsWith("v") && Version.fromTag(version).isPresent() ? version.substring(1) : version);
             if (tags.stream().noneMatch(t -> t.version().toString().equals(target.toString()))) {
-                throw new IngotException(d.url() + " has no tag " + target.tag());
+                throw new IngotException(d.url() + " has no tag " + d.ref().tag(target));
             }
         }
         if (target.toString().equals(from)) {
             return new UpdateResult(path, from, target, false, lock(false, true));
         }
-        Path file = dir.resolve(ManifestParser.FILE_NAME);
-        String before;
-        try {
-            before = Files.readString(file, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new IngotException("cannot read " + file + ": " + e.getMessage(), e);
+        // Every manifest that requires the package: the root, and in a workspace its members.
+        List<Path> files = new ArrayList<>();
+        if (declares(manifest(), path)) {
+            files.add(dir.resolve(ManifestParser.FILE_NAME));
         }
-        writeAtomically(file, ManifestEdit.setRequirement(before, path, target));
-        manifest = null;
+        for (Member m : members()) {
+            if (declares(m.manifest(), path)) {
+                files.add(m.directory().resolve(ManifestParser.FILE_NAME));
+            }
+        }
+        Map<Path, String> before = new LinkedHashMap<>();
+        for (Path file : files) {
+            try {
+                before.put(file, Files.readString(file, StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                throw new IngotException("cannot read " + file + ": " + e.getMessage(), e);
+            }
+        }
+        Map<Path, String> after = new LinkedHashMap<>();
+        before.forEach((file, text) -> after.put(file, ManifestEdit.setRequirement(text, path, target)));
+        after.forEach(this::writeAtomically);
+        forget();
         try {
             return new UpdateResult(path, from, target, true, lock(false, true));
         } catch (RuntimeException e) {
-            writeAtomically(file, before);
-            manifest = null;
+            before.forEach(this::writeAtomically);
+            forget();
             throw e;
         }
     }
 
+    /** Drops the manifests read so far, so the next use reads them again. */
+    private void forget() {
+        manifest = null;
+        members = null;
+        combined = null;
+    }
+
+    private static boolean declares(Manifest m, String path) {
+        return Stream.concat(m.gitDependencies().stream(), m.gitDevDependencies().stream()).anyMatch(d -> d.path().equals(path));
+    }
+
+    /** The git requirements resolution starts from: the root manifest's, and in a workspace its members' too. */
     private List<GitDependency> rootDependencies() {
-        List<GitDependency> roots = new ArrayList<>(manifest().gitDependencies());
-        roots.addAll(manifest().gitDevDependencies());
+        List<GitDependency> roots = new ArrayList<>(resolutionRoot().gitDependencies());
+        roots.addAll(resolutionRoot().gitDevDependencies());
         return roots;
     }
 
@@ -759,11 +901,20 @@ public final class Workspace {
     }
 
     private static Optional<VerifiedTree> recorded(PackageSource from, LockEntry e) {
-        return from.verifiedTree(new PackageRef(e.path(), e.source()), e.version(), e.commit(), e.hash());
+        return from.verifiedTree(e.ref(), e.version(), e.commit(), e.hash());
+    }
+
+    /**
+     * Whether a lock entry names the tree a resolved package has: the same commit of the same
+     * subdirectory. An entry for another subdirectory of the same commit is another tree, so its
+     * hash says nothing about this one (ADR-0016).
+     */
+    private static boolean sameTree(LockEntry e, ResolvedPackage p) {
+        return e.commit().equals(p.commit()) && e.subdir().equals(p.ref().subdir());
     }
 
     private static Materialized verified(PackageSource from, LockEntry e) {
-        Materialized m = from.materialize(new PackageRef(e.path(), e.source()), e.version(), e.commit());
+        Materialized m = from.materialize(e.ref(), e.version(), e.commit());
         if (!m.hash().equals(e.hash())) {
             throw mismatch(e.path(), e.commit(), e.hash(), m.hash());
         }
@@ -779,7 +930,7 @@ public final class Workspace {
     private static Map<String, Resolver.Locked> settles(Lockfile lock) {
         Map<String, Resolver.Locked> out = new LinkedHashMap<>();
         for (LockEntry e : lock.entries()) {
-            out.put(e.path(), new Resolver.Locked(e.source(), e.version(), e.commit()));
+            out.put(e.path(), new Resolver.Locked(e.source(), e.subdir(), e.version(), e.commit()));
         }
         return out;
     }
@@ -790,8 +941,9 @@ public final class Workspace {
      */
     private static void checkTags(Resolution res, Lockfile lock) {
         for (ResolvedPackage p : res.packages()) {
-            lock.find(p.path()).ifPresent(e -> {
+            lock.find(p.path()).filter(e -> e.subdir().equals(p.ref().subdir())).ifPresent(e -> {
                 if (e.version().equals(p.version()) && !e.version().equals(ResolvedPackage.REVISION) && !e.commit().equals(p.commit())) {
+
                     throw new IngotException("tag " + e.tag() + " of " + p.path() + " moved: " + Lockfile.FILE_NAME
                             + " has commit " + e.commit() + ", the repository now has " + p.commit() + ".\n"
                             + "If the new commit is legitimate, delete that [[package]] entry from " + Lockfile.FILE_NAME

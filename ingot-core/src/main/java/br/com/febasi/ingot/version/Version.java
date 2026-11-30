@@ -61,6 +61,26 @@ public final class Version implements Comparable<Version> {
         return tryParse(tag.substring(1));
     }
 
+    /**
+     * Reads a version tag of the package in the repository subdirectory {@code subdir}
+     * (ING-21): {@code lib/v1.4.0} for {@code lib}, {@code v1.4.0} for the repository root
+     * ({@code subdir} empty). A tag of another subdirectory, or of the root when
+     * {@code subdir} is not empty, is not a version of this package.
+     */
+    public static Optional<Version> fromTag(String tag, String subdir) {
+        String prefix = tagPrefix(subdir);
+        if (!tag.startsWith(prefix)) {
+            return Optional.empty();
+        }
+        // A version tag has no '/', so lib/x/v1.0.0 is never a version of lib.
+        return fromTag(tag.substring(prefix.length()));
+    }
+
+    /** {@code subdir + "/"}, or empty for the repository root: what precedes {@code v} in a tag. */
+    public static String tagPrefix(String subdir) {
+        return subdir.isEmpty() ? "" : subdir + "/";
+    }
+
     public long major() {
         return major;
     }
@@ -72,6 +92,11 @@ public final class Version implements Comparable<Version> {
     /** The tag this version is published under. */
     public String tag() {
         return "v" + this;
+    }
+
+    /** The tag this version is published under by the package in {@code subdir} ({@link #fromTag(String, String)}). */
+    public String tag(String subdir) {
+        return tagPrefix(subdir) + tag();
     }
 
     @Override
