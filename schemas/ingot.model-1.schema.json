@@ -17,6 +17,7 @@
         "directory": { "$ref": "#/$defs/absolutePath" },
         "dependencies": { "$ref": "#/$defs/paths" },
         "devDependencies": { "$ref": "#/$defs/paths" },
+        "dependencyKinds": { "$ref": "#/$defs/dependencyKinds" },
         "maven": { "type": "array", "items": { "$ref": "#/$defs/maven" } }
       }
     },
@@ -52,6 +53,7 @@
             "oneOf": [{ "$ref": "#/$defs/absolutePath" }, { "type": "null" }]
           },
           "dependencies": { "$ref": "#/$defs/paths" },
+          "dependencyKinds": { "$ref": "#/$defs/dependencyKinds" },
           "maven": { "type": "array", "items": { "$ref": "#/$defs/maven" } },
           "provides": { "type": "array", "items": { "type": "string", "pattern": "^maven:[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$" } }
         }
@@ -75,6 +77,7 @@
             "$ref": "#/$defs/paths"
           },
           "devDependencies": { "$ref": "#/$defs/paths" },
+          "dependencyKinds": { "$ref": "#/$defs/dependencyKinds" },
           "maven": { "type": "array", "items": { "$ref": "#/$defs/maven" } }
         }
       }
@@ -92,6 +95,28 @@
     "paths": {
  "type": "array", "items": { "$ref": "#/$defs/path" }, "uniqueItems": true },
     "absolutePath": { "type": "string", "pattern": "^(/|[A-Za-z]:\\\\)" },
+    "kind": {
+      "description": "The kind of the dependency (ADR-0017, docs/manifest.md#dependency-kinds): `compile-only` or `runtime-only`. Added in 0.7.0; absent means `compile`.",
+      "enum": ["compile", "compile-only", "runtime-only"]
+    },
+    "optional": {
+      "description": "true for an optional compile dependency, which consumers do not inherit (ADR-0017). Added in 0.7.0; absent means false.",
+      "type": "boolean"
+    },
+    "dependencyKinds": {
+      "description": "The kind of every entry of `dependencies` that is not a plain compile dependency, by package path (ADR-0017). Added in 0.7.0; absent when every dependency is compile, and a path that is absent is compile.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/path" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "kind": { "$ref": "#/$defs/kind" },
+          "optional": { "$ref": "#/$defs/optional" }
+        }
+      }
+    },
     "maven": {
       "type": "object",
       "required": ["coordinate", "version", "scope"],
@@ -99,6 +124,8 @@
         "coordinate": { "type": "string", "pattern": "^[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$" },
         "version": { "type": "string", "minLength": 1 },
         "scope": { "enum": ["main", "test"] },
+        "kind": { "$ref": "#/$defs/kind" },
+        "optional": { "$ref": "#/$defs/optional" },
         "providedBy": {
           "description": "The package path that replaces this artifact because it lists the coordinate in provides, or null when the artifact is passed through to the host tool. Added in 0.3.0; absent in documents from earlier versions.",
           "oneOf": [{ "$ref": "#/$defs/path" }, { "type": "null" }]

@@ -249,6 +249,44 @@ class LanguageServerTest {
     }
 
     @Test
+    void completionOfAKindOffersTheKindsForPackagesAndMavenArtifactsWithoutTheNetwork() {
+        String text = manifest("{ version = \"1.4.0\", git = \"" + money.url() + "\", kind = \"\" }",
+                "\"maven:jakarta.servlet:jakarta.servlet-api\" = { version = \"6.1.0\", kind = \"comp\" }");
+        open(text);
+        git.reset();
+        int moneyKind = ManifestText.lines(text)[4].indexOf("kind = \"") + "kind = \"".length();
+        Object result = client.request("textDocument/completion", textPosition(4, moneyKind));
+
+        assertEquals(List.of("compile", "compile-only", "runtime-only"), labels(result));
+        Map<String, Object> edit = map(map(list(map(result).get("items")).get(1)).get("textEdit"));
+        assertEquals("compile-only", edit.get("newText"));
+        assertEquals(range(4, moneyKind, moneyKind), rangeOf(edit));
+
+        int servletKind = ManifestText.lines(text)[7].indexOf("kind = \"") + "kind = \"".length();
+        Object maven = client.request("textDocument/completion", textPosition(7, servletKind + 4));
+        assertEquals(List.of("compile", "compile-only", "runtime-only"), labels(maven));
+        assertEquals(range(7, servletKind, servletKind + 4), rangeOf(map(map(list(map(maven).get("items")).get(0)).get("textEdit"))));
+        assertEquals(List.of(), git.networkCalls(), "kinds are known without asking the host");
+    }
+
+    @Test
+    void anInvalidKindIsReportedAtItsValueAndDevDependenciesOfferNoKinds() {
+        String text = manifest(moneyVersion("1.4.0"), "\"maven:com.acme:x\" = { version = \"1\", kind = \"provided\" }",
+                "", "[dev-dependencies]", "\"maven:org.junit.jupiter:junit-jupiter\" = { version = \"5.11.4\", kind = \"\" }");
+        List<Map<String, Object>> diagnostics = open(text);
+
+        Map<String, Object> d = diagnostics.stream().filter(x -> "manifest".equals(x.get("code"))).findFirst().orElseThrow();
+        assertTrue(((String) d.get("message")).startsWith("kind must be \"compile\", \"compile-only\" or \"runtime-only\""), d.toString());
+        int at = ManifestText.lines(text)[7].indexOf("\"provided\"");
+        assertEquals(at, ((Number) map(map(d.get("range")).get("start")).get("character")).intValue(), d.toString());
+        assertEquals(7, ((Number) map(map(d.get("range")).get("start")).get("line")).intValue());
+
+        int devKind = ManifestText.lines(text)[10].indexOf("kind = \"") + "kind = \"".length();
+        assertEquals(List.of(), labels(client.request("textDocument/completion", textPosition(10, devKind))),
+                "[dev-dependencies] accept no kind");
+    }
+
+    @Test
     void completionOutsideAVersionOffersNothingAndListsNoTags() {
         open(manifest(moneyVersion("1.4.0")));
         git.reset();

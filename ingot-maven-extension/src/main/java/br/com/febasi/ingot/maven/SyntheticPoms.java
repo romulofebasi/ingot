@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.maven;
 
+import br.com.febasi.ingot.manifest.DependencyKind;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -58,7 +59,7 @@ final class SyntheticPoms {
         StringBuilder deps = new StringBuilder();
         for (String path : p.dependencies()) {
             IngotReactor.Package d = reactor.byPath(path).orElseThrow();
-            deps.append(dependency(d.groupId(), d.artifactId(), d.version()));
+            deps.append(dependency(d.groupId(), d.artifactId(), d.version(), p.kindOf(path)));
         }
         for (String maven : p.maven()) {
             String[] f = maven.split(":", 3);
@@ -67,9 +68,9 @@ final class SyntheticPoms {
             var provider = reactor.providerOf(coordinate);
             if (provider.isPresent()) {
                 IngotReactor.Package d = provider.get();
-                deps.append(dependency(d.groupId(), d.artifactId(), d.version()));
+                deps.append(dependency(d.groupId(), d.artifactId(), d.version(), p.kindOf(maven)));
             } else {
-                deps.append(dependency(f[0], f[1], f[2]));
+                deps.append(dependency(f[0], f[1], f[2], p.kindOf(maven)));
             }
         }
         Path src = p.directory();
@@ -122,11 +123,23 @@ final class SyntheticPoms {
                 + "  <version>" + xml(version) + "</version>\n";
     }
 
-    private static String dependency(String group, String artifact, String version) {
+    /**
+     * A dependency with the Maven scope of its kind (ADR-0017): {@code provided} and
+     * {@code <optional>} are not inherited by consumers, {@code runtime} is inherited for
+     * running only. A compile dependency keeps Maven's default scope, as before kinds existed.
+     */
+    private static String dependency(String group, String artifact, String version, DependencyKind kind) {
+        String scope = switch (kind) {
+            case COMPILE, OPTIONAL -> "";
+            case COMPILE_ONLY -> "      <scope>provided</scope>\n";
+            case RUNTIME_ONLY -> "      <scope>runtime</scope>\n";
+        };
         return "    <dependency>\n"
                 + "      <groupId>" + xml(group) + "</groupId>\n"
                 + "      <artifactId>" + xml(artifact) + "</artifactId>\n"
                 + "      <version>" + xml(version) + "</version>\n"
+                + scope
+                + (kind.optional() ? "      <optional>true</optional>\n" : "")
                 + "    </dependency>\n";
     }
 

@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.model;
 
+import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.MavenDependency;
@@ -11,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Builds the {@code ingot.model/1} document (ADR-0006, docs/model.md) as ordered maps, ready
@@ -52,6 +54,7 @@ public final class ModelBuilder {
         rootNode.put("directory", rootDir.toAbsolutePath().normalize().toString());
         rootNode.put("dependencies", paths(root.gitDependencies()));
         rootNode.put("devDependencies", paths(root.gitDevDependencies()));
+        kinds(rootNode, root);
         Map<String, String> providers = res.providers();
         List<Object> maven = new ArrayList<>(maven(root.mavenDependencies(), "main", providers));
         maven.addAll(maven(root.mavenDevDependencies(), "test", providers));
@@ -77,6 +80,7 @@ public final class ModelBuilder {
             Path dir = directories.get(p.path());
             n.put("directory", dir == null ? null : dir.toAbsolutePath().normalize().toString());
             n.put("dependencies", p.dependencies());
+            kinds(n, p.manifest());
             n.put("maven", maven(p.manifest().mavenDependencies(), "main", providers));
             n.put("provides", info.provides().stream().map(c -> "maven:" + c).toList());
             packages.add(n);
@@ -100,6 +104,7 @@ public final class ModelBuilder {
                 n.put("directory", m.directory().toAbsolutePath().normalize().toString());
                 n.put("dependencies", paths(m.manifest().gitDependencies()));
                 n.put("devDependencies", paths(m.manifest().gitDevDependencies()));
+                kinds(n, m.manifest());
                 List<Object> memberMaven = new ArrayList<>(maven(m.manifest().mavenDependencies(), "main", providers));
                 memberMaven.addAll(maven(m.manifest().mavenDevDependencies(), "test", providers));
                 n.put("maven", memberMaven);
@@ -110,6 +115,34 @@ public final class ModelBuilder {
         return model;
     }
 
+
+    /**
+     * {@code dependencyKinds}: the kind of every git dependency that is not {@code compile}
+     * (ADR-0017), by path. Added in 0.7.0, only when there is one, so the document of a
+     * manifest without kinds is unchanged.
+     */
+    private static void kinds(Map<String, Object> node, Manifest m) {
+        Map<String, Object> kinds = new TreeMap<>();
+        for (GitDependency d : m.gitDependencies()) {
+            if (d.kind() != DependencyKind.COMPILE) {
+                kinds.put(d.path(), kind(new LinkedHashMap<>(), d.kind()));
+            }
+        }
+        if (!kinds.isEmpty()) {
+            node.put("dependencyKinds", kinds);
+        }
+    }
+
+    /** {@code kind} unless compile and {@code optional} when true, the manifest's spelling. */
+    private static Map<String, Object> kind(Map<String, Object> n, DependencyKind kind) {
+        if (!kind.key().equals(DependencyKind.COMPILE.key())) {
+            n.put("kind", kind.key());
+        }
+        if (kind.optional()) {
+            n.put("optional", true);
+        }
+        return n;
+    }
 
     private static List<String> paths(List<GitDependency> deps) {
         return deps.stream().map(GitDependency::path).sorted().distinct().toList();
@@ -124,6 +157,7 @@ public final class ModelBuilder {
             n.put("version", m.version());
             n.put("scope", scope);
             n.put("providedBy", providers.get(m.coordinate()));
+            kind(n, m.kind());
             out.add(n);
         }
         return out;

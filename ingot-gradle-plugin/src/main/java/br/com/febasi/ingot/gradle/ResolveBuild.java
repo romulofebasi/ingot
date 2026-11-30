@@ -5,7 +5,10 @@ import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.output.CompileException;
 import br.com.febasi.ingot.output.Output;
 import br.com.febasi.ingot.output.OutputCache;
+import br.com.febasi.ingot.manifest.DependencyKind;
+import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.ManifestParser;
+import br.com.febasi.ingot.manifest.MavenDependency;
 import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
@@ -132,6 +135,18 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                 }
                 List<String> maven = p.manifest().mavenDependencies().stream()
                         .map(d -> d.coordinate() + ":" + d.version()).toList();
+                // ADR-0017: the kind of each edge, as the package's manifest declares it.
+                List<String> kinds = new ArrayList<>();
+                for (GitDependency d : p.manifest().gitDependencies()) {
+                    if (d.kind() != DependencyKind.COMPILE) {
+                        kinds.add(d.kind().label() + " " + d.path());
+                    }
+                }
+                for (MavenDependency d : p.manifest().mavenDependencies()) {
+                    if (d.kind() != DependencyKind.COMPILE) {
+                        kinds.add(d.kind().label() + " " + d.coordinate() + ":" + d.version());
+                    }
+                }
                 String consumed = IngotBuild.SOURCE;
                 String repository = "";
                 String output = "";
@@ -147,7 +162,7 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                 }
                 packages.add(new IngotBuild.Package(p.path(), p.manifest().pkg().name(), p.version(), p.commit(),
                         m.directory().toAbsolutePath().normalize().toString(), p.manifest().pkg().java(), p.dependencies(), maven,
-                        p.manifest().pkg().provides(), consumed, repository, output));
+                        p.manifest().pkg().provides(), consumed, repository, output, kinds));
             }
             // Workspace members (ADR-0016) are projects of this build; the settings plugin finds or includes them.
             List<IngotBuild.Member> members = workspace.members().stream()

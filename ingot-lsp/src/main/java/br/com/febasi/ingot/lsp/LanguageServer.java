@@ -11,6 +11,7 @@ import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.manifest.PackagePath;
 import br.com.febasi.ingot.source.PackageRef;
@@ -243,6 +244,12 @@ public final class LanguageServer {
 
     // Completion
 
+    /** What each kind means, shown next to it in completion (docs/manifest.md#dependency-kinds). */
+    private static final Map<DependencyKind, String> KIND_DETAILS = Map.of(
+            DependencyKind.COMPILE, "default: compiled and run with, inherited by consumers",
+            DependencyKind.COMPILE_ONLY, "provided by the runtime: compiled against, never inherited (Maven provided)",
+            DependencyKind.RUNTIME_ONLY, "run with, never compiled against (Maven runtime)");
+
     private Map<String, Object> completion(Map<String, Object> params) {
         Optional<Target> target = target(params);
         List<Map<String, Object>> items = new ArrayList<>();
@@ -251,6 +258,20 @@ public final class LanguageServer {
         }
         Target t = target.get();
         ManifestText.Dependency dep = t.dependency();
+        ManifestText.Str kind = dep.fields().get("kind");
+        if (kind != null && kind.contains(t.character())) {
+            // ADR-0017: kinds are a fixed set, offered without the network; [dev-dependencies] take none.
+            if (dep.table().equals("dependencies")) {
+                for (DependencyKind k : List.of(DependencyKind.COMPILE, DependencyKind.COMPILE_ONLY, DependencyKind.RUNTIME_ONLY)) {
+                    items.add(obj(
+                            "label", k.key(),
+                            "kind", 20,
+                            "detail", KIND_DETAILS.get(k),
+                            "textEdit", obj("range", range(dep.line(), kind.contentStart(), kind.end()), "newText", k.key())));
+                }
+            }
+            return obj("isIncomplete", false, "items", items);
+        }
         Optional<Map.Entry<String, ManifestText.Str>> req = dep.requirement();
         if (dep.isMaven() || PackagePath.problem(dep.key()) != null || req.isEmpty() || !req.get().getValue().contains(t.character())) {
             return obj("isIncomplete", false, "items", items);

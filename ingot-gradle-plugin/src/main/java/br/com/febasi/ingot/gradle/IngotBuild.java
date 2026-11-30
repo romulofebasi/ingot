@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.gradle;
 
+import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.output.Output;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -46,19 +47,40 @@ final class IngotBuild {
      * @param repository the Maven repository of its compiled output for {@link #BINARY}, empty otherwise
      * @param output the Base64 of the {@link Output} the {@code ingotCompile} task stores for
      *     {@link #PENDING}, empty otherwise
+     * @param kinds {@code <label> <target>} for each entry of {@code dependencies} (a package path)
+     *     or {@code maven} ({@code group:artifact:version}) that is not {@code compile}, with
+     *     {@link DependencyKind#label()} (ADR-0017)
      */
     record Package(String path, String name, String version, String commit, String directory, String java,
-            List<String> dependencies, List<String> maven, List<String> provides, String mode, String repository, String output) {
+            List<String> dependencies, List<String> maven, List<String> provides, String mode, String repository, String output,
+            List<String> kinds) {
         Package {
             dependencies = List.copyOf(dependencies);
             maven = List.copyOf(maven);
             provides = List.copyOf(provides);
+            kinds = List.copyOf(kinds);
+        }
+
+        Package(String path, String name, String version, String commit, String directory, String java,
+                List<String> dependencies, List<String> maven, List<String> provides, String mode, String repository, String output) {
+            this(path, name, version, commit, directory, java, dependencies, maven, provides, mode, repository, output, List.of());
         }
 
         /** A source package in the mode of ING-8, with no compiled output. */
         Package(String path, String name, String version, String commit, String directory, String java,
                 List<String> dependencies, List<String> maven, List<String> provides) {
             this(path, name, version, commit, directory, java, dependencies, maven, provides, SOURCE, "", "");
+        }
+
+        /** The kind of an entry of {@code dependencies} or {@code maven}. */
+        DependencyKind kindOf(String target) {
+            for (String k : kinds) {
+                int space = k.indexOf(' ');
+                if (k.substring(space + 1).equals(target)) {
+                    return DependencyKind.ofLabel(k.substring(0, space)).orElseThrow();
+                }
+            }
+            return DependencyKind.COMPILE;
         }
 
         /** A project of the build ({@link #SOURCE} or {@link #PENDING}), rather than a module of the output cache. */
@@ -177,6 +199,7 @@ final class IngotBuild {
             values.addAll(p.dependencies());
             values.addAll(p.maven());
             values.addAll(p.provides());
+            values.addAll(p.kinds());
             for (String v : values) {
                 if (v.indexOf('\t') >= 0 || v.indexOf('\n') >= 0 || v.contains(LIST)) {
                     throw new IllegalArgumentException("a tab, line break or unit separator is not supported in " + v);
@@ -184,7 +207,7 @@ final class IngotBuild {
             }
             sb.append(String.join("\t", p.path(), p.name(), p.version(), p.commit(), p.directory(), p.java(),
                     String.join(LIST, p.dependencies()), String.join(LIST, p.maven()), String.join(LIST, p.provides()),
-                    p.mode(), p.repository(), p.output())).append('\n');
+                    p.mode(), p.repository(), p.output(), String.join(LIST, p.kinds()))).append('\n');
         }
         for (Member m : members.values()) {
             for (String v : List.of(m.path(), m.directory(), m.projectPath())) {
@@ -212,10 +235,11 @@ final class IngotBuild {
                 members.add(new Member(f[1], f[2], f[3]));
                 continue;
             }
-            if (f.length != 12) {
+            if (f.length != 13) {
                 throw new IllegalArgumentException("malformed build list line: " + line);
             }
-            out.add(new Package(f[0], f[1], f[2], f[3], f[4], f[5], list(f[6]), list(f[7]), list(f[8]), f[9], f[10], f[11]));
+            out.add(new Package(f[0], f[1], f[2], f[3], f[4], f[5], list(f[6]), list(f[7]), list(f[8]), f[9], f[10], f[11],
+                    list(f[12])));
         }
         return new IngotBuild(out, members);
 

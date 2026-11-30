@@ -3,6 +3,7 @@ package br.com.febasi.ingot.gradle;
 import java.io.File;
 import java.io.Serial;
 import java.util.List;
+import br.com.febasi.ingot.manifest.DependencyKind;
 import java.util.Map;
 import org.gradle.api.IsolatedAction;
 import org.gradle.api.Project;
@@ -143,18 +144,19 @@ final class ConfigureProject implements IsolatedAction<Project> {
             t.getOptions().setEncoding("UTF-8");
         });
 
-        // Packages have no api/implementation split: everything a package requires is part of
-        // what its consumers compile against, as in the resolved graph. A package compiled by
-        // Ingot is a module from its repository; the substitution would map it either way.
+        // Packages have no api/implementation split: a compile dependency is part of what its
+        // consumers compile against, as in the resolved graph. The other kinds map to Gradle's
+        // own configurations (ADR-0017). A package compiled by Ingot is a module from its
+        // repository; the substitution would map it either way.
         DependencyHandler deps = project.getDependencies();
         for (String dep : p.dependencies()) {
             IngotBuild.Package d = build.find(dep).orElseThrow();
-            deps.add(JavaPlugin.API_CONFIGURATION_NAME, d.project()
+            deps.add(configuration(p.kindOf(dep)), d.project()
                     ? deps.project(Map.of("path", build.projectPath(dep)))
                     : d.module());
         }
         for (String coordinate : p.maven()) {
-            deps.add(JavaPlugin.API_CONFIGURATION_NAME, coordinate);
+            deps.add(configuration(p.kindOf(coordinate)), coordinate);
         }
 
         if (IngotBuild.PENDING.equals(p.mode())) {
@@ -167,6 +169,19 @@ final class ConfigureProject implements IsolatedAction<Project> {
             });
             project.getTasks().named(JavaPlugin.COMPILE_JAVA_TASK_NAME, t -> t.finalizedBy(store));
         }
+    }
+
+    /**
+     * The configuration of a synthesized project that a dependency of this kind goes to:
+     * {@code api} for compile, {@code compileOnly} for compile-only and optional (neither reaches
+     * consumers), {@code runtimeOnly} for runtime-only.
+     */
+    static String configuration(DependencyKind kind) {
+        return switch (kind) {
+            case COMPILE -> JavaPlugin.API_CONFIGURATION_NAME;
+            case COMPILE_ONLY, OPTIONAL -> JavaPlugin.COMPILE_ONLY_CONFIGURATION_NAME;
+            case RUNTIME_ONLY -> JavaPlugin.RUNTIME_ONLY_CONFIGURATION_NAME;
+        };
     }
 
     private static String abbreviate(String commit) {

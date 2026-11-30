@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.output;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.manifest.DependencyKind;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -30,14 +31,37 @@ import java.util.Map;
  * @param compiler the JDK identity that entered the key ({@code JavaCompilation.compilerId}),
  *     so the key can be computed again from the record (ING-33); empty in records written
  *     before Ingot 0.6
+ * @param kinds {@code <label> <group:artifact:version>} for each entry of {@code dependencies}
+ *     whose kind is not {@code compile} ({@link DependencyKind#label()}, ADR-0017), so the
+ *     metadata gives it its scope and variants; empty when every dependency is compile
  */
 public record Output(String key, String path, String version, String commit, String group, String name, String release,
-        Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven, String compiler) {
+        Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven, String compiler,
+        List<String> kinds) {
     public Output {
         dependencies = List.copyOf(dependencies);
         closure = List.copyOf(closure);
         trees = List.copyOf(trees);
         maven = List.copyOf(maven);
+        kinds = List.copyOf(kinds);
+    }
+
+    /** An output whose dependencies are all {@code compile}. */
+    public Output(String key, String path, String version, String commit, String group, String name, String release,
+            Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven, String compiler) {
+        this(key, path, version, commit, group, name, release, sources, dependencies, closure, trees, maven, compiler, List.of());
+    }
+
+    /** The kind of the dependency {@code group:artifact:version} of {@link #dependencies}. */
+    public DependencyKind kindOf(String dependency) {
+        for (String k : kinds) {
+            int space = k.indexOf(' ');
+            if (k.substring(space + 1).equals(dependency)) {
+                return DependencyKind.ofLabel(k.substring(0, space)).orElseThrow(
+                        () -> new IngotException("unknown dependency kind in " + SCHEMA + ": " + k));
+            }
+        }
+        return DependencyKind.COMPILE;
     }
 
     /**
@@ -91,6 +115,7 @@ public record Output(String key, String path, String version, String commit, Str
         closure.forEach(v -> line(sb, "closure", v));
         trees.forEach(v -> line(sb, "tree", v));
         maven.forEach(v -> line(sb, "maven", v));
+        kinds.forEach(v -> line(sb, "kind", v));
         return sb.toString();
     }
 
@@ -105,7 +130,7 @@ public record Output(String key, String path, String version, String commit, Str
     public static Output decode(String text) {
         Map<String, String> single = new LinkedHashMap<>();
         Map<String, List<String>> lists = new LinkedHashMap<>();
-        for (String f : List.of("dependency", "closure", "tree", "maven")) {
+        for (String f : List.of("dependency", "closure", "tree", "maven", "kind")) {
             lists.put(f, new ArrayList<>());
         }
         for (String line : text.split("\n")) {
@@ -126,7 +151,7 @@ public record Output(String key, String path, String version, String commit, Str
         }
         return new Output(field(single, "key"), field(single, "path"), field(single, "version"), field(single, "commit"),
                 field(single, "group"), field(single, "name"), field(single, "release"), Path.of(field(single, "sources")),
-                lists.get("dependency"), lists.get("closure"), lists.get("tree"), lists.get("maven"), single.getOrDefault("compiler", ""));
+                lists.get("dependency"), lists.get("closure"), lists.get("tree"), lists.get("maven"), single.getOrDefault("compiler", ""), lists.get("kind"));
     }
 
     private static String field(Map<String, String> fields, String name) {

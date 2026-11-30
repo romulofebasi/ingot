@@ -175,7 +175,10 @@ How the model maps to the files:
 - **Scopes follow the graph.** A package that only `[dev-dependencies]` reach is marked
   for tests (the `test` attribute in Eclipse, scope `TEST` in IntelliJ), and so is a Maven
   artifact that only tests use. IntelliJ module dependencies follow each package's own
-  `dependencies` and are exported, so a dependency's API types reach its consumers.
+  `dependencies` and are exported, so a dependency's API types reach its consumers. Dependency
+  [kinds](manifest.md#dependency-kinds) are not mapped yet: a compile-only, runtime-only or
+  optional dependency of a package is listed like a compile one, so the editor may accept a
+  reference that `ingot build`, Gradle or Maven reject.
 - **`provides` is honored.** A Maven entry with `providedBy` set is never listed as a
   library; the providing package is used instead.
 - **Maven artifacts are passed through, not resolved.** Ingot does not download Maven
@@ -255,7 +258,7 @@ attached to every TOML file next to Taplo.
 
 | Capability | What it does | Network |
 | :-- | :-- | :-- |
-| Completion | Inside a version string (`"1.4.0"`, `{ version = "..." }`) lists the semver tags of that repository, newest first; inside `{ tag = "..." }` lists the tag names. Tags that are not versions are left out. | Yes: `git ls-remote` (for a repository with no mirror yet, the fetch that creates it), only when completion is requested, cached for 5 minutes per URL; the listing is kept as the freshness record |
+| Completion | Inside a version string (`"1.4.0"`, `{ version = "..." }`) lists the semver tags of that repository, newest first; inside `{ tag = "..." }` lists the tag names. Tags that are not versions are left out. Inside `kind = "..."` of `[dependencies]` lists `compile`, `compile-only` and `runtime-only` ([dependency kinds](manifest.md#dependency-kinds)), without the network. | Yes: `git ls-remote` (for a repository with no mirror yet, the fetch that creates it), only when completion is requested, cached for 5 minutes per URL; the listing is kept as the freshness record |
 | Hover | On a dependency: the locked version and tag, the full commit, the source URL, and who requires it (this manifest and every locked package that depends on it) | No: reads `ingot.lock` |
 | Diagnostics | TOML syntax and manifest errors at the position the core parser reports; every invalid package path; no `ingot.lock` yet; lock out of date, on the dependency that changed; two majors of one package in the graph, when the git cache already holds the graph | No: the buffer, `ingot.lock` and the git cache |
 | Diagnostics: freshness | Newer releases on the requirement string (information, `update-available`: the newest compatible release and the newest major); a locked tag that named another commit at the last host read (warning, `tag-moved`). See [freshness](freshness.md#language-server) | No: the [freshness records](freshness.md#the-freshness-record) of the last host read by any command, completion included |

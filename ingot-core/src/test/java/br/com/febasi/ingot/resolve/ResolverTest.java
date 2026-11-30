@@ -129,6 +129,38 @@ class ResolverTest {
     }
 
     @Test
+    void requirementsThroughNonTransitiveEdgesTakePartInSelection() {
+        // ADR-0017: a is compiled in this build, so what it compiles against is resolved, whatever
+        // the kind. a's compile-only c 1.3.0 raises the root's c 1.1.0, and d, reached only
+        // through a's optional edge, is in the build list too: one version per package per build.
+        Universe u = new Universe(false)
+                .add(A, "1.0.0", "\"" + C + "\" = { version = \"1.3.0\", kind = \"compile-only\" }",
+                        "\"" + D + "\" = { version = \"1.2.0\", optional = true }",
+                        "\"" + B + "\" = { version = \"1.0.0\", kind = \"runtime-only\" }")
+                .add(B, "1.0.0")
+                .add(C, "1.1.0").add(C, "1.3.0").add(C, "1.9.0")
+                .add(D, "1.2.0");
+        Manifest root = Universe.manifest("app", "\"" + A + "\" = \"1.0.0\"", "\"" + C + "\" = \"1.1.0\"");
+        Resolution r = new Resolver(u).resolve(root);
+        assertEquals(Map.of(A, "1.0.0", B, "1.0.0", C, "1.3.0", D, "1.2.0"), versions(r));
+        assertEquals(List.of(B, C, D), r.find(A).orElseThrow().dependencies(), "every edge of a, whatever its kind");
+    }
+
+    @Test
+    void kindsNeverChangeTheBuildList() {
+        Universe plain = new Universe(false)
+                .add(A, "1.0.0", "\"" + C + "\" = \"1.3.0\"")
+                .add(C, "1.1.0").add(C, "1.3.0");
+        Universe kinds = new Universe(false)
+                .add(A, "1.0.0", "\"" + C + "\" = { version = \"1.3.0\", kind = \"compile-only\" }")
+                .add(C, "1.1.0").add(C, "1.3.0");
+        Manifest root = Universe.manifest("app", "\"" + A + "\" = \"1.0.0\"", "\"" + C + "\" = \"1.1.0\"");
+        Manifest rootKinds = Universe.manifest("app", "\"" + A + "\" = { version = \"1.0.0\", kind = \"runtime-only\" }",
+                "\"" + C + "\" = { version = \"1.1.0\", optional = true }");
+        assertEquals(versions(new Resolver(plain).resolve(root)), versions(new Resolver(kinds).resolve(rootKinds)));
+    }
+
+    @Test
     void twoMajorsFailWithBothPaths() {
         Universe u = new Universe(false)
                 .add(A, "1.0.0", "\"" + C + "\" = \"1.0.0\"")
