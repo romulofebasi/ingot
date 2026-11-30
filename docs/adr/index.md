@@ -31,6 +31,7 @@
 | [ADR-0016](./0016-subdirectory-packages-and-workspaces.md) | Packages in repository subdirectories and workspaces | Accepted | 2026-11-30 |
 | [ADR-0017](./0017-dependency-kinds.md) | Dependency kinds: compile-only, runtime-only and optional | Accepted | 2026-11-30 |
 | [ADR-0018](./0018-maven-artifacts-in-standalone-mode.md) | Maven artifacts in standalone mode: Maven Resolver in its own module, pinned by SHA-256 | Accepted | 2026-11-30 |
+| [ADR-0019](./0019-license-ownership-and-open-source-governance.md) | Apache 2.0, owned by Febasi, with DCO contributions and a trademark policy | Accepted | 2026-11-30 |
 
 
 ## Conventions

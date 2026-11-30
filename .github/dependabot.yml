@@ -1,0 +1,18 @@
+# Dependency and action updates. Dependabot branches need no grandfathering
+# (febasi-standards GITFLOW) and are exempt from the DCO check.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]

@@ -1,0 +1,14 @@
+# Review assignments. Maintainers and areas are listed in GOVERNANCE.md.
+# A pull request needs the approval of an owner of every file it changes.
+
+*                       @romulofebasi
+
+# Security-sensitive areas: the lock, bundles, caches, credentials and CI.
+/ingot-core/src/main/java/br/com/febasi/ingot/lock/       @romulofebasi
+/ingot-core/src/main/java/br/com/febasi/ingot/bundle/     @romulofebasi
+/.github/                                                 @romulofebasi
+/SECURITY.md                                              @romulofebasi
+/GOVERNANCE.md                                            @romulofebasi
+/TRADEMARKS.md                                            @romulofebasi
+/LICENSE                                                  @romulofebasi
+/NOTICE                                                   @romulofebasi

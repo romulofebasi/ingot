@@ -7,7 +7,8 @@ Task prefix: `ING`. Standards: <https://github.com/romulofebasi/febasi-standards
 
 - Follow the [writing rule](https://github.com/romulofebasi/febasi-standards/blob/main/CONVENTIONS.md#0-writing-rule-applies-everywhere):
   documentation, comments, issues and PRs in English, no emojis, no em dashes.
-- Branches `type/ING-N/description`; commits `type(ING-N): subject` with a `Refs: ING-N (#N)` footer.
+- Branches `type/ING-N/description`; commits `type(ING-N): subject` with a `Refs: ING-N (#N)` footer,
+  signed off with `git commit -s` (DCO, checked on every pull request).
   No co-authorship trailers or tool attribution.
 - `ingot-core` depends on the JDK only (ADR-0005). Test dependencies are fine. Do not add a
   runtime library to the core.
