@@ -32,6 +32,8 @@ Amended 2026-11-29 (ING-14): the bundle source of ING-14 needs only the JDK and 
 
 Amended 2026-11-30 (ING-31): the store needs only `java.nio.file` and the content digest, and its one consumer is the git source, which is in the core. A separate `ingot-store` module would be a dependency of the core with no boundary to protect: it adds no third-party library, and the bridges would load one more jar. It lives in `ingot-core` (`br.com.febasi.ingot.store`). It moves to `ingot-store` when a consumer outside the core needs it on its own, such as the output cache of ING-32 if that lands in `ingot-build`.
 
+Amended 2026-11-30 (ING-32): neither `ingot-build` nor `ingot-store` is created yet. The compile recipe and the output cache of binary mode need only the JDK (`javax.tools` is the `java.compiler` module), and `ingot store prune`, in the core, must know the output cache's entries, so a separate module would be a dependency of the core with no boundary to protect. They live in `ingot-core` (`br.com.febasi.ingot.output`); the store has no consumer outside the core, since the output cache does not use its entries. `ingot-build` is created when its javac worker or test launcher (ING-16) needs code that is not JDK-only or a process of its own.
+
 Rules: the core keeps no runtime dependency outside the JDK (ADR-0005); a module with third-party dependencies is never required by the core; bridges depend on the core API or on `ingot.model/1`.
 
 ## Consequences

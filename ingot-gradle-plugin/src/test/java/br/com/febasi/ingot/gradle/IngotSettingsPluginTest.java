@@ -27,7 +27,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Functional tests: real git repositories built with {@link GitFixture}, and a consumer
- * build run by Gradle TestKit with the configuration cache enabled on every run.
+ * build run by Gradle TestKit with the configuration cache enabled on every run, in source
+ * mode, chosen with the {@code ingot.mode} Gradle property.
  */
 class IngotSettingsPluginTest {
     private static final String DECIMAL = "example.com/acme/decimal";
@@ -140,6 +141,8 @@ class IngotSettingsPluginTest {
         // A deprecation in the plugin fails the build, so it is caught before Gradle removes the API.
         all.add("--warning-mode=fail");
         all.add("-Pingot.home=" + home);
+        // This suite covers source mode (ING-8); binary mode, the default, is BinaryModeTest.
+        all.add("-Pingot.mode=source");
         return GradleRunner.create()
                 .withProjectDir(app.toFile())
                 .withPluginClasspath()

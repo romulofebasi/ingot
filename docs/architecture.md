@@ -74,6 +74,7 @@ flowchart LR
         model[model<br/>ingot.model/1]
         bundle[bundle<br/>vendored trees, provenance]
         store[store<br/>content-addressed files]
+        build[build<br/>compile recipe, output cache]
     end
     cli[ingot-cli] --> core
     gradle[ingot-gradle-plugin] --> core
@@ -89,13 +90,14 @@ flowchart LR
     bundle -.implements.-> source
     bundle --> hash
     gitsrc --> store
+    build --> resolve
 ```
 
 | Module | Responsibility | Depends on |
 | :-- | :-- | :-- |
-| `ingot-core` | Manifest, versions, resolution, git source, lockfile, content hash, model, store | JDK 25 only |
+| `ingot-core` | Manifest, versions, resolution, git source, lockfile, content hash, model, store, compiled outputs | JDK 25 only |
 | `ingot-cli` | Command-line entry point and output formatting | `ingot-core` |
-| `ingot-gradle-plugin` | Settings plugin that turns packages into source projects | `ingot-core`, Gradle API |
+| `ingot-gradle-plugin` | Settings plugin that consumes packages as compiled jars (binary mode) or source projects | `ingot-core`, Gradle API |
 | `ingot-maven-extension` | Core extension that adds packages as reactor modules, with a workspace reader | `ingot-core` (bundled in its jar), Maven API (provided) |
 | `ingot-lsp` | Language server for `ingot.toml` (`ingot lsp`), with JSON-RPC on the JDK | `ingot-core` |
 | `ingot-bench` | JMH microbenchmarks and git graph scenarios ([benchmarks.md](benchmarks.md)) | `ingot-core`, JMH |
@@ -104,6 +106,9 @@ flowchart LR
 The content-addressed store (`br.com.febasi.ingot.store`, [store.md](store.md)) is part of it:
 it needs only `java.nio.file`, and ADR-0013 (amended) keeps it in the core until a consumer
 outside the core needs it on its own.
+So is the compile recipe and output cache of binary mode (`br.com.febasi.ingot.output`,
+[gradle-plugin.md](gradle-plugin.md#binary-mode)): it compiles with `javax.tools`, part of the
+JDK, and `ingot store prune` in the core must know its entries (ADR-0013, amended by ING-32).
 It is loaded inside Gradle and Maven class loaders, where a second copy of a TOML or
 JSON library would conflict with the host's.
 
@@ -212,7 +217,9 @@ $INGOT_HOME (default ~/.ingot)
 │   └── <key>                        verification record of one tree (path, commit, hash)
 ├── projects/
 │   └── <key>                        a project that uses this home, for `ingot store prune`
-└── build/                           compiled outputs, content-addressed (v0.7.0)
+└── build/
+    ├── <sha256 of the compile inputs>/   one compiled package: jar, sources jar, POM, module metadata
+    └── tmp/                         outputs being written
 ```
 
 Trees are extracted from the mirror into the content-addressed store
@@ -224,8 +231,10 @@ across versions of a package (most files do not change between releases) and acr
 packages; it does not make extraction faster. `ingot store prune` removes the trees and
 entries no lock on the machine references; the projects that use a home register themselves
 in `projects/` when they lock or fetch.
-Compiled outputs per (commit, JDK, flags), planned in ING-32 under `build/`, are the next
-consumer of the store.
+Compiled outputs of binary mode (ING-32) live in `build/`, one directory per compile key:
+the JDK, the options and the commits and content hashes of the package and everything it
+compiles against ([store.md](store.md#compiled-outputs)). They are written once per machine,
+renamed into place like store entries, and pruned with the trees they were compiled from.
 
 Mirrors make repeated resolution offline-capable: with a mirror in place, `ls-remote` is
 attempted first and a network failure falls back to the mirror's tags with a warning. Every

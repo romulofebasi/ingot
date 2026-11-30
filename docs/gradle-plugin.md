@@ -1,11 +1,13 @@
 # Gradle settings plugin
 
 The `br.com.febasi.ingot` settings plugin is the Gradle bridge of
-[ADR-0001](adr/0001-dependency-layer-bridge-first.md), in the source mode of
-[ADR-0009](adr/0009-usage-modes.md). It reads `ingot.toml` next to `settings.gradle.kts`,
-locks and fetches through `ingot-core`, and includes every git package of the build list
-as a `java-library` project. IDEs that import Gradle see each dependency as a module with
-real sources.
+[ADR-0001](adr/0001-dependency-layer-bridge-first.md), in the bridge and hybrid modes of
+[ADR-0009](adr/0009-usage-modes.md). It reads `ingot.toml` next to `settings.gradle.kts` and
+locks and fetches through `ingot-core`. In [binary mode](#binary-mode), the default, every git
+package of the build list is compiled once per machine and consumed as a jar with its
+sources jar; in [source mode](#source-mode) a package is a `java-library` project of the
+build. IDEs that import Gradle see a binary package as a library with attached sources and a
+source package as a module with real sources.
 
 ## Requirements
 
@@ -71,8 +73,9 @@ dependencies {
 ```
 
 `ingot` is an extension the plugin adds to every project. `ingot("<path>")` returns a
-dependency on the synthesized project of that package. Kotlin calls it through the
-`invoke` operator, Groovy through `call`, so the Groovy DSL reads the same:
+dependency on that package: its compiled module with the selected version in binary mode
+(`github.com.acme:money-java:1.4.2`), its synthesized project in source mode. Kotlin calls it
+through the `invoke` operator, Groovy through `call`, so the Groovy DSL reads the same:
 
 ```groovy
 dependencies {
@@ -88,7 +91,7 @@ The extension also offers:
 | Member | Returns |
 | :-- | :-- |
 | `ingot.dependency("<path>")` | The same dependency as `ingot("<path>")` |
-| `ingot.projectPath("<path>")` | The Gradle project path, such as `:ingot:money-java` |
+| `ingot.projectPath("<path>")` | The Gradle project path, such as `:ingot:money-java`; fails for a package in binary mode, which has no project |
 | `ingot.coordinate("<path>")` | The module coordinate, such as `github.com.acme:money-java` |
 | `ingot.packages` | Every package path of the build list, sorted |
 
@@ -97,24 +100,28 @@ The extension also offers:
 Each package also has a module coordinate: the last path segment is the name and the rest,
 with `/` replaced by `.`, is the group. `github.com/acme/money-java` is
 `github.com.acme:money-java`. In every configuration of every project, a dependency on that
-coordinate, with any version, is substituted by the synthesized project:
+coordinate, with any version, is substituted by the package as the build consumes it: the
+compiled module with the selected version in binary mode, the synthesized project in source
+mode:
 
 ```kotlin
 dependencies {
-    implementation("github.com.acme:money-java:1.4.0")   // resolved to :ingot:money-java
+    implementation("github.com.acme:money-java:1.4.0")   // resolved to the selected 1.4.2
 }
 ```
 
 Prefer `ingot(...)`; the substitution exists so that coordinates written elsewhere, for
-example by a convention plugin, still land on the source project.
+example by a convention plugin or the metadata of a compiled package, land on the package
+whichever mode it is in. It is what makes the two modes interchangeable per package.
 
 ### Maven dependencies of packages
 
-A package's `maven:` dependencies are added to its project unchanged, as `api`
-dependencies, so its consumers get them transitively. Gradle resolves them with its own
-repositories, mirrors and version conflict rules. A synthesized project has no build
-script, so declare the repositories once in `settings.gradle.kts`, where every project of
-the build uses them:
+A package's `maven:` dependencies reach its consumers transitively: in binary mode they are
+listed in the POM and Gradle module metadata of the compiled package, in source mode they
+are added to its project unchanged, as `api` dependencies. Either way Gradle resolves them
+with its own repositories, mirrors and version conflict rules; Ingot never downloads a Maven
+artifact. A synthesized project has no build script, so declare the repositories once in
+`settings.gradle.kts`, where every project of the build uses them:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -134,7 +141,7 @@ A package that lists a Maven coordinate in `provides` (see
 [manifest.md](manifest.md#package)) replaces that artifact in every configuration of every
 project, synthesized ones included. A dependency on the coordinate, with any version,
 whether you wrote it, a convention plugin did or another package declared it, resolves to
-the package's project:
+the package (its compiled module in binary mode, its project in source mode):
 
 ```toml
 # ingot.toml of github.com/acme/money-fork
@@ -145,7 +152,7 @@ provides = ["maven:com.acme:money"]
 
 ```kotlin
 dependencies {
-    implementation("com.acme:money:2.3.0")   // resolved to :ingot:money-fork
+    implementation("com.acme:money:2.3.0")   // resolved to github.com.acme:money-fork:1.0.0
 }
 ```
 
@@ -159,7 +166,105 @@ The build fails, naming the packages involved, when:
 - a package provides a coordinate it also lists in its own `[dependencies]`;
 - a package provides the module coordinate of another package of the build list.
 
-## Layout
+A package that depends on a provided coordinate compiles against the fork in binary mode
+too: the fork is part of what it is compiled against, and no Maven repository is involved.
+
+## Modes
+
+```kotlin
+// settings.gradle.kts, after the plugins block
+ingot {
+    mode = "binary"                        // the default; "source" builds every package from source
+    source("github.com/acme/money-java")   // this package from source, the others binary
+}
+```
+
+The Gradle property `ingot.mode` sets the default of `mode`, for example
+`./gradlew build -Pingot.mode=source` for one build. A path given to `source(...)` must be in
+the build list. ADR-0009 makes binary mode the bridge default; source mode stays for working
+on a dependency.
+
+### Binary mode
+
+Each package version is compiled once per machine into the output cache under
+`$INGOT_HOME/build` ([store.md](store.md#compiled-outputs)) and the build consumes the jar.
+A second project with the same dependency does not compile it again; nothing of the package
+is built under the project's `build/` directory, and no `:ingot:<name>` project exists for it.
+
+**When packages are compiled.** During configuration, in the plugin's value source, when the
+output is missing. Ingot compiles with `javax.tools` in the Gradle daemon, in the thread that
+evaluates the value source, so the files `javac` reads are not configuration cache inputs. An
+IDE sync therefore sees jars at its first import. A build whose outputs are all present only
+checks one directory per package; the configuration cache is reused as before, and a pruned
+output is compiled again by the next build without invalidating it.
+
+**What is compiled.** The package's `src/main/java` against the jars of the packages it
+requires, transitively, with `javac --release <java> -g -proc:none -encoding UTF-8`, where
+`<java>` is the package's `java` key (default 25), as in source mode. Annotation processors
+do not run, as in source mode, where a package's processor path is empty. `src/main/resources`
+goes into the jar. Jars have sorted entries and a fixed time, so the same inputs on the same
+JDK give the same bytes. Tests of a package are not compiled.
+
+**The key.** An output is identified by the SHA-256 of: the version of Ingot's compile
+recipe; the vendor and version of the JDK that compiles (the daemon's); the options and the
+release; the package's path, version, commit and content hash; the same for every package it
+compiles against, transitively; and the Maven artifacts of that closure. A package compiled
+against another version of one of its dependencies, or by another JDK, is another output. So:
+
+- Two projects that select the same versions share every output. A project that selects
+  `decimal-java 0.9.1` where another selects `0.9.0` gets its own `money-java` output, even
+  when the two `decimal-java` releases differ only in a README.
+- Two projects whose daemons run different JDKs (25.0.1 and 25.0.5, or two vendors) compile
+  separately and keep both outputs: `javac` output is not guaranteed identical across JDK
+  builds, and a key that ignored the JDK would break "same inputs, same bytes". Upgrading the
+  JDK compiles every package once more. Pin the daemon JDK (see Requirements) to share.
+- The consumer's Java toolchain plays no part. The module metadata of an output declares
+  `org.gradle.jvm.version` = the package's release, as `java-library` does in source mode, so
+  a consumer whose toolchain is older than a package's release fails Gradle's variant
+  selection in both modes instead of failing at run time.
+
+**How it is exposed.** Each output is a small Maven repository with the jar, a sources jar,
+a POM and Gradle module metadata. The plugin adds one file repository per package to
+`dependencyResolutionManagement`, as exclusive content for that module, so the module is
+looked up nowhere else and the repository serves nothing else. A project that declares its own
+`repositories { }` ignores the settings repositories under Gradle's default
+`PREFER_PROJECT` mode; the plugin adds the same repositories to such a project. The metadata
+lists the package's dependencies: other packages by module coordinate and the version
+selected in this build, and its `maven:` artifacts as declared. Gradle resolves the latter
+from your repositories with correct transitive metadata, exactly as in source mode.
+
+**Packages that need Maven artifacts to compile.** Ingot does not resolve Maven artifacts
+(ADR-0009 rule 3), so a package whose closure has a `maven:` dependency that no package
+`provides` cannot be compiled during configuration. The first build that needs it (and every
+package that depends on it) builds it as a source project, and its `ingotCompile` task, which
+runs after `compileJava`, compiles it again with Ingot's recipe against the class path Gradle
+resolved and stores the output. The next build of any project consumes the jar. The key uses
+the declared Maven coordinates, so a package compiled by a project whose platform or
+constraints raised an artifact's version is shared with projects that did not; that is the
+usual contract of a published library, compiled against its declared versions.
+
+**Errors.** A package that does not compile fails the build during configuration with
+`javac`'s errors, the file and line inside the package, and the JDK used. Nothing is
+cached for it. To see the errors in the IDE, build that package from source with
+`ingot { source("<path>") }`.
+
+**Concurrency.** Two builds that compile the same output at once, in one or two projects,
+each write it to `$INGOT_HOME/build/tmp/` and rename it into place; the second rename finds
+the entry published and drops its copy. Both wrote the same bytes.
+
+**Integrity.** `-Pingot.verify=true` also checks every output's jars against the SHA-256 in
+its record; one that differs is removed with a warning and compiled again.
+
+### Source mode
+
+A package in source mode is a `java-library` project of the build, compiled by Gradle in
+every project that uses it, the behavior of ING-8 (layout below). Use it to work on a
+dependency: set breakpoints, read it as a module, or see its compile errors in the IDE. The
+cached tree is still read-only. Packages compiled in binary mode that depend on a source
+package are compiled by Ingot from the same commit, and the substitution hands them the
+source project at run time.
+
+## Source mode layout
 
 For a build list with `github.com/acme/money-java` and `github.com/acme/decimal-java`:
 
@@ -182,7 +287,8 @@ For a build list with `github.com/acme/money-java` and `github.com/acme/decimal-
 - `javac --release` is the package's `java` key (default 25).
 - Dependencies between packages come from the resolution graph and are `api`
   dependencies, because a package has no api and implementation split: a consumer that
-  depends on `money-java` also compiles against `decimal-java`. `maven:` dependencies of a
+  depends on `money-java` also compiles against `decimal-java`. A dependency compiled in
+  binary mode is a module dependency on its coordinate and selected version. `maven:` dependencies of a
   package are passed to Gradle unchanged, also as `api` (see
   [Maven dependencies of packages](#maven-dependencies-of-packages)).
 - A build script a package ships (`build.gradle.kts`, `build.gradle`) is never evaluated.
@@ -191,7 +297,7 @@ For a build list with `github.com/acme/money-java` and `github.com/acme/decimal-
   package directory is still read by Gradle as project properties of that project.
 - `INGOT_HOME` selects the cache (default `~/.ingot`). The Gradle property `ingot.home`
   overrides it for one build.
-- The plugin resolves, fetches and materializes sequentially and ignores `INGOT_JOBS`. The
+- The plugin resolves, fetches, materializes and, in binary mode, compiles sequentially and ignores `INGOT_JOBS`. The
   configuration cache leaves untracked only the file system access of the thread that
   evaluates the plugin's value source; work on other threads would turn every mirror check
   and every hashed source file into a configuration input. The warm path makes no network
@@ -240,12 +346,16 @@ built, and it is reported by the next build that asks the hosts. Force that with
 `-Pingot.refresh=true`, the equivalent of `ingot lock --refresh`; CI that restores
 `INGOT_HOME` from a cache should run it on a schedule, and pass `-Pingot.verify=true`
 (the equivalent of `--verify`) so every cached tree is hashed again instead of trusting
-its record.
+its record. In binary mode the value source also checks one output directory per package,
+so a pruned output is compiled again on the next build while the cached configuration is
+still reused: its result, the repository paths, does not change.
 
 ## Manual check: IntelliJ IDEA import
 
-The functional tests cover Gradle; IDE import is checked by hand before a release. An IDE
-import is a Gradle build, so it resolves, verifies and fetches exactly like `./gradlew`.
+The functional tests cover Gradle, including the artifact resolution query IntelliJ uses to
+download sources (`BinaryModeTest.theSourcesJarIsAttachedForIdes`); the IDE itself is
+checked by hand before a release. An IDE import is a Gradle build, so it resolves, verifies,
+fetches and, in binary mode, compiles exactly like `./gradlew`.
 
 1. Create a consumer: a `settings.gradle.kts` with the plugin (see Getting the plugin), an
    `ingot.toml` with at least one package that has a transitive dependency, a
@@ -254,14 +364,35 @@ import is a Gradle build, so it resolves, verifies and fetches exactly like `./g
 2. In IntelliJ IDEA, File, Open, select the consumer's `settings.gradle.kts`, Open as
    Project. Check Settings, Build, Execution, Deployment, Build Tools, Gradle: Gradle JVM is
    25 or newer (the daemon JVM criteria select it), Build and run using Gradle.
-3. Gradle tool window: the project tree shows `ingot` with one child per package
-   (`:ingot:money-java`, ...).
-4. Project tool window: each package is a module whose content root is the directory under
-   `~/.ingot/src/` and whose `src/main/java` is a source root.
-5. In `Main`, Go to Declaration on a package class lands in the `.java` file of that
-   directory, not in a decompiled class. The editor marks the file read-only.
-6. Set a breakpoint inside the package method, Debug `Main`: execution stops there.
-7. Add a new package to `ingot.toml`, reload the Gradle project: the new module appears
-   and `ingot.lock` gains its entry.
 
-Record the IntelliJ version and the result in the release pull request.
+Binary mode (the default):
+
+3. Gradle tool window: no `ingot` project. Project tool window, External Libraries: one
+   library per package, such as `Gradle: github.com.acme:money-java:1.4.2`, whose class root
+   is the jar under `~/.ingot/build/<key>/repo/` and whose sources root is the
+   `-sources.jar` next to it (Project Structure, Libraries, or the library's context menu).
+4. In `Main`, Go to Declaration on a package class lands in the `.java` file of the sources
+   jar, not in a decompiled class: the editor shows no "Decompiled .class file" banner and
+   no "Download Sources" or "Choose Sources" prompt.
+5. Set a breakpoint inside the package method in that file, Debug `Main`: execution stops
+   there, and the variables view shows local variables (the jar is compiled with `-g`).
+6. Add `ingot { source("<that package>") }` to `settings.gradle.kts` and reload the Gradle
+   project: the package becomes the module `:ingot:<name>` (the source mode steps below
+   apply), the other packages stay libraries. Remove it and reload: it is a library again.
+
+Source mode (`ingot { mode = "source" }`, or a package listed in `source(...)`):
+
+7. Gradle tool window: the project tree shows `ingot` with one child per source package
+   (`:ingot:money-java`, ...).
+8. Project tool window: each such package is a module whose content root is the directory
+   under `~/.ingot/src/` and whose `src/main/java` is a source root.
+9. In `Main`, Go to Declaration on a package class lands in the `.java` file of that
+   directory. The editor marks the file read-only.
+10. Set a breakpoint inside the package method, Debug `Main`: execution stops there.
+
+Both modes:
+
+11. Add a new package to `ingot.toml`, reload the Gradle project: the new library (binary)
+    or module (source) appears and `ingot.lock` gains its entry.
+
+Record the IntelliJ version, the mode and the result in the release pull request.

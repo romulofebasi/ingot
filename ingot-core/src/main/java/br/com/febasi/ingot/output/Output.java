@@ -1,0 +1,136 @@
+package br.com.febasi.ingot.output;
+
+import br.com.febasi.ingot.IngotException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * One package as binary mode compiles it (ING-32, docs/gradle-plugin.md#binary-mode): the key
+ * of its entry in the output cache and everything the compile and the Maven metadata need.
+ *
+ * <p>It is written as text into its entry ({@value OutputCache#RECORD}), where prune reads the
+ * trees it was compiled from, and it travels to a Gradle task in the same form.
+ *
+ * @param key the hex SHA-256 of the compile inputs ({@link OutputCache#plan}), the entry's name
+ * @param group the module coordinate's group ({@link #coordinate})
+ * @param name the module coordinate's name
+ * @param release the {@code javac --release} value, the package's {@code java} key
+ * @param sources the package's source tree
+ * @param dependencies {@code group:artifact:version} of what the package requires directly, for
+ *     the Maven metadata: other packages by their module coordinate and selected version, and
+ *     the Maven artifacts it passes through
+ * @param closure the package paths it compiles against, transitively, sorted
+ * @param trees the tree names ({@code GitSource.treeName}) of the package and its closure
+ * @param maven the Maven artifacts ({@code group:artifact:version}) of the package and its
+ *     closure that no package provides, sorted: an output with any is compiled by the host
+ *     build, which resolves them ({@link OutputCache#store})
+ */
+public record Output(String key, String path, String version, String commit, String group, String name, String release,
+        Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven) {
+    public Output {
+        dependencies = List.copyOf(dependencies);
+        closure = List.copyOf(closure);
+        trees = List.copyOf(trees);
+        maven = List.copyOf(maven);
+    }
+
+    /**
+     * The module coordinate ({@code group:name}) that stands for a package path: the last
+     * segment is the name and the rest, with {@code /} turned into {@code .}, is the group.
+     * {@code github.com/acme/money-java} is {@code github.com.acme:money-java}.
+     */
+    public static String coordinate(String path) {
+        int slash = path.lastIndexOf('/');
+        return path.substring(0, slash).replace('/', '.') + ":" + path.substring(slash + 1);
+    }
+
+    /** Whether Ingot compiles it alone: nothing in its closure comes from a Maven repository. */
+    public boolean selfContained() {
+        return maven.isEmpty();
+    }
+
+    /** {@code group:name:version}. */
+    public String module() {
+        return group + ":" + name + ":" + version;
+    }
+
+    /** The jar's path inside the entry's Maven repository. */
+    String jar() {
+        return file("");
+    }
+
+    /** {@code repo/<group as path>/<name>/<version>/<name>-<version><suffix>} inside the entry. */
+    String file(String suffix) {
+        return OutputCache.REPOSITORY + "/" + group.replace('.', '/') + "/" + name + "/" + version + "/" + name + "-" + version
+                + (suffix.isEmpty() ? ".jar" : suffix);
+    }
+
+    /** One {@code field value} line per value; lists repeat their field. */
+    public String encode() {
+        StringBuilder sb = new StringBuilder("schema ").append(SCHEMA).append('\n');
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("key", key);
+        fields.put("path", path);
+        fields.put("version", version);
+        fields.put("commit", commit);
+        fields.put("group", group);
+        fields.put("name", name);
+        fields.put("release", release);
+        fields.put("sources", sources.toString());
+        fields.forEach((f, v) -> line(sb, f, v));
+        dependencies.forEach(v -> line(sb, "dependency", v));
+        closure.forEach(v -> line(sb, "closure", v));
+        trees.forEach(v -> line(sb, "tree", v));
+        maven.forEach(v -> line(sb, "maven", v));
+        return sb.toString();
+    }
+
+    private static void line(StringBuilder sb, String field, String value) {
+        if (value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException("a line break is not supported in " + field + " " + value);
+        }
+        sb.append(field).append(' ').append(value).append('\n');
+    }
+
+    /** Reads {@link #encode()}. */
+    public static Output decode(String text) {
+        Map<String, String> single = new LinkedHashMap<>();
+        Map<String, List<String>> lists = new LinkedHashMap<>();
+        for (String f : List.of("dependency", "closure", "tree", "maven")) {
+            lists.put(f, new ArrayList<>());
+        }
+        for (String line : text.split("\n")) {
+            if (line.isEmpty()) {
+                continue;
+            }
+            int space = line.indexOf(' ');
+            String field = space < 0 ? line : line.substring(0, space);
+            String value = space < 0 ? "" : line.substring(space + 1);
+            if (lists.containsKey(field)) {
+                lists.get(field).add(value);
+            } else {
+                single.put(field, value);
+            }
+        }
+        if (!SCHEMA.equals(single.get("schema"))) {
+            throw new IngotException("not an " + SCHEMA + " record: " + single.get("schema"));
+        }
+        return new Output(field(single, "key"), field(single, "path"), field(single, "version"), field(single, "commit"),
+                field(single, "group"), field(single, "name"), field(single, "release"), Path.of(field(single, "sources")),
+                lists.get("dependency"), lists.get("closure"), lists.get("tree"), lists.get("maven"));
+    }
+
+    private static String field(Map<String, String> fields, String name) {
+        String v = fields.get(name);
+        if (v == null) {
+            throw new IngotException("the " + SCHEMA + " record has no " + name);
+        }
+        return v;
+    }
+
+    /** The format of {@link #encode()}. */
+    static final String SCHEMA = "ingot.output/1";
+}

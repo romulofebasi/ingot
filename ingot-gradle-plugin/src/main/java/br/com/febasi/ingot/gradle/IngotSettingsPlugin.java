@@ -4,23 +4,26 @@ import java.io.File;
 import org.gradle.api.Plugin;
 import org.gradle.api.initialization.ProjectDescriptor;
 import org.gradle.api.initialization.Settings;
+import org.gradle.api.initialization.resolve.RepositoriesMode;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.provider.ProviderFactory;
 
 /**
- * The {@code br.com.febasi.ingot} settings plugin (ADR-0001, ADR-0009 bridge mode).
+ * The {@code br.com.febasi.ingot} settings plugin (ADR-0001, ADR-0009 bridge and hybrid modes).
  *
- * <p>It reads {@code ingot.toml} next to the settings script, locks and materializes the
- * build list through the core, and includes each git package as a project
+ * <p>It reads {@code ingot.toml} next to the settings script and locks and materializes the
+ * build list through the core. In binary mode (the default, ING-32) every package is compiled
+ * once per machine into {@code INGOT_HOME/build} and consumed as a jar with its sources jar
+ * from a file repository; a package in source mode is included as a project
  * {@code :ingot:<name>} whose directory is the read-only cached source tree and whose build
  * directory is {@code build/ingot/<name>} under the root project. See docs/gradle-plugin.md.
  *
- * <p>Gradle properties: {@code ingot.locked=true} fails instead of writing
- * {@code ingot.lock} (use it in CI); {@code ingot.refresh=true} asks the hosts even when the
- * lock already answers, as {@code ingot lock --refresh}; {@code ingot.verify=true} hashes every
- * cached source tree again instead of trusting its verification record, as
- * {@code --verify}; {@code ingot.home} overrides
- * {@code INGOT_HOME}.
+ * <p>The {@code ingot} block of the settings script ({@link IngotSettings}) chooses the mode.
+ * Gradle properties: {@code ingot.mode} is the default mode; {@code ingot.locked=true} fails
+ * instead of writing {@code ingot.lock} (use it in CI); {@code ingot.refresh=true} asks the
+ * hosts even when the lock already answers, as {@code ingot lock --refresh};
+ * {@code ingot.verify=true} hashes every cached source tree and compiled output again instead
+ * of trusting its record, as {@code --verify}; {@code ingot.home} overrides {@code INGOT_HOME}.
  */
 public class IngotSettingsPlugin implements Plugin<Settings> {
     /**
@@ -32,17 +35,20 @@ public class IngotSettingsPlugin implements Plugin<Settings> {
 
     @Override
     public void apply(Settings settings) {
+        ProviderFactory providers = settings.getProviders();
+        IngotSettings extension = settings.getExtensions().create("ingot", IngotSettings.class);
+        extension.getMode().convention(providers.gradleProperty("ingot.mode").orElse(IngotSettings.BINARY));
+        // The ingot block runs after the plugin is applied, so the build is set up once the
+        // settings script is evaluated.
+        settings.getGradle().settingsEvaluated(s -> configure(s, extension));
+    }
+
+    private static void configure(Settings settings, IngotSettings extension) {
         File rootDir = settings.getSettingsDir();
         ProviderFactory providers = settings.getProviders();
-        Provider<Boolean> locked = providers.gradleProperty("ingot.locked")
-                .map(v -> v.isBlank() || Boolean.parseBoolean(v.strip()))
-                .orElse(false);
-        Provider<Boolean> refresh = providers.gradleProperty("ingot.refresh")
-                .map(v -> v.isBlank() || Boolean.parseBoolean(v.strip()))
-                .orElse(false);
-        Provider<Boolean> verify = providers.gradleProperty("ingot.verify")
-                .map(v -> v.isBlank() || Boolean.parseBoolean(v.strip()))
-                .orElse(false);
+        Provider<Boolean> locked = flag(providers, "ingot.locked");
+        Provider<Boolean> refresh = flag(providers, "ingot.refresh");
+        Provider<Boolean> verify = flag(providers, "ingot.verify");
         Provider<String> home = providers.gradleProperty("ingot.home")
                 .orElse(providers.environmentVariable("INGOT_HOME"))
                 .orElse(providers.systemProperty("user.home").map(h -> h + File.separator + ".ingot"));
@@ -55,21 +61,31 @@ public class IngotSettingsPlugin implements Plugin<Settings> {
             spec.getParameters().getRefresh().set(refresh);
             spec.getParameters().getVerify().set(verify);
             spec.getParameters().getBuildRoot().set(buildRoot.getAbsolutePath());
+            spec.getParameters().getMode().set(extension.getMode());
+            spec.getParameters().getSourcePackages().set(extension.getSourcePackages());
         }).get();
         IngotBuild build = IngotBuild.decode(encoded);
 
-        if (!build.packages().isEmpty()) {
+        if (!build.projects().isEmpty()) {
             // ResolveBuild created buildRoot: checking it here would make it a configuration cache input.
             settings.include(IngotBuild.GROUP_PROJECT);
             settings.project(IngotBuild.GROUP_PROJECT).setProjectDir(buildRoot);
         }
-        for (IngotBuild.Package p : build.packages()) {
+        for (IngotBuild.Package p : build.projects()) {
             String path = build.projectPath(p.path());
             settings.include(path);
             ProjectDescriptor d = settings.project(path);
             d.setProjectDir(new File(p.directory()));
             d.setBuildFileName(NO_BUILD_FILE);
         }
-        settings.getGradle().getLifecycle().beforeProject(new ConfigureProject(encoded, buildRoot.getAbsolutePath()));
+        ConfigureProject.repositories(settings.getDependencyResolutionManagement().getRepositories(), build);
+        boolean preferProject = settings.getDependencyResolutionManagement().getRepositoriesMode().get()
+                == RepositoriesMode.PREFER_PROJECT;
+        settings.getGradle().getLifecycle().beforeProject(
+                new ConfigureProject(encoded, buildRoot.getAbsolutePath(), home.get(), preferProject));
+    }
+
+    private static Provider<Boolean> flag(ProviderFactory providers, String name) {
+        return providers.gradleProperty(name).map(v -> v.isBlank() || Boolean.parseBoolean(v.strip())).orElse(false);
     }
 }

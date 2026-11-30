@@ -555,6 +555,60 @@ warning, `cannot hard-link files from the store ... Operation not supported; Ing
 them instead`, and copied every file. (On FAT, macOS adds `._` files next to every file Ingot
 writes, so `--verify` fails there with and without the store; that predates ING-31.)
 
+## Binary mode (ING-32)
+
+Gradle builds of a generated graph in source and binary mode
+([gradle-plugin.md](gradle-plugin.md#binary-mode)), measured by
+`BinaryModeMeasurement` in `ingot-gradle-plugin`, which is skipped unless `INGOT_MEASURE=1`:
+
+```console
+$ INGOT_MEASURE=1 INGOT_MEASURE_PACKAGES=30 INGOT_MEASURE_CLASSES=40 \
+    ./gradlew :ingot-gradle-plugin:test --tests '*BinaryModeMeasurement' --rerun --no-configuration-cache -i
+```
+
+(`--no-configuration-cache` makes the outer build pass the `INGOT_MEASURE_*` variables of
+this invocation to the test JVM instead of the ones its cached configuration recorded.)
+
+The graph: package `i` requires `i+1` and `i+2`, so it has diamonds; each package holds
+`INGOT_MEASURE_CLASSES` classes of ten small methods, one of which calls the next package.
+A consumer requires `p0` and so the whole graph. Each run uses a fresh Ingot home whose
+mirrors and trees a first project already fetched (in source mode, without compiling), so
+the scenarios differ only in compiling and configuring. Gradle TestKit with a warm daemon,
+the configuration cache on and the build cache off:
+
+| Scenario | What runs |
+| :-- | :-- |
+| cold | `compileJava`, the first build of a project |
+| warm | `clean compileJava` in the same project afterwards |
+| second project | `compileJava`, the first build of another project with the same dependencies |
+
+Laptop (Apple M3 Pro, 11 cores, JDK 25.0.5.1 for the daemon), 2026-11-30, median of 3 runs,
+milliseconds:
+
+| Graph | Mode | cold | warm | second project |
+| :-- | :-- | --: | --: | --: |
+| 12 packages, 20 classes each | source | 1578 | 507 | 1542 |
+| 12 packages, 20 classes each | binary | 1436 | 91 | 1159 |
+| 30 packages, 40 classes each | source | 4592 | 1496 | 4204 |
+| 30 packages, 40 classes each | binary | 3916 | 103 | 2686 |
+
+What the numbers say:
+
+- **A second project compiles nothing.** Its first build in binary mode takes 2.7 s against
+  4.2 s in source mode at 30 packages; what is left is resolution (a new project has no lock,
+  so every repository is asked for its tags) and configuring the build. The acceptance check
+  itself, that no package is compiled again, is the functional test
+  `BinaryModeTest.aSecondProjectReusingADependencyDoesNotCompileItAgain`, which compares the
+  jars' inodes and times.
+- **A warm rebuild is flat.** `clean compileJava` costs about 0.1 s whatever the graph size,
+  because `clean` no longer removes the dependencies' classes: they are not in the project.
+  In source mode it grows with the graph (1.5 s at 30 packages).
+- **Cold is a little faster too** (15% at 30 packages), most likely because one in-process
+  `javac` call per package replaces configuring and scheduling a Gradle project and its tasks
+  per package; this was not broken down further.
+- These numbers come from small generated sources on one machine, with the noise described
+  below; they show the shape, not what a real graph gains.
+
 ## ADR-0011 budgets
 
 | Budget | Target | v0.2.0 | Main at `1ba82da` | Status |

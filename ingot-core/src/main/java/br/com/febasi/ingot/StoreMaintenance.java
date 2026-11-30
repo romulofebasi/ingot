@@ -3,6 +3,7 @@ package br.com.febasi.ingot;
 import br.com.febasi.ingot.hash.ContentHash;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.output.OutputCache;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.store.Store;
 import java.io.IOException;
@@ -34,11 +35,18 @@ public final class StoreMaintenance {
      * The state of a home.
      *
      * @param treeBytes the logical size of the trees: clones and hard links share their data with the store
+     * @param outputs the compiled packages of binary mode ({@link OutputCache}, ING-32)
      */
-    public record Status(Path store, Store.Mode mode, Store.Link link, Store.Usage usage, int trees, long treeBytes, int projects) {}
+    public record Status(Path store, Store.Mode mode, Store.Link link, Store.Usage usage, int trees, long treeBytes, int projects,
+            Path outputRoot, OutputCache.Usage outputs) {}
 
-    /** What {@link #prune} removed. Sizes are logical, as {@link Status} reports them. */
-    public record Pruned(int projects, int trees, long treeBytes, long entries, long entryBytes, int records, long temporary) {}
+    /**
+     * What {@link #prune} removed. Sizes are logical, as {@link Status} reports them.
+     *
+     * @param outputs compiled packages removed, with {@code outputBytes} their size
+     */
+    public record Pruned(int projects, int trees, long treeBytes, long entries, long entryBytes, int records, long temporary,
+            long outputs, long outputBytes) {}
 
     private StoreMaintenance() {}
 
@@ -50,12 +58,15 @@ public final class StoreMaintenance {
             bytes += GitSource.size(t);
         }
         Store store = source.store();
-        return new Status(store.root(), store.mode(), store.link(), store.usage(), trees.size(), bytes, Projects.list(home).size());
+        OutputCache outputs = new OutputCache(home, w -> {});
+        return new Status(store.root(), store.mode(), store.link(), store.usage(), trees.size(), bytes, Projects.list(home).size(),
+                outputs.root(), outputs.usage());
     }
 
     /**
      * Removes the source trees no registered project's {@code ingot.lock} references, then the
-     * store entries no remaining tree holds, then stale verification records and temporary
+     * store entries no remaining tree holds, then the compiled outputs of binary mode that were
+     * compiled from a tree no lock references, then stale verification records and temporary
      * files. Nothing written after {@code cutoff} is removed. Mirrors are never touched, so a
      * pruned tree that is needed again is materialized from its mirror without the network.
      *
@@ -94,8 +105,9 @@ public final class StoreMaintenance {
             }
         }
         Store.Removed removed = store.retain(digests, cutoff);
+        OutputCache.Removed outputs = new OutputCache(home, w -> {}).retain(live, cutoff);
         return new Pruned(dropped, trees.removed(), trees.bytes(), removed.entries(), removed.bytes(), trees.records(),
-                removed.temporary() + trees.temporary());
+                removed.temporary() + trees.temporary() + outputs.temporary(), outputs.entries(), outputs.bytes());
     }
 
     /** Adds the digest of every regular file of {@code tree}; links are not followed. */

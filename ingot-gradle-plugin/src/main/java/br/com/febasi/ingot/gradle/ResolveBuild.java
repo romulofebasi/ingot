@@ -2,6 +2,9 @@ package br.com.febasi.ingot.gradle;
 
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.Workspace;
+import br.com.febasi.ingot.output.CompileException;
+import br.com.febasi.ingot.output.Output;
+import br.com.febasi.ingot.output.OutputCache;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.resolve.Resolution;
@@ -10,24 +13,32 @@ import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import org.gradle.api.GradleException;
 import org.gradle.api.logging.Logger;
 import org.gradle.api.logging.Logging;
 import org.gradle.api.provider.Property;
+import org.gradle.api.provider.SetProperty;
 import org.gradle.api.provider.ValueSource;
 import org.gradle.api.provider.ValueSourceParameters;
 
 /**
- * Locks and materializes the build list through the core ({@link Workspace#lock}). It is a
- * {@link ValueSource} so the configuration cache runs it again on every build and reuses the
- * cached configuration only when the result is unchanged: a changed manifest, a stale lock or
- * a tampered cache is detected even when configuration is reused. When the lock already
- * answers, the core reads no tags (the lock fast path), so a moved tag is reported by the
- * next build that consults the hosts, for example with {@code ingot.refresh=true}. Git runs inside the core's {@link GitRunner}.
+ * Locks and materializes the build list through the core ({@link Workspace#lock}) and, in
+ * binary mode, compiles into the machine-wide output cache what is missing there
+ * ({@link OutputCache}, ING-32). It is a {@link ValueSource} so the configuration cache runs it
+ * again on every build and reuses the cached configuration only when the result is unchanged:
+ * a changed manifest, a stale lock or a tampered cache is detected even when configuration is
+ * reused, and a pruned output is compiled again. When the lock already answers, the core reads
+ * no tags (the lock fast path), so a moved tag is reported by the next build that consults the
+ * hosts, for example with {@code ingot.refresh=true}. Git runs inside the core's {@link GitRunner}.
  */
 public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.Params> {
     private static final Logger LOGGER = Logging.getLogger(ResolveBuild.class);
@@ -46,11 +57,17 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
         /** Ask the hosts even when the lock already answers, as {@code ingot lock --refresh}. */
         Property<Boolean> getRefresh();
 
-        /** Trust no verification record and hash every cached tree again, as {@code --verify}. */
+        /** Trust no verification record and hash every cached tree and compiled output again, as {@code --verify}. */
         Property<Boolean> getVerify();
 
         /** {@code build/ingot} under the root project: the directory of the {@code :ingot} project. */
         Property<String> getBuildRoot();
+
+        /** {@code binary} or {@code source} ({@link IngotSettings#getMode()}). */
+        Property<String> getMode();
+
+        /** Packages built from source in binary mode ({@link IngotSettings#source}). */
+        SetProperty<String> getSourcePackages();
     }
 
     /**
@@ -71,15 +88,20 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
 
     @Override
     public String obtain() {
+        String mode = getParameters().getMode().get().strip();
+        if (!mode.equals(IngotSettings.BINARY) && !mode.equals(IngotSettings.SOURCE)) {
+            throw new GradleException("ingot: mode must be binary or source, not \"" + mode + "\" (docs/gradle-plugin.md#modes)");
+        }
         Path root = Path.of(getParameters().getRootDirectory().get());
         boolean locked = getParameters().getLocked().get();
         if (!Files.isRegularFile(root.resolve(ManifestParser.FILE_NAME))) {
             throw new GradleException("ingot: there is no " + ManifestParser.FILE_NAME + " in " + root
                     + ". The br.com.febasi.ingot plugin reads it next to settings.gradle.kts; create one with `ingot init`.");
         }
-        GitSource source = new GitSource(Path.of(getParameters().getHome().get()).toAbsolutePath(), new GitRunner(),
-                w -> LOGGER.warn("ingot: warning: " + w));
-        if (getParameters().getVerify().get()) {
+        Path home = Path.of(getParameters().getHome().get()).toAbsolutePath();
+        GitSource source = new GitSource(home, new GitRunner(), w -> LOGGER.warn("ingot: warning: " + w));
+        boolean verify = getParameters().getVerify().get();
+        if (verify) {
             source = source.verifying();
         }
         try {
@@ -91,6 +113,16 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
             if (r.changed() && !locked) {
                 LOGGER.lifecycle("ingot: wrote " + root.resolve("ingot.lock"));
             }
+            providesNoPackageCoordinate(r.resolution());
+            Set<String> fromSource = new TreeSet<>(getParameters().getSourcePackages().get());
+            for (String path : fromSource) {
+                if (r.resolution().find(path).isEmpty()) {
+                    List<String> known = r.resolution().packages().stream().map(ResolvedPackage::path).toList();
+                    throw new GradleException("ingot: source(\"" + path + "\") names a package that is not in the build list ("
+                            + String.join(", ", known) + ")");
+                }
+            }
+            Binary binary = mode.equals(IngotSettings.BINARY) ? new Binary(home, r, verify) : null;
             List<IngotBuild.Package> packages = new ArrayList<>();
             for (ResolvedPackage p : r.resolution().packages()) {
                 Materialized m = r.sources().get(p.path());
@@ -100,19 +132,71 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                 }
                 List<String> maven = p.manifest().mavenDependencies().stream()
                         .map(d -> d.coordinate() + ":" + d.version()).toList();
+                String consumed = IngotBuild.SOURCE;
+                String repository = "";
+                String output = "";
+                if (binary != null && !fromSource.contains(p.path())) {
+                    Output o = binary.plan.get(p.path());
+                    if (binary.available(o)) {
+                        consumed = IngotBuild.BINARY;
+                        repository = binary.cache.repository(o).toString();
+                    } else {
+                        consumed = IngotBuild.PENDING;
+                        output = Base64.getEncoder().encodeToString(o.encode().getBytes(StandardCharsets.UTF_8));
+                    }
+                }
                 packages.add(new IngotBuild.Package(p.path(), p.manifest().pkg().name(), p.version(), p.commit(),
                         m.directory().toAbsolutePath().normalize().toString(), p.manifest().pkg().java(), p.dependencies(), maven,
-                        p.manifest().pkg().provides()));
+                        p.manifest().pkg().provides(), consumed, repository, output));
             }
-            providesNoPackageCoordinate(r.resolution());
-            if (!packages.isEmpty()) {
+            IngotBuild build = new IngotBuild(packages);
+            if (!build.projects().isEmpty()) {
                 Files.createDirectories(Path.of(getParameters().getBuildRoot().get()));
             }
-            return new IngotBuild(packages).encode();
+            return build.encode();
         } catch (IOException e) {
             throw new GradleException("ingot: cannot create " + getParameters().getBuildRoot().get() + ": " + e.getMessage(), e);
+        } catch (CompileException e) {
+            throw new GradleException("ingot: " + e.getMessage() + "\nTo work on it with the IDE's errors, build it from source with"
+                    + " ingot { source(\"" + e.path() + "\") } in settings.gradle.kts (docs/gradle-plugin.md#binary-mode).", e);
         } catch (IngotException e) {
             throw new GradleException("ingot: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * The output cache of binary mode for one build. Compiles run here, in the thread that
+     * evaluates the value source, so the files javac reads are not configuration inputs.
+     */
+    private static final class Binary {
+        final OutputCache cache;
+        final Map<String, Output> plan;
+        private final boolean verify;
+
+        Binary(Path home, Workspace.LockResult r, boolean verify) {
+            this.cache = new OutputCache(home, w -> LOGGER.warn("ingot: warning: " + w));
+            this.plan = cache.plan(r.resolution(), r.sources());
+            this.verify = verify;
+        }
+
+        /**
+         * Whether {@code o} can be consumed as a jar now: it is in the cache (checked against its
+         * record with {@code verify}), or Ingot compiles it here because it needs no Maven artifact.
+         */
+        boolean available(Output o) {
+            if (verify ? cache.verify(o) : cache.present(o)) {
+                return true;
+            }
+            if (!o.selfContained()) {
+                return false;
+            }
+            if (verify) {
+                for (String c : o.closure()) {
+                    cache.verify(plan.get(c));
+                }
+            }
+            cache.ensure(o, plan);
+            return true;
         }
     }
 }

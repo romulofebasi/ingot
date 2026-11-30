@@ -30,6 +30,13 @@ Amended 2026-11-30 (ING-31), with the measurements in [benchmarks.md](../benchma
 - Rule 5: the machine knows its locks through a registry of project directories (`$INGOT_HOME/projects/`) that `lock` and `fetch` write before materializing. Prune removes unreferenced trees too, and nothing written in the last hour.
 - The store does not make materialization faster: on APFS, creating a clone costs about as much as writing a small file, and the entry is written first. Its gain is disk across versions and packages.
 
+Amended 2026-11-30 (ING-32), with the design in [store.md](../store.md#compiled-outputs) and the measurements in [benchmarks.md](../benchmarks.md#binary-mode-ing-32):
+
+- Rule 3's key is wider than "commit, JDK and compiler flags": it is the SHA-256 of the recipe version, the JDK vendor and version, the options and `--release`, and the path, version, commit and content hash of the package and of every package it compiles against, plus the Maven artifacts of that closure. A package compiled against another dependency version is another artifact.
+- The release target is the package's `java` key, as in source mode, not the consumer's toolchain; the module metadata declares it as `org.gradle.jvm.version`.
+- Outputs are a separate cache, `$INGOT_HOME/build/<key>/`, not entries of the content store: the unit of sharing is the whole output, and store entries would add a hash per jar and a full prune read for a gain only between byte-identical jars under different keys. They are written in `build/tmp` and renamed into place, like entries, and are read-only.
+- Rule 5 covers them: prune removes an output when a tree it was compiled from is no longer referenced by a lock, after the same grace period.
+
 ## Consequences
 
 ### Positive

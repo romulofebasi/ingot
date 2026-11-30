@@ -26,6 +26,12 @@ Ingot supports three modes, chosen per project:
 2. Standalone mode has no plugin system and no build scripts. It uses a persistent javac worker, compile avoidance by ABI hash, parallel module builds and the global store. Projects that need custom logic stay on a bridge.
 3. Maven artifacts in standalone mode are resolved by a separate module (ING-34), never by the core.
 
+Amended 2026-11-30 (ING-32), with the design in [gradle-plugin.md](../gradle-plugin.md#binary-mode):
+
+- Binary mode is the Gradle bridge default. `ingot { mode = "source" }` (or `-Pingot.mode=source`) restores source mode for a build, and `ingot { source("<path>") }` builds one package from source while the others stay binary. The substitution of module coordinates makes the two interchangeable per package.
+- Ingot, not Gradle, compiles a binary package: `javax.tools` in the Gradle daemon, during configuration, in the thread of the plugin's value source. A fixed recipe keeps the output independent of the consumer's build logic, so it can be shared by every project; compiling before dependency resolution means an IDE sync sees jars at once.
+- Rule 3 holds for the hybrid mode too: the core does not resolve Maven artifacts. A package that needs one to compile is built as a source project by the first build that needs it, whose `ingotCompile` task compiles it with Ingot's recipe against the class path Gradle resolved and stores it; later builds consume the jar. The Maven bridge (ING-13) is out of scope.
+
 ## Consequences
 
 ### Positive

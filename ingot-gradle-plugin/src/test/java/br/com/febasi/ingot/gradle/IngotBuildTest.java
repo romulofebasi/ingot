@@ -17,11 +17,16 @@ class IngotBuildTest {
                 pkg("github.com/acme/money-java", "money-java", List.of("github.com/acme/decimal-java"),
                         List.of("org.slf4j:slf4j-api:[2.0, 3.0)")),
                 new IngotBuild.Package("github.com/acme/decimal-java", "decimal-java", "0.9.0", "b".repeat(40), "/cache/src/d", "25",
-                        List.of(), List.of(), List.of("com.acme:decimal", "com.acme:decimal-core"))));
+                        List.of(), List.of(), List.of("com.acme:decimal", "com.acme:decimal-core"), IngotBuild.BINARY,
+                        "/home/.ingot/build/0a1b/repo", ""),
+                new IngotBuild.Package("github.com/acme/ledger", "ledger", "0.4.0", "c".repeat(40), "/cache/src/l", "25",
+                        List.of(), List.of("com.acme:helper:1.0.0"), List.of(), IngotBuild.PENDING, "", "c2NoZW1h")));
 
         IngotBuild decoded = IngotBuild.decode(build.encode());
 
         assertEquals(build.packages(), decoded.packages());
+        assertEquals(List.of("github.com/acme/money-java", "github.com/acme/ledger"),
+                decoded.projects().stream().map(IngotBuild.Package::path).toList(), "a binary package is not a project");
         assertEquals(IngotBuild.decode("").packages(), List.of());
     }
 
