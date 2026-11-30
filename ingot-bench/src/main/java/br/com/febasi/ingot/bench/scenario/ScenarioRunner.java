@@ -71,7 +71,7 @@ public final class ScenarioRunner {
             Usage: ingot-bench --ingot <path to bin/ingot> --out <results.json> [options]
 
             Options:
-              --work <dir>          Scratch directory, recreated per graph (default build/bench/work)
+              --work <dir>          Scratch directory; each graph is deleted after its runs (default build/bench/work)
               --repo <dir>          Ingot checkout whose commit is recorded (default: current directory)
               --runs <n>            Measured runs per cell (default 10; fewer makes p95 meaningless)
               --warmup <n>          Discarded runs per cell before measuring (default 1)
@@ -192,6 +192,8 @@ public final class ScenarioRunner {
                 }
             } finally {
                 p.daemon().close();
+                // Repositories and caches are regenerated per run of the tool; keep the disk clean.
+                delete(p.dir());
             }
         }
         write(doc);
