@@ -3,6 +3,7 @@ package br.com.febasi.ingot.maven;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.manifest.ManifestParser;
+import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.source.Materialized;
@@ -83,7 +84,7 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
             source = source.verifying();
         }
         try {
-            Workspace.LockResult r = new Workspace(root, source).lock(locked, !locked, refresh);
+            Workspace.LockResult r = new Workspace(root, source, Parallel.fromEnvironment(), w -> LOGGER.warn("ingot: warning: {}", w)).lock(locked, !locked, refresh);
             if (r.changed() && !locked) {
                 LOGGER.info("ingot: wrote {}", root.resolve("ingot.lock"));
             }

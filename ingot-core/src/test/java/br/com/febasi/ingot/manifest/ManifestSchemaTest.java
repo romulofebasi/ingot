@@ -53,6 +53,7 @@ class ManifestSchemaTest {
                         module = "_x.$y.Z9"
                         java = "17"
                         provides = []
+                        transport = "vendor"
 
                         [dependencies]
                         "github.com/acme/min" = "1.4.0"
@@ -93,6 +94,7 @@ class ManifestSchemaTest {
             bad java          | [package]\\nname = "x"\\njava = "25.0"                                          | /package/java
             integer java      | [package]\\nname = "x"\\njava = 25                                              | /package/java
             boolean license   | [package]\\nname = "x"\\nlicense = true                                         | /package/license
+            bad transport     | [package]\\nname = "x"\\ntransport = "ftp"                                       | /package/transport
             provides string   | [package]\\nname = "x"\\nprovides = "maven:com.acme:x"                          | /package/provides
             bad provides      | [package]\\nname = "x"\\nprovides = ["com.acme:x"]                              | /package/provides/0
             deps not a table  | dependencies = "x"\\n[package]\\nname = "x"                                     | /dependencies

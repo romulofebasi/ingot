@@ -28,6 +28,8 @@ Planned modules, created when the issue that needs them lands:
 | `ingot-lsp`, editor clients | Editing support | ING-12, ING-20 |
 | `ingot-bench` | Benchmarks and comparison harness | ING-24 |
 
+Amended 2026-11-29 (ING-14): the bundle source of ING-14 needs only the JDK and the content hash, so it lives in `ingot-core` (`br.com.febasi.ingot.bundle`). Moving `GitSource` into `ingot-git` is left to its own change, so a file move is not mixed with new behavior.
+
 Rules: the core keeps no runtime dependency outside the JDK (ADR-0005); a module with third-party dependencies is never required by the core; bridges depend on the core API or on `ingot.model/1`.
 
 ## Consequences

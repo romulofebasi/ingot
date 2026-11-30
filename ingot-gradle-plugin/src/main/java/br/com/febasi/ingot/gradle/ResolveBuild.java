@@ -86,7 +86,7 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
             // One job: the configuration cache leaves untracked only the file system access of the
             // thread evaluating this value source, so the core must not hand work to other threads
             // here (docs/gradle-plugin.md, configuration).
-            Workspace.LockResult r = new Workspace(root, source, Parallel.jobs(1))
+            Workspace.LockResult r = new Workspace(root, source, Parallel.jobs(1), w -> LOGGER.warn("ingot: warning: " + w))
                     .lock(locked, !locked, getParameters().getRefresh().get());
             if (r.changed() && !locked) {
                 LOGGER.lifecycle("ingot: wrote " + root.resolve("ingot.lock"));

@@ -21,7 +21,8 @@ public final class ManifestParser {
     public static final String FILE_NAME = "ingot.toml";
 
     private static final Set<String> TOP_LEVEL = Set.of("package", "dependencies", "dev-dependencies");
-    private static final Set<String> PACKAGE_KEYS = Set.of("name", "module", "java", "description", "license", "provides");
+    private static final Set<String> PACKAGE_KEYS = Set.of("name", "module", "java", "description", "license", "provides", "transport");
+    private static final Set<String> TRANSPORTS = Set.of(PackageInfo.GIT, PackageInfo.VENDOR);
     private static final Set<String> GIT_KEYS = Set.of("version", "tag", "rev", "git");
     private static final Set<String> MAVEN_KEYS = Set.of("version");
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
@@ -107,8 +108,12 @@ public final class ManifestParser {
                 provides.add(ga[0] + ":" + ga[1]);
             }
         }
+        String transport = string(pkg, "transport");
+        if (transport != null) {
+            check(pkg, "transport", TRANSPORTS.contains(transport), "transport must be \"git\" or \"vendor\" (docs/manifest.md)");
+        }
         return new PackageInfo(name, module, java == null ? PackageInfo.DEFAULT_JAVA : java,
-                string(pkg, "description"), string(pkg, "license"), provides);
+                string(pkg, "description"), string(pkg, "license"), provides, transport);
     }
 
     private static void check(TomlTable t, String key, boolean ok, String message) {

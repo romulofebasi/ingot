@@ -34,6 +34,8 @@ public record Lockfile(List<LockEntry> entries, String inputs) {
     private static final Set<String> KEYS = Set.of("path", "version", "source", "tag", "commit", "hash", "dependencies");
     /** Names what the inputs digest covers; change it whenever resolution reads something new. */
     private static final String INPUTS_DOMAIN = "ingot.lock inputs 1\n";
+    /** Names what {@link #digest()} covers. */
+    private static final String PACKAGES_DOMAIN = "ingot.lock packages 1\n";
 
     public Lockfile {
         List<LockEntry> sorted = new ArrayList<>(entries);
@@ -77,6 +79,21 @@ public record Lockfile(List<LockEntry> entries, String inputs) {
 
     private static String line(String kind, GitDependency d) {
         return kind + " " + quote(d.path()) + " " + quote(d.requirement().toString()) + " " + quote(d.url()) + "\n";
+    }
+
+    /**
+     * The digest of the {@code [[package]]} entries alone, without the inputs digest. A vendored
+     * tree or an exported bundle records it (docs/bundle.md), so a bundle written for another
+     * lock is recognized even when the manifest that produced the lock is not at hand.
+     */
+    public String digest() {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256")
+                    .digest((PACKAGES_DOMAIN + packages(entries)).getBytes(StandardCharsets.UTF_8));
+            return "sha256:" + HexFormat.of().formatHex(d);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("every JDK provides SHA-256", e);
+        }
     }
 
     /** This lock with its inputs digest recomputed for {@code root}. */

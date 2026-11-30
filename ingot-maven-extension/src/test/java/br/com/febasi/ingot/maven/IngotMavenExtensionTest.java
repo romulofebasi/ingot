@@ -4,8 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.source.git.GitRunner;
+import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.GitFixture;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -13,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
@@ -517,5 +521,38 @@ class IngotMavenExtensionTest {
         Run r = maven("validate").failed();
 
         assertTrue(r.says("ingot: there is no ingot.toml in " + app), r.output());
+    }
+
+    /** Removes a directory tree, read-only files included. */
+    private static void delete(Path root) throws IOException {
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                p.toFile().setWritable(true);
+                Files.delete(p);
+            }
+        }
+    }
+
+    @Test
+    void aVendoredProjectBuildsInLockedModeWithoutTheHostsOrTheCache() throws Exception {
+        Path toml = app.resolve("ingot.toml");
+        Files.writeString(toml, Files.readString(toml).replace("name = \"billing\"\n", "name = \"billing\"\ntransport = \"vendor\"\n"));
+        new Workspace(app, new GitSource(home, new GitRunner(), w -> {})).vendor("ingot test");
+        delete(money.directory());
+        delete(decimal.directory());
+        delete(home);
+
+        Run r = maven("package", "-Dingot.locked=true").succeeded();
+        String output = r.output();
+
+        assertTrue(output.contains("total: 12.50 BRL"), output);
+        assertTrue(Files.isDirectory(app.resolve(".ingot/maven/money/target/classes/com/acme/money")), output);
+        assertEquals(2, new Workspace(app, new GitSource(home, new GitRunner(), w -> {})).verifyVendored().size(),
+                "nothing was written into the vendored tree");
+
+        Path vendored = app.resolve("vendor/ingot/" + MONEY + "@1.4.0/src/main/java/com/acme/money/Money.java");
+        Files.writeString(vendored, Files.readString(vendored).replace("BRL", "USD"));
+        String failed = maven("validate", "-Dingot.locked=true").failed().output();
+        assertTrue(failed.contains(MONEY + "@1.4.0/src/main/java/com/acme/money/Money.java was modified"), failed);
     }
 }

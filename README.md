@@ -192,6 +192,7 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 | `ingot resolve` | Print the build list without writing anything |
 | `ingot lock` | Resolve and write `ingot.lock` |
 | `ingot fetch` | Download and verify the sources of every locked package |
+| `ingot vendor` | Copy the locked sources into `vendor/ingot` with a provenance record; `--verify` checks them offline |
 | `ingot tree` | Show the dependency graph with resolved versions and commits |
 | `ingot model` | Emit `ingot.model/1` JSON for bridges and tools |
 | `ingot lsp` | Serve the `ingot.toml` language server on stdin and stdout, for editors |
@@ -244,6 +245,8 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [Manifest reference](docs/manifest.md): every key of `ingot.toml`
 - [Lockfile](docs/lockfile.md): format and verification rules
 - [`ingot.model/1`](docs/model.md): the integration contract
+- [Vendoring](docs/vendor.md): `ingot vendor`, builds without credentials
+- [Bundles and `ingot.provenance`](docs/bundle.md): the format and its verification
 - [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
 - [Maven core extension](docs/maven-extension.md): setup, coordinates, locked mode, IDE check
 - [IDE integration](docs/ide-integration.md)

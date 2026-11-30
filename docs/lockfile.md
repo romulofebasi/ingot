@@ -54,7 +54,7 @@ hash = "sha256:" + hex(sha256(concatenation of lines))
 ```
 
 The hash depends on file contents only. It is the same for a SHA-1 or SHA-256 git
-repository, for a vendored copy and for an exported bundle. Executable bits are not
+repository, for a vendored copy and for an exported bundle ([bundle.md](bundle.md)). Executable bits are not
 part of the hash; Java sources do not depend on them.
 
 ## Verification rules
