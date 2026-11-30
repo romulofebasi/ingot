@@ -6,10 +6,11 @@ plugins {
 
 description = "Maven core extension that adds Ingot git packages to the reactor as synthesized modules."
 
-// The Maven version the extension compiles against. The functional tests run on every
-// version of `testedMaven`: the `test` task on the first, one extra task per other version.
+// The Maven version the extension compiles against: the oldest supported line (3.9), so no
+// API from a newer Maven slips in. The functional tests run on every version of `testedMaven`:
+// the `test` task on the first, one extra task per other version.
 val mavenVersion = "3.9.16"
-val testedMaven = listOf(mavenVersion, "4.0.0-rc-5")
+val testedMaven = listOf(mavenVersion, "3.10.2", "4.0.0-rc-5")
 
 // ingot-core is copied into the extension jar, so the extension is one artifact without
 // dependencies: .mvn/extensions.xml names it and Maven loads it into its own class realm.
