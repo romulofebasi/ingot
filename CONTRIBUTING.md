@@ -46,6 +46,14 @@ $ ./gradlew check                       # JDK 25+ and git 2.30+ required
 JSON to `build/bench/` ([docs/benchmarks.md](docs/benchmarks.md)). It is never part of
 `./gradlew check`. Use `--quick` while iterating; record numbers only from a full run.
 
+Pull requests that touch runtime code, the build or the benchmark tooling also run the
+`Bench gate` check: it measures the `no-op` and `warm` scenarios of the base and of the pull
+request on the same runner and fails when the pull request is more than 10% and more than
+25 ms slower ([docs/benchmarks.md](docs/benchmarks.md#pull-request-gate)). Reproduce it
+locally with `sh scripts/bench-gate.sh`. If it fails, look at the report in the job summary
+before assuming noise; the gate already repeats a failing comparison before it fails. The
+scheduled history lives on the `bench-results` branch; never commit to it by hand.
+
 ## Architecture rules
 
 - `ingot-core` uses the JDK only ([ADR-0005](docs/adr/0005-jdk-only-core-and-system-git.md)).

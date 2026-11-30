@@ -80,7 +80,7 @@ jobs:
         if: always() && steps.scope.outputs.perf == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: bench-gate
+          name: bench-gate-${{ github.run_attempt }}
           path: build/bench-gate/
           if-no-files-found: ignore
           retention-days: 30
