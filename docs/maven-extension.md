@@ -188,10 +188,13 @@ difference. To make it the default on a CI machine, set `MAVEN_ARGS=-Dingot.lock
 that machine's environment. Do not put it in the project's `.mvn/maven.config`, or local
 builds can no longer update the lock.
 
-When the project opts in with `transport = "vendor"` and has a vendored tree (`ingot vendor`, see [vendor.md](vendor.md)), the
-module POMs point at `vendor/ingot/<package>@<version>` instead of the cache. The extension
+When the project opts in (`transport = "vendor"` or `transport = "import"` under
+`[package]`) and has a vendored tree (`ingot vendor`, see [vendor.md](vendor.md)) or an
+imported bundle (`ingot fetch --import`, see [trusted-export.md](trusted-export.md)), the
+module POMs point at `vendor/ingot/<package>@<version>` or
+`.ingot/import/<package>@<version>` instead of the cache. The extension
 verifies every vendored file on each build, and a locked build from a vendored tree needs
-neither the git hosts nor `INGOT_HOME`.
+neither the git hosts nor `INGOT_HOME`. The same holds for an imported bundle.
 
 When `ingot.toml` is unchanged and every locked commit is cached, the build takes the
 [lock fast path](lockfile.md#the-fast-path): no `git ls-remote`, no fetch, and every tree

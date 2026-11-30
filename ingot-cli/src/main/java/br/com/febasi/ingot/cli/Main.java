@@ -49,6 +49,8 @@ public final class Main {
               resolve    Print the build list without writing anything
               lock       Resolve and write ingot.lock
               fetch      Download and verify the sources of every locked package
+                         --export <dir>: write them as a bundle (trusted worker)
+                         --import <dir>: check a bundle against ingot.lock and use it
               vendor     Copy the locked sources into vendor/ingot with a provenance record
               tree       Show the dependency graph with versions and commits
               model      Print ingot.model/1 JSON for bridges and tools
@@ -136,7 +138,7 @@ public final class Main {
                 case "init" -> init(dir, options);
                 case "resolve" -> resolve(dir, options);
                 case "lock" -> lock(dir, options);
-                case "fetch" -> fetch(dir, options);
+                case "fetch" -> fetch(dir, args.subList(1, args.size()));
                 case "vendor" -> vendor(dir, options);
                 case "tree" -> tree(dir, options);
                 case "model" -> model(dir, options);
@@ -235,7 +237,27 @@ public final class Main {
         return OK;
     }
 
-    private int fetch(Path dir, Set<String> options) {
+    private int fetch(Path dir, List<String> args) {
+        List<String> rest = new ArrayList<>(args);
+        Path export = directoryOption(rest, "--export", dir);
+        Path imported = directoryOption(rest, "--import", dir);
+        Set<String> options = new HashSet<>(rest);
+        if (export != null && imported != null) {
+            throw new UsageException("--export and --import cannot be combined");
+        }
+        if (imported != null) {
+            // No git and no network: the bundle is checked against ingot.lock and copied.
+            allow(options, "fetch --import");
+            int n = workspace(dir).importBundle(imported);
+            out.println("imported " + n + (n == 1 ? " package" : " packages") + " into " + Workspace.IMPORT_DIRECTORY);
+            return OK;
+        }
+        if (export != null) {
+            allow(options, "fetch --export", "--verify");
+            int n = workspace(dir, options).export(export, "ingot " + version());
+            out.println("exported " + n + (n == 1 ? " package" : " packages") + " to " + export);
+            return OK;
+        }
         allow(options, "fetch", "--refresh", "--verify");
         List<Materialized> sources = workspace(dir, options).fetch(options.contains("--refresh"));
         out.println("verified " + sources.size() + (sources.size() == 1 ? " package" : " packages"));
@@ -258,6 +280,24 @@ public final class Main {
                 ? "vendored " + r.packages() + (r.packages() == 1 ? " package" : " packages") + " into " + Workspace.VENDOR_DIRECTORY
                 : Workspace.VENDOR_DIRECTORY + " is up to date");
         return OK;
+    }
+
+    /** Removes {@code flag} and its value from {@code args}; the value is a directory relative to {@code dir}. */
+    private static Path directoryOption(List<String> args, String flag, Path dir) {
+        int i = args.indexOf(flag);
+        if (i < 0) {
+            return null;
+        }
+        if (i + 1 >= args.size() || args.get(i + 1).startsWith("-")) {
+            throw new UsageException(flag + " needs a directory");
+        }
+        Path value = dir.resolve(args.get(i + 1)).normalize();
+        args.remove(i + 1);
+        args.remove(i);
+        if (args.contains(flag)) {
+            throw new UsageException(flag + " is given twice");
+        }
+        return value;
     }
 
     private int tree(Path dir, Set<String> options) {

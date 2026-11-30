@@ -1,7 +1,10 @@
 # Bundles and `ingot.provenance`
 
 A **bundle** is a directory of locked package trees with a provenance record at its root.
-`ingot vendor` writes one into `vendor/ingot/` ([vendoring](vendor.md)). Both transports of
+`ingot vendor` writes one into `vendor/ingot/` ([vendoring](vendor.md)); a trusted worker
+writes one with `ingot fetch --export <dir>`, and a credentialless job checks it and copies
+it into `.ingot/import/` with `ingot fetch --import <dir>` ([trusted export](trusted-export.md)).
+Both transports of
 [ADR-0008](adr/0008-private-libraries-vendor-and-export.md) use this one format, so the
 same code writes it and the same rules verify it.
 
@@ -126,6 +129,8 @@ packages do not need links.
 | A symbolic link that points outside the tree, or a package directory replaced by a link | Steps 1 and 5 |
 | Line-ending conversion by git | `.gitattributes`; any converted file still fails step 5 |
 | A `.gitignore` inside a package that hides vendored files from the consumer's commit | The missing files fail step 5 in CI |
+| An exported bundle altered in transit, or swapped for one made for another lock | Import runs steps 1 to 6 against the checkout's `ingot.lock`, copies only listed files, and runs them again on the copy before it replaces an earlier import |
+| A project with both `vendor/ingot` and `.ingot/import` | An error: one transport per project |
 | A file swapped after verification, while the build reads it (time of check to time of use) | Not defended. Ingot verifies when the command starts; the compiler reads the files later, and `ingot.toml` of a package is read again after the check. Whoever can write the project directory during the build can already change the build itself |
 
 ## Consumers
@@ -133,6 +138,6 @@ packages do not need links.
 The core reads bundles; integrations do not read them directly
 ([ADR-0006](adr/0006-ingot-model-integration-contract.md)). `Workspace`, which the CLI, the
 Gradle plugin and the Maven extension all use, serves each locked package from the bundle
-when the bundle matches the lock, and its directories then appear in `ingot.model/1`, as
+when the bundle (`vendor/ingot` or `.ingot/import`) matches the lock, and its directories then appear in `ingot.model/1`, as
 Gradle project directories and as Maven source directories. Tags are never read from a
 bundle: resolution that has to read tags still asks the hosts.

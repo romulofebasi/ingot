@@ -345,6 +345,44 @@ public final class Bundle {
         }
     }
 
+    /**
+     * Copies the files this bundle's record lists, and the record itself, into a new bundle at
+     * {@code target}, then verifies the copy against {@code lock} before it replaces what was
+     * there. Only listed files are read, each through {@link #file}, so nothing outside the
+     * record is copied; the final check is made on the copy, not on this bundle.
+     */
+    public Bundle copyTo(Path target, Path scratch, String targetLabel, Lockfile lock) {
+        Path dest = target.toAbsolutePath().normalize();
+        Path tmp = temporary(scratch);
+        try {
+            for (Provenance.Entry e : provenance.packages()) {
+                Path to = tmp.resolve(e.directory());
+                Files.createDirectories(to);
+                for (Provenance.FileDigest f : e.files()) {
+                    byte[] content = file(e, f.path()).orElseThrow();
+                    Path out = to.resolve(f.path());
+                    Files.createDirectories(out.getParent());
+                    Files.write(out, content);
+                }
+            }
+            Files.write(tmp.resolve(Provenance.FILE_NAME), read(root.resolve(Provenance.FILE_NAME), label));
+            if (Files.exists(root.resolve(GIT_ATTRIBUTES), LinkOption.NOFOLLOW_LINKS)) {
+                Files.writeString(tmp.resolve(GIT_ATTRIBUTES), ATTRIBUTES, StandardCharsets.UTF_8);
+            }
+            open(tmp, targetLabel).verify(lock);
+            Files.createDirectories(dest.getParent());
+            replace(tmp, dest, scratch);
+            tmp = null;
+            return open(dest, targetLabel);
+        } catch (IOException ex) {
+            throw new IngotException("cannot write " + targetLabel + ": " + ex.getMessage(), ex);
+        } finally {
+            if (tmp != null) {
+                delete(tmp);
+            }
+        }
+    }
+
     private static Provenance.Entry copyTree(LockEntry e, Path from, Path to) throws IOException {
         List<Provenance.FileDigest> files = new ArrayList<>();
         ContentHash hash = new ContentHash();

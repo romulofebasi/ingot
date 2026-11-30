@@ -209,10 +209,13 @@ difference. To make it the default on a CI machine instead of passing it per com
 `ingot.locked=true` in that machine's `~/.gradle/gradle.properties`. Do not put it in the
 project's `gradle.properties`, or local builds can no longer update the lock.
 
-When the project opts in with `transport = "vendor"` and has a vendored tree (`ingot vendor`, see [vendor.md](vendor.md)), the
-synthesized projects point at `vendor/ingot/<package>@<version>` instead of the cache. The
+When the project opts in (`transport = "vendor"` or `transport = "import"` under
+`[package]`) and has a vendored tree (`ingot vendor`, see [vendor.md](vendor.md)) or an
+imported bundle (`ingot fetch --import`, see [trusted-export.md](trusted-export.md)), the
+synthesized projects point at `vendor/ingot/<package>@<version>` or
+`.ingot/import/<package>@<version>` instead of the cache. The
 plugin verifies every vendored file on each build, and a locked build from a vendored tree
-needs neither the git hosts nor `INGOT_HOME`.
+needs neither the git hosts nor `INGOT_HOME`. The same holds for an imported bundle.
 
 ## Configuration cache
 

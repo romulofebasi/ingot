@@ -34,6 +34,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 /**
  * A project directory with an {@code ingot.toml}: the entry point every integration uses
@@ -68,6 +69,9 @@ public final class Workspace {
      * control ({@code .ingot/} is generated).
      */
     static final String SCRATCH_DIRECTORY = ".ingot/tmp";
+
+    /** Where {@code ingot fetch --import} puts a verified bundle, relative to the project directory. */
+    public static final String IMPORT_DIRECTORY = ".ingot/import";
 
     private final Path dir;
     private final PackageSource source;
@@ -368,8 +372,8 @@ public final class Workspace {
 
     /**
      * The source for a command that reads {@code lock}: the git source, or a {@link BundleSource}
-     * over it when the project has a vendored tree that copies the lock. A vendored tree with
-     * a broken layout or record always fails. One written for another lock fails with
+     * over it when the project has a vendored tree or an imported bundle that copies the lock.
+     * A bundle with a broken layout or record always fails. One written for another lock fails with
      * {@code strict} and is otherwise ignored with a warning, so {@code ingot lock} can still
      * move the lock forward before {@code ingot vendor} runs again.
      */
@@ -378,28 +382,38 @@ public final class Workspace {
     }
 
     /**
-     * The vendored tree when it exists, the manifest opts in to it, and it copies {@code lock};
-     * see {@link #sourceFor}. With {@code expected}, an opt-in whose directory is missing fails
-     * with {@code strict} and warns otherwise; refresh reads git and does not need it. A vendored tree without the opt-in is an error, so a pull request
-     * cannot switch a project to it without a visible manifest change.
+     * The vendored tree or the imported bundle when one exists, the manifest opts in to its
+     * transport, and it copies {@code lock}; see {@link #sourceFor}. A bundle directory
+     * without the opt-in is an error, so a pull request cannot switch a project to it without
+     * a visible manifest change. With {@code expected}, an opt-in whose directory is missing
+     * fails with {@code strict} and warns otherwise; refresh reads git and does not need it.
      */
     private Optional<Bundle> bundleFor(Optional<Lockfile> lock, boolean strict, boolean expected) {
-        if (!Files.exists(dir.resolve(VENDOR_DIRECTORY), LinkOption.NOFOLLOW_LINKS)
-                && !Files.isSymbolicLink(dir.resolve("vendor"))) {
+        boolean vendored = Files.exists(dir.resolve(VENDOR_DIRECTORY), LinkOption.NOFOLLOW_LINKS);
+        boolean imported = Files.exists(dir.resolve(IMPORT_DIRECTORY), LinkOption.NOFOLLOW_LINKS);
+        if (!vendored && !imported) {
             if (expected && manifest().pkg().transport().equals(PackageInfo.VENDOR)) {
                 missing(PackageInfo.VENDOR, VENDOR_DIRECTORY, "Run `ingot vendor` and commit the result", strict);
             }
             return Optional.empty();
         }
-        Path vendored = inProject(VENDOR_DIRECTORY);
-        optedIn(PackageInfo.VENDOR, VENDOR_DIRECTORY);
-        Bundle bundle = Bundle.open(vendored, VENDOR_DIRECTORY);
+        if (vendored && imported) {
+            throw new IngotException(dir + " has both " + VENDOR_DIRECTORY + " and " + IMPORT_DIRECTORY
+                    + "; a project uses one transport. Delete " + IMPORT_DIRECTORY + " or stop vendoring.");
+        }
+        String label = vendored ? VENDOR_DIRECTORY : IMPORT_DIRECTORY;
+        Path path = inProject(label);
+        if (vendored) {
+            optedIn(PackageInfo.VENDOR, label);
+        }
+        Bundle bundle = Bundle.open(path, label);
         Optional<String> reason = lock.isEmpty() ? Optional.of("there is no " + Lockfile.FILE_NAME) : bundle.mismatch(lock.get());
         if (reason.isEmpty()) {
             return Optional.of(bundle);
         }
-        String message = VENDOR_DIRECTORY + " does not match " + Lockfile.FILE_NAME + ": " + reason.get()
-                + ". Run `ingot vendor` and commit the result.";
+        String message = label + " does not match " + Lockfile.FILE_NAME + ": " + reason.get() + ". " + (vendored
+                ? "Run `ingot vendor` and commit the result."
+                : "Run `ingot fetch --import` with a bundle exported for this lock, or delete " + IMPORT_DIRECTORY + ".");
         if (strict) {
             throw new IngotException(message);
         }
@@ -503,6 +517,61 @@ public final class Workspace {
         }
         optedIn(PackageInfo.VENDOR, VENDOR_DIRECTORY);
         return Bundle.open(target, VENDOR_DIRECTORY).verify(lock);
+    }
+
+    /**
+     * Fetches and verifies every locked package, as {@link #fetch()} does, and writes them as a
+     * bundle into {@code target}, which must not exist or be empty ({@code ingot fetch --export},
+     * docs/trusted-export.md). It never resolves: it exports exactly what the lock pins.
+     * Returns the number of packages.
+     *
+     * @param tool the Ingot writing the record, for example {@code ingot 0.6.0}
+     */
+    public int export(Path target, String tool) {
+        Lockfile lock = lockfile().orElseThrow(() -> new IngotException(
+                "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
+        Path dest = target.toAbsolutePath().normalize();
+        if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isDirectory(dest, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IngotException(dest + " is not a directory; export writes a new bundle");
+            }
+            try (Stream<Path> entries = Files.list(dest)) {
+                if (entries.findAny().isPresent()) {
+                    throw new IngotException(dest + " is not empty; export writes a new bundle into an empty or missing directory");
+                }
+            } catch (IOException e) {
+                throw new IngotException("cannot read " + dest + ": " + e.getMessage(), e);
+            }
+        }
+        List<Materialized> trees = fetch(false);
+        Map<String, Path> byPath = new LinkedHashMap<>();
+        for (int i = 0; i < trees.size(); i++) {
+            byPath.put(lock.entries().get(i).path(), trees.get(i).directory());
+        }
+        Bundle.write(dest, dest.getParent(), dest.toString(), Provenance.EXPORT, tool, lock, byPath);
+        return lock.entries().size();
+    }
+
+    /**
+     * Checks the bundle at {@code from} against this project's {@code ingot.lock} and copies it
+     * into {@value #IMPORT_DIRECTORY} ({@code ingot fetch --import}, docs/trusted-export.md).
+     * It runs no git process and contacts no host. The bundle is untrusted: every package must
+     * have its locked commit and content hash and every file its recorded SHA-256, and nothing
+     * else may be in it. The copy is verified again before it replaces an earlier import, so a
+     * bundle that changes while it is read is refused too. Returns the number of packages.
+     */
+    public int importBundle(Path from) {
+        Lockfile lock = lockfile().orElseThrow(() -> new IngotException(
+                "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
+        if (Files.exists(dir.resolve(VENDOR_DIRECTORY), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IngotException(dir + " vendors its packages in " + VENDOR_DIRECTORY
+                    + "; a project uses one transport, so it does not import bundles");
+        }
+        Path source = from.toAbsolutePath().normalize();
+        Bundle bundle = Bundle.open(source, source.toString());
+        bundle.verify(lock);
+        bundle.copyTo(dir.resolve(IMPORT_DIRECTORY), dir.resolve(SCRATCH_DIRECTORY), IMPORT_DIRECTORY, lock);
+        return lock.entries().size();
     }
 
     private static Optional<VerifiedTree> recorded(PackageSource from, LockEntry e) {
