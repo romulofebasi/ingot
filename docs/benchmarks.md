@@ -2,11 +2,10 @@
 
 Speed is one of Ingot's claims, so it is measured from the first version
 ([ADR-0011](adr/0011-performance-budgets-and-benchmarking.md)). This page describes the
-harness in `ingot-bench`, how to run it, the v0.2.0 baseline and a first run on a later
-`main`.
+harness in `ingot-bench`, how to run it, the pull request gate and the recorded history
+(ING-26), the v0.2.0 baseline and a first run on a later `main`.
 
-Comparisons with Maven and Gradle (ING-25) and the scheduled runs on a stable runner
-(ING-26) build on this harness and are not part of it yet.
+Comparisons with Maven and Gradle (ING-25) build on this harness and are not part of it yet.
 
 ## What is measured
 
@@ -116,6 +115,143 @@ counts bytes.
 
 `shared-3` results also carry `diskRatioThreeToOne`: cache size after the three projects
 divided by the cache size after the first one.
+
+## Pull request gate
+
+ADR-0011 rule 3 fails a pull request that makes the `no-op` or `warm` scenario more than
+10% slower. The `Bench gate` workflow (`.github/workflows/bench-gate.yml`) runs
+`scripts/bench-gate.sh`:
+
+1. It builds `ingot` from the pull request (the merge commit GitHub tests) and from its base
+   commit (exported with `git archive`, no worktree), in the same job.
+2. It measures both with the head's harness on **the same runner, interleaved**: round 1
+   runs base then head, round 2 head then base, and so on for 5 rounds. Each round is one
+   `ingot-bench` invocation: `warm` and `no-op`, 10 packages, 0 ms latency, 1 discarded
+   warmup and 3 measured runs per cell.
+3. `Compare` (`ingot-bench`, `br.com.febasi.ingot.bench.report.Compare`) pools the 15
+   measured runs of each side per cell and compares the **medians**. A cell is a regression
+   only when the head median is **more than 10% and more than 25 ms** above the base median.
+4. When the first comparison fails, 4 more interleaved rounds run and the comparison is
+   repeated over all 9 rounds (27 runs per side). Only that result fails the check.
+
+The report is written to the job summary, and the raw `ingot.bench/1` files of every round
+are uploaded as the `bench-gate-<attempt>` artifact. The check always reports: when a pull request
+changes nothing that can affect the measured command (runtime sources of `ingot-core`,
+`ingot-cli` and `ingot-bench`, the build, `scripts/bench*` or the gate workflow itself), it
+passes without building, like the CI gate does for documentation. It takes about 3 to 5
+minutes on a hosted runner, most of it the two builds.
+
+Run it locally with `sh scripts/bench-gate.sh` (against `origin/main`) or
+`sh scripts/bench-gate.sh --base <rev>`; passing the current commit as the base measures the
+noise of the machine (an A/A run). From the Actions tab, the workflow's `base` input does
+the same on a hosted runner.
+
+### Noise and the two limits
+
+GitHub-hosted runners are shared virtual machines: CPU model, neighbours and disk vary
+between jobs and over the length of a job. ADR-0011 asked for a stable runner; there is no
+self-hosted runner (it is paid infrastructure without an owner decision), so the gate
+removes the runner from the comparison instead of trusting it:
+
+- **Same job, same machine.** Base and head never run on different runners, so a slow
+  runner slows both sides.
+- **Interleaved rounds.** Drift during the job (thermal state, a neighbour starting, the
+  page cache filling) spreads over both sides instead of landing on whichever ran second.
+- **Medians of pooled runs.** One run that hits a pause cannot move the median; it takes
+  half of the runs.
+- **A minimum absolute delta.** `no-op` is dominated by the start of a JVM: about 100 ms
+  on a laptop, 150 to 260 ms on hosted runners. A 10% threshold alone would fail a pull
+  request on 15 to 26 ms there, which single rounds exceed routinely (below). Requiring more
+  than 25 ms as well keeps a percentage rule meaningful for short scenarios. For `warm`
+  (600 to 850 ms on hosted runners), 10% is well above 25 ms and the threshold decides.
+- **Confirmation rounds.** A failure must survive more data before it blocks.
+
+A/A data from the first runs of this gate (pull request #56, which changes neither
+`ingot-core` nor `ingot-cli`, so both sides build the same command), 10 packages at 0 ms:
+
+| Run | `no-op` base | `no-op` head | Change | `warm` base | `warm` head | Change |
+| :-- | --: | --: | --: | --: | --: | --: |
+| 1 | 255.2 ms | 253.0 ms | -0.9% | 818.5 ms | 840.2 ms | +2.7% |
+| 2 | 156.4 ms | 152.3 ms | -2.6% | 594.3 ms | 586.2 ms | -1.4% |
+| 3 | 252.8 ms | 248.6 ms | -1.7% | 821.3 ms | 827.3 ms | +0.7% |
+| 4 | 197.8 ms | 196.1 ms | -0.9% | 715.5 ms | 707.5 ms | -1.1% |
+
+- Between runners, the same build differs by up to 63% (`no-op` 156 against 255 ms): a
+  comparison across jobs, or against a stored baseline, could not hold a 10% rule.
+- Inside a job, pooled over 15 runs per side, identical builds stayed within 2.7% and
+  22 ms. That is the margin the limits leave: about 4 times on `warm` and on `no-op`.
+- Single rounds of 3 runs (runs 1 and 4, 10 round pairs) ranged from -35.9% to +11.4% on
+  `no-op` and -4.0% to +5.3% on `warm`; one `no-op` round was 11.4% and 29 ms slower, a
+  false failure if the gate compared one round. Pooling and interleaving are what make the
+  gate usable on hosted runners.
+
+The same pull request carried a deliberate slowdown in one commit, reverted in the next:
+`Main.main` spun for 50 ms before doing anything. The gate failed it, and the
+confirmation rounds kept the failure:
+
+| Rounds | `no-op` base | `no-op` head | Change | `warm` base | `warm` head | Change |
+| :-- | --: | --: | --: | --: | --: | --: |
+| 5 | 206.1 ms | 241.0 ms | +16.9%, regression | 703.1 ms | 745.3 ms | +6.0%, within noise |
+| 9 | 199.1 ms | 241.2 ms | +21.1%, regression | 703.1 ms | 740.5 ms | +5.3%, within noise |
+
+The 50 ms showed as 35 to 42 ms: part of the spin overlaps work the JVM does on other
+threads at start-up. On `warm` the same slowdown is 5% to 6% and passes, as the 10%
+rule intends.
+
+The trade-off, stated plainly:
+
+- **False positives** (a pull request blocked by noise) need the medians of 15 runs per
+  side to drift apart by more than 10% and 25 ms, and then still by that much over 27 runs.
+  The A/A data above puts that at about four times the largest difference observed. It
+  is not impossible: a runner whose neighbour starts a heavy job halfway through can still
+  do it, and rerunning the job is then the remedy.
+- **False negatives** (a real regression that passes): a slowdown of 10% or less, or of
+  25 ms or less, passes by design. On `no-op` at 150 to 260 ms that means a regression of
+  up to 25 ms (10% to 17%) passes the gate. Larger graphs and real latency are not in the gate,
+  so a change that is slow only with many packages or with round trips passes too. Those
+  are caught by the history (below): its weekly runs give a trend, and the budgets in
+  ADR-0011 are checked against it, not against the gate.
+- Changing the limits is a trade between the two: a lower minimum delta catches smaller
+  `no-op` regressions and fails more pull requests on noise. The A/A data decides; change
+  the limits by amending ADR-0011 with new data.
+
+## History
+
+The `Bench history` workflow (`.github/workflows/bench-history.yml`) runs
+`scripts/bench.sh` with sizes 10 and 50, latencies 0 and 50 ms, every scenario, 5 runs and
+1 warmup per cell, and the JMH suite (one fork, 2 warmup and 3 measured iterations of 1 s),
+on a hosted runner:
+
+- **nightly**, skipped when the commit on `main` is already recorded;
+- **weekly**, always, so repeated runs of one commit show the noise of the runner;
+- on every **version tag**;
+- **manually**, as a dry run by default: it builds the page and uploads it as an artifact
+  without pushing.
+
+`scripts/bench-publish.sh` records each run on the **`bench-results`** branch, which holds
+data only and shares no history with `main` (nothing is ever committed to `main`). Only
+this job has `contents: write`, with the default `GITHUB_TOKEN`.
+
+```text
+bench-results
+  runs/<UTC stamp>-<short commit>/scenarios.json   ingot.bench/1
+  runs/<UTC stamp>-<short commit>/jmh.json         JMH's JSON
+  runs/<UTC stamp>-<short commit>/meta.json        trigger, ref, commit, workflow run
+  index.html                                       history page
+  README.md                                        latest change per cell
+```
+
+`HistoryPage` (`ingot-bench`) rebuilds `index.html` and `README.md` from every recorded run
+on each push. The page is one self-contained HTML file: inline CSS and SVG, no script and no
+external resource, one small chart of the median per scenario cell and one per JMH
+benchmark, with each point's commit in its tooltip. GitHub renders `README.md` when you
+open the branch; download `index.html` (or the `bench-history-<attempt>` artifact of a run) to see
+the charts. Once the repository is public, the branch can be served by GitHub Pages as is.
+
+Hosted runners differ between runs, so the history shows trends, not exact comparisons:
+read a step in a chart together with the weekly same-commit runs around it, and confirm a
+suspected regression with `scripts/bench-gate.sh --base <older commit>`, which measures
+both commits on one machine.
 
 ## Baseline: v0.2.0
 

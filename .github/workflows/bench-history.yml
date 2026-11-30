@@ -1,0 +1,103 @@
+name: Bench history
+
+# Scheduled benchmarks (ADR-0011 rule 3, docs/benchmarks.md#history). Runs the JMH
+# microbenchmarks and the scenarios, records the results on the data-only `bench-results`
+# branch and regenerates its history page (index.html and README.md there).
+#
+# - Nightly: skipped when the commit on main is already recorded.
+# - Weekly: always runs, so repeated runs of one commit show the runner noise.
+# - Version tags: every release is recorded.
+# - Manual: a dry run by default; it uploads the page as an artifact and pushes nothing.
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+    - cron: "47 4 * * 0"
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build the page but do not push to bench-results"
+        type: boolean
+        default: true
+
+concurrency:
+  group: bench-history
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    name: Record benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write # push to the bench-results branch only; main is never written
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+
+      - name: Already recorded
+        id: seen
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          short=$(git rev-parse --short=7 HEAD)
+          if [ "$SCHEDULE" = "17 4 * * *" ] \
+            && git fetch --quiet --depth 1 origin refs/heads/bench-results 2>/dev/null \
+            && git ls-tree --name-only FETCH_HEAD runs/ | grep -q -- "-$short\(-[0-9]*\)\{0,1\}\$"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "> $short is already recorded; the nightly run is skipped (the weekly run always measures)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: JDK
+        if: steps.seen.outputs.skip != 'true'
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Gradle
+        if: steps.seen.outputs.skip != 'true'
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: Benchmarks
+        if: steps.seen.outputs.skip != 'true'
+        env:
+          JMH_ARGS: "-f 1 -wi 2 -i 3 -w 1s -r 1s"
+        run: sh scripts/bench.sh --runs 5 --warmup 1 --sizes 10,50 --latencies 0,50
+
+      - name: Record and publish the history page
+        if: steps.seen.outputs.skip != 'true'
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          TRIGGER: ${{ github.event_name }}
+          REF: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # One run per job; UTC stamps sort, so the last match is the newest file.
+          for f in build/bench/scenarios-*.json; do scenarios=$f; done
+          for f in build/bench/jmh-*.json; do jmh=$f; done
+          set -- --scenarios "$scenarios" --jmh "$jmh" --trigger "$TRIGGER" --ref "$REF" --run-url "$RUN_URL"
+          if [ "$DRY_RUN" = "true" ]; then set -- "$@" --dry-run; fi
+          sh scripts/bench-publish.sh "$@"
+          cat build/bench/history/README.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        if: always() && steps.seen.outputs.skip != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-history-${{ github.run_attempt }}
+          path: |
+            build/bench/*.json
+            build/bench/history/
+          if-no-files-found: ignore
+          retention-days: 90
