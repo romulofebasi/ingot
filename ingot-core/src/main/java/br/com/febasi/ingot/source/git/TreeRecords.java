@@ -36,10 +36,17 @@ import java.util.stream.Stream;
  *
  * <p>A tree written by {@code ingot store import} from a cache directory (ING-33) has no
  * mirror: its record is written in format 2, which adds {@code origin cache}, and only such a
- * record is trusted without the mirror (docs/cache.md).
+ * record is trusted without the mirror (docs/cache.md). Such a tree holds regular files only,
+ * as every bundle does. A tree verified from a mirror is recorded in format 3, the fields of
+ * format 1 after its symbolic links were checked (ING-45).
  */
 final class TreeRecords {
-    private static final String FORMAT = "ingot.verified/1";
+    /**
+     * A tree verified from a mirror whose symbolic links were checked (ING-45). Format 1, written
+     * by earlier releases without that check, is no longer trusted: such a tree is hashed and
+     * checked once more and its record written again.
+     */
+    private static final String FORMAT = "ingot.verified/3";
     /** Format 1 plus an {@code origin} line: the tree came from a cache directory, not from a mirror. */
     private static final String IMPORTED = "ingot.verified/2";
     private static final String ORIGIN = "origin cache";

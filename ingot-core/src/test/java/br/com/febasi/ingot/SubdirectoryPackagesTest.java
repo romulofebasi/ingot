@@ -185,7 +185,7 @@ class SubdirectoryPackagesTest {
 
         consumer(requirement(LIB, "1.5.0", "lib"));
         IngotException e = assertThrows(IngotException.class, () -> workspace().lock(false, true));
-        assertTrue(e.getMessage().contains("contains the symbolic link src/escape that points outside lib"), e.getMessage());
+        assertTrue(e.getMessage().contains("contains the symbolic link src/escape -> ../../secret.txt, which points outside the package (the package is the subdirectory lib)"), e.getMessage());
     }
 
     @Test

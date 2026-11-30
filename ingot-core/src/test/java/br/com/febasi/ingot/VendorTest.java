@@ -362,7 +362,8 @@ class VendorTest {
     void aPackageWithASymbolicLinkCannotBeVendored() throws Exception {
         decimal.git("rm", "-q", "--cached", NESTED);
         Files.delete(decimal.directory().resolve(NESTED));
-        Files.createSymbolicLink(decimal.directory().resolve("link"), Path.of("/etc/hosts"));
+        // A link that stays inside the tree: git trees may keep it, bundles never do.
+        Files.createSymbolicLink(decimal.directory().resolve("link"), Path.of("ingot.toml"));
         decimal.commit("link");
         decimal.tag("v0.9.2");
         money.manifest(GitFixture.packageManifest("money",

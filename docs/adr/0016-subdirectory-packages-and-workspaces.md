@@ -71,6 +71,10 @@ decided per package (ING-40).
    target, or one whose `..` segments leave it) fails the command: the build could otherwise
    read a file the hash does not cover. Links that stay inside are kept.
 
+   Amended 2026-11-30 (ING-45): the refusal applies to every package, at the root of its
+   repository too, and a target that climbs with `..` after a name is refused even when it
+   looks inside ([Amendment (ING-45)](#amendment-ing-45), item 4).
+
 ### Lock and model
 
 8. A lock entry of a package in a subdirectory gains `subdir = "lib"`, after `source`. Every
@@ -134,6 +138,41 @@ decided per package (ING-40).
     every manifest of the workspace that has it.
 18. The language server completes versions and tags from the tags with the dependency's prefix
     and checks a workspace root's lock against the root and its members.
+
+## Amendment (ING-45)
+
+2026-11-30. Follow-ups of ING-21 and ING-42, settled before the contracts are declared stable
+(issue #79). Each item is implemented or declined here.
+
+### 4. Symbolic links in every package
+
+A git symbolic link is a blob with mode `120000` whose content is the target; the content hash
+covers the target string, never the file it leads to. Rule 7 refused escaping links only in
+subdirectory packages, so a root package could carry `res/key -> /home/you/.ssh/id_ed25519` and
+a build would read a file of the consumer's machine that no hash covers.
+
+1. No package may carry a link whose target is empty, absolute (a leading `/`, a drive `:` or a
+   backslash), climbs above the package root, or climbs with `..` after a name (`a/../..`).
+   The last is refused even when it looks inside: where `a/..` leads depends on whether `a` is
+   itself a link, and following links to decide is the kind of check that goes wrong
+   ([bundle.md](../bundle.md#symbolic-links)). A target that climbs only at its start and then
+   descends (`../../shared/data.txt`) stays inside wherever the tree is written, by induction
+   over the links it descends through, which obey the same rule.
+2. The rule is checked on the git tree before anything is written, so a package is refused on
+   every machine alike, and once more on the written tree before it is used: on a
+   case-insensitive volume two paths of the tree (`A` and `a`) can fold into one, so a link can
+   sit shallower than its path says; its real directory must be at least as deep as its target
+   climbs.
+3. Links that stay inside are kept and materialized as links. Refusing every link, as bundles
+   do, was rejected for git trees: a survey of 30 large Java repositories (about 500,000 files)
+   found 31 links in 7 of them, all inside their repository (documentation includes, test
+   resources, `CLAUDE.md -> AGENTS.md`), and none would be refused by this rule as root
+   packages. Bundles, vendored trees and cache directories keep refusing every link.
+4. A lock that pins a package now refused fails with the package, commit, link and target, and
+   no option accepts it: the remedy is a release without the link. Verification records written
+   before this rule are not trusted (`ingot.verified/3` replaces `/1`), so every cached tree is
+   checked once more on its first use after the upgrade. This is a behavior change for root
+   packages, stated in the release notes ([security.md](../security.md#symbolic-links)).
 
 ## Consequences
 

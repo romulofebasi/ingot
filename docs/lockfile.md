@@ -366,6 +366,9 @@ renamed into place. A record is used only when all of these hold:
 
 Anything else falls back to the full check: the tree is read from the mirror, hashed, and
 the directory on disk is hashed and compared, as before. A missing tree is written again.
+A tree is recorded only after its [symbolic links](security.md#symbolic-links) were checked;
+records written by Ingot 0.6 and earlier, which did not check them in root packages, are not
+trusted, so each tree is checked once more after an upgrade.
 
 ### `--verify`
 

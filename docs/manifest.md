@@ -105,7 +105,8 @@ name = "billing"
   three packages above resolve at independent versions. A `tag` requirement includes the
   prefix.
 - Only the subdirectory is fetched into the package's tree, hashed and built. A file outside
-  it is not part of the package, and a symbolic link that points outside it fails the command.
+  it is not part of the package, and a symbolic link that points outside it fails the command,
+  as it does in any package ([symbolic links](security.md#symbolic-links)).
 - `path` is relative: segments of letters, digits, `.`, `_` and `-`, never `.` or `..`.
 - Packages of one repository share one mirror and one host read per command.
 - Go's major-version subdirectories (`/v2`) have no special meaning: a new major is a new tag
