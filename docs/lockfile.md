@@ -117,7 +117,7 @@ hash = "sha256:3e5f...91c2"
 
 | Field | Meaning |
 | :-- | :-- |
-| `package` | The package whose processor path holds the jar. |
+| `package` | The package whose processor path holds the jar: a package path, or `.` for the root package in standalone mode. |
 | `artifact` | `group:artifact`, followed by `:extension[:classifier]` when the file is not a plain jar, as in `[[maven]]`. |
 | `version` | The resolved version, never a range. |
 | `hash` | `sha256:` and the SHA-256 of the file, computed by Ingot. |

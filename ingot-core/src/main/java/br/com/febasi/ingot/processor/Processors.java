@@ -28,6 +28,12 @@ import java.util.Optional;
  * before any processor runs. Nothing here runs or downloads a processor.
  */
 public final class Processors {
+    /**
+     * The package key of the root package in {@code [[processor]]} entries (standalone mode, where
+     * the root runs its own processors without consent): it has no package path.
+     */
+    public static final String ROOT = ".";
+
     private Processors() {}
 
     /** A package of the build list that declares processors its consumer does not allow. */

@@ -102,7 +102,7 @@ Three forces shape the design:
    and its processors, says that processors run code at build time, and prints the
    `[allow-processors]` lines that would allow them. The check runs where a build would run them:
    the Gradle plugin's value source, the Maven extension at session start and, in standalone
-   mode, before compiling. Locking, fetching, the model and the language server never run or
+   mode, right after the lock, before anything is resolved from Maven or compiled. Locking, fetching, the model and the language server never run or
    download a processor; the language server reports the same problem as a diagnostic.
 
 ### The lock
@@ -161,9 +161,9 @@ Three forces shape the design:
     - **Standalone (ING-16)**: `ingot-maven-resolver` resolves each package's processor path as
       its own graph (the declared processors as direct dependencies, runtime scope, Maven 3
       semantics), from the root's `[maven-repositories]` with their pinned groups, into
-      `$INGOT_HOME/maven/repository`; the core verifies it with the same call; the package is
+      `$INGOT_HOME/maven/repository`; the core verifies it with the same call; a git package is
       compiled with the binary-mode recipe and key below. The root and the members compile with
-      their own `[build]`, without consent. With `locked` and every entry present and verified,
+      their own `[build]`, without consent; the root's entries use the package key `.`. With `locked` and every entry present and verified,
       no repository is contacted.
 
     The cost: the entries record the host's mediation. A processor with dependencies (Dagger)
@@ -203,7 +203,7 @@ Three forces shape the design:
 ### Positive
 
 - Libraries that use Lombok, MapStruct, AutoValue, Immutables or Dagger can be Ingot packages,
-  in Gradle binary and source mode, in Maven, and in standalone mode once ING-16 applies rule 10.
+  in Gradle binary and source mode, in Maven, and in standalone mode.
 - Nothing runs at build time without an edit of the root manifest that names the package and
   the processor, and every byte that runs is pinned in the lock and visible in its diff.
 - Bridges keep resolving with the user's repositories, mirrors and credentials, and do not load

@@ -11,6 +11,7 @@ import br.com.febasi.ingot.maven.MavenResolver;
 import br.com.febasi.ingot.maven.MavenScope;
 import br.com.febasi.ingot.output.Output;
 import br.com.febasi.ingot.output.OutputCache;
+import br.com.febasi.ingot.processor.Processors;
 import br.com.febasi.ingot.resolve.Classpaths;
 import br.com.febasi.ingot.resolve.Resolution;
 import java.io.IOException;
@@ -116,22 +117,24 @@ public final class StandaloneBuild {
 
     /** The resolved project: the build list, its Maven artifacts, the jar of every git package, the units. */
     private record Project(Resolution resolution, MavenResolution maven, Map<String, Path> packageJars, List<Unit> units,
-            Map<String, Unit> byPath) {}
+            Map<String, Unit> byPath, Options options) {}
 
     private Project resolve(Options o) {
         Workspace.LockResult git = workspace.lock(o.locked(), true, o.refresh());
+        // ADR-0020: a package of the build list runs annotation processors only when the root allows each one.
+        Processors.requireAllowed(workspace.manifest(), git.resolution());
         MavenResolution maven = new MavenResolver(home, env).lock(workspace.directory(), git.resolution(),
                 new MavenResolver.Options(o.locked(), o.offline(), o.refresh(), o.verify()));
         OutputCache cache = new OutputCache(home, w -> err.println("warning: " + w));
         Map<String, Output> plan = cache.plan(git.resolution(), git.sources());
         Map<String, Path> jars = new LinkedHashMap<>();
         for (Output output : plan.values()) {
-            compiled(output, plan, cache, maven, o.verify(), jars, new HashSet<>());
+            compiled(output, plan, cache, maven, git.resolution(), o, jars, new HashSet<>());
         }
         List<Unit> units = units();
         Map<String, Unit> byPath = new HashMap<>();
         units.forEach(u -> byPath.put(u.path() == null ? "" : u.path(), u));
-        return new Project(git.resolution(), maven, jars, units, byPath);
+        return new Project(git.resolution(), maven, jars, units, byPath, o);
     }
 
     /**
@@ -139,8 +142,9 @@ public final class StandaloneBuild {
      * alone when it needs no Maven artifact ({@link OutputCache#ensure}), otherwise against the
      * jars of its closure and the compile class path of the Maven graph ({@link OutputCache#store}).
      */
-    private Path compiled(Output o, Map<String, Output> plan, OutputCache cache, MavenResolution maven, boolean verify,
-            Map<String, Path> done, Set<String> visiting) {
+    private Path compiled(Output o, Map<String, Output> plan, OutputCache cache, MavenResolution maven, Resolution resolution,
+            Options options, Map<String, Path> done, Set<String> visiting) {
+        boolean verify = options.verify();
         Path known = done.get(o.path());
         if (known != null) {
             return known;
@@ -150,7 +154,7 @@ public final class StandaloneBuild {
         }
         List<Path> classpath = new ArrayList<>();
         for (String c : o.closure()) {
-            classpath.add(compiled(plan.get(c), plan, cache, maven, verify, done, visiting));
+            classpath.add(compiled(plan.get(c), plan, cache, maven, resolution, options, done, visiting));
         }
         boolean present = verify ? cache.verify(o) : cache.present(o);
         if (!present) {
@@ -158,13 +162,27 @@ public final class StandaloneBuild {
                 cache.ensure(o, plan);
             } else {
                 classpath.addAll(maven.classpath(MavenScope.COMPILE));
-                cache.store(o, classpath);
+                List<Path> processorPath = processorPath(o.path(),
+                        resolution.find(o.path()).orElseThrow().manifest().build().processors(), options);
+                cache.store(o, classpath, processorPath);
             }
             progress.println("compiled " + o.path() + " " + o.version() + " into the output cache");
         }
         Path jar = cache.jar(o);
         done.put(o.path(), jar);
         return jar;
+    }
+
+    /**
+     * The checked processor path of a package that declares annotation processors (ADR-0020 rule
+     * 10), resolved by {@link MavenResolver#processorPath}; empty without processors.
+     */
+    private List<Path> processorPath(String pkg, List<br.com.febasi.ingot.manifest.AnnotationProcessor> processors, Options o) {
+        if (processors.isEmpty()) {
+            return List.of();
+        }
+        return new MavenResolver(home, env).processorPath(workspace.directory(), workspace.manifest(), pkg, processors,
+                new MavenResolver.Options(o.locked(), o.offline(), o.refresh(), o.verify()));
     }
 
     /** The root package unless it is only a workspace root without sources, then every member. */
@@ -389,7 +407,10 @@ public final class StandaloneBuild {
     /** Compiles {@code u}'s main sources and writes its jar unless its fingerprint is unchanged; returns whether it compiled. */
     private boolean buildMain(Unit u, Project p) {
         List<Path> classpath = classpath(u, Scope.COMPILE, p);
-        List<String> options = Javac.options(u.release(), List.of());
+        // ADR-0020: the unit's own processors, which are this repository's choice and need no consent.
+        List<Path> processorPath = processorPath(u.path() == null ? Processors.ROOT : u.path(),
+                u.manifest().build().processors(), p.options());
+        List<String> options = Javac.options(u.release(), processorPath, u.manifest().build().optionArguments());
         Fingerprint f = new Fingerprint().line("main").line("compiler " + Javac.compilerId())
                 .line("options " + String.join(" ", options)).line("main-class " + u.main())
                 .tree("java", u.src("main", "java")).tree("resources", u.src("main", "resources")).classpath("compile", classpath);

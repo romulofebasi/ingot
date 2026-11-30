@@ -245,7 +245,7 @@ it hands the standalone commands to a JVM ([native image](native-image.md#what-r
 In standalone mode the same module resolves the processor path of each package that declares
 annotation processors ([ADR-0020](adr/0020-annotation-processors.md) rule 10): the declared
 processors as the direct dependencies of their own graph, runtime scope, from the repositories
-above, never mediated with the requests of this page. The jars are pinned in the
+above, never mediated with the requests of this page (`MavenResolver.processorPath`). The jars are pinned in the
 `[[processor]]` section of the lock ([lockfile.md](lockfile.md#annotation-processors)), not in
 `[[maven]]`.
 

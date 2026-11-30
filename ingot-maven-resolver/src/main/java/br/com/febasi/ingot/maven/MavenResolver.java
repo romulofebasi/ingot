@@ -4,6 +4,10 @@ import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.lock.MavenLock;
 import br.com.febasi.ingot.lock.MavenLockEntry;
+import br.com.febasi.ingot.lock.ProcessorLockEntry;
+import br.com.febasi.ingot.manifest.AnnotationProcessor;
+import br.com.febasi.ingot.manifest.Manifest;
+import br.com.febasi.ingot.processor.Processors;
 import br.com.febasi.ingot.resolve.Resolution;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -100,6 +104,76 @@ public final class MavenResolver {
             return fromLock(requests, lock, local, credentials, options);
         }
         return resolveGraph(requests, resolution, lock, local, credentials, options);
+    }
+
+    /**
+     * The annotation processor path of one package (ADR-0020 rule 10): its declared processors as
+     * the direct dependencies of their own graph, runtime scope, Maven 3 semantics, from the
+     * repositories of {@code root} ({@code [maven-repositories]}, pinned groups included), never
+     * mediated with the build's {@code [[maven]]} graph. The jars are checked against, and
+     * recorded in, the {@code [[processor]]} entries of {@code dir/ingot.lock} by the core
+     * ({@link Processors#verify}) before they are returned.
+     *
+     * <p>When the lock already pins every declared processor for {@code pkg} and every pinned
+     * file is in the local repository with its hash, nothing is resolved or contacted.
+     *
+     * @param pkg the package path, or {@value #ROOT} for the root package
+     * @return the jars, in the order of the lock's entries
+     */
+    public List<Path> processorPath(Path dir, Manifest root, String pkg, List<AnnotationProcessor> processors, Options options) {
+        if (processors.isEmpty()) {
+            return List.of();
+        }
+        LocalArtifacts local = new LocalArtifacts(mavenHome);
+        Lockfile lock = Lockfile.read(dir).orElseThrow(() -> new IngotException("there is no " + Lockfile.FILE_NAME + " in " + dir));
+        List<ProcessorLockEntry> pinned = lock.processors().stream().filter(e -> e.pkg().equals(pkg)).toList();
+        Set<String> declared = new HashSet<>();
+        processors.forEach(ap -> declared.add(ap.gav()));
+        Set<String> have = new HashSet<>();
+        pinned.forEach(e -> have.add(e.gav()));
+        boolean answered = !options.refresh() && have.containsAll(declared)
+                && pinned.stream().allMatch(e -> local.matches(local.file(e.artifact(), e.version()), e.hash(), options.verify()));
+        List<Processors.Jar> jars = new ArrayList<>();
+        if (answered) {
+            pinned.forEach(e -> jars.add(new Processors.Jar(e.artifact(), e.version(), local.file(e.artifact(), e.version()))));
+        } else {
+            List<Dependency> dependencies = new ArrayList<>();
+            for (AnnotationProcessor ap : processors) {
+                dependencies.add(new Dependency(new DefaultArtifact(ap.group(), ap.artifact(), "jar", ap.version()), "runtime"));
+            }
+            ResolverSession.Resolved resolved;
+            try (ResolverSession session = new ResolverSession(local.repository(), Requests.repositories(root),
+                    new Credentials(env, mavenHome), options.offline())) {
+                resolved = session.resolve(dependencies);
+            } catch (IngotException e) {
+                throw new IngotException("cannot resolve the annotation processors of " + pkg + ": " + e.getMessage(), e);
+            }
+            Map<String, Path> files = new LinkedHashMap<>();
+            for (DependencyNode child : resolved.root().getChildren()) {
+                processorJars(child, files);
+            }
+            files.forEach((key, file) -> {
+                int at = key.lastIndexOf(' ');
+                jars.add(new Processors.Jar(key.substring(0, at), key.substring(at + 1), file));
+            });
+        }
+        Processors.verify(dir, pkg, jars, options.locked());
+        return Lockfile.read(dir).orElseThrow().processors().stream().filter(e -> e.pkg().equals(pkg))
+                .map(e -> local.file(e.artifact(), e.version())).toList();
+    }
+
+    /** The package key of the root package in {@code [[processor]]} entries: it has no package path. */
+    public static final String ROOT = Processors.ROOT;
+
+    private static void processorJars(DependencyNode node, Map<String, Path> out) {
+        Artifact a = node.getArtifact();
+        if (onClassPath(a)) {
+            out.putIfAbsent(LocalArtifacts.key(a.getGroupId(), a.getArtifactId(), a.getExtension(), a.getClassifier()) + " "
+                    + a.getVersion(), a.getPath());
+        }
+        for (DependencyNode child : node.getChildren()) {
+            processorJars(child, out);
+        }
     }
 
     /** Whether the locked graph holds every request and every dependency it names. */
