@@ -135,8 +135,11 @@ public final class Workspace {
      * <p>When the lock's inputs digest matches the manifest and the cache holds every locked
      * commit, the lock already answers: the build list is read from it, every tree is still
      * materialized from the cache and checked against its locked hash, and no git host is
-     * contacted (docs/lockfile.md, "The fast path"). Otherwise, or with {@code refresh},
-     * resolution asks the hosts and every rule of ADR-0004 applies.
+     * contacted (docs/lockfile.md, "The fast path"). Otherwise resolution runs, and each
+     * package the existing lock still settles is answered from the cache without reading its
+     * host (docs/lockfile.md, "Settled packages"); every other package is read from its host
+     * and every rule of ADR-0004 applies to it. With {@code refresh}, every package is read
+     * from its host.
      *
      * @param locked fail instead of changing the lock ({@code --locked})
      * @param write write {@code ingot.lock} when it changed
@@ -169,17 +172,22 @@ public final class Workspace {
             }
         }
 
-        Resolution res = new Resolver(source, parallel).resolve(manifest());
+        Map<String, Resolver.Locked> settles = refresh ? Map.of() : existing.map(Workspace::settles).orElse(Map.of());
+        Resolver.Outcome outcome = new Resolver(source, parallel, settles).resolveWithLock(manifest());
+        Resolution res = outcome.resolution();
         existing.ifPresent(lock -> checkTags(res, lock));
+        // A settled package is read from the cache, so materializing it must not ask its host either.
+        PackageSource cache = outcome.settled().isEmpty() ? source : source.offline().orElse(source);
 
         Map<String, Materialized> sources = new LinkedHashMap<>();
         List<LockEntry> entries = new ArrayList<>();
         List<ResolvedPackage> packages = res.packages();
         try (Batch<Materialized> batch = parallel.start(packages, p -> p.ref().url(), p -> {
             Optional<LockEntry> same = existing.flatMap(l -> l.find(p.path())).filter(e -> e.commit().equals(p.commit()));
+            PackageSource from = outcome.settled().contains(p.path()) ? cache : source;
             return same.flatMap(e -> source.verifiedTree(p.ref(), p.version(), p.commit(), e.hash()))
                     .map(VerifiedTree::tree)
-                    .orElseGet(() -> source.materialize(p.ref(), p.version(), p.commit()));
+                    .orElseGet(() -> from.materialize(p.ref(), p.version(), p.commit()));
         })) {
             for (int i = 0; i < packages.size(); i++) {
                 ResolvedPackage p = packages.get(i);
@@ -631,7 +639,19 @@ public final class Workspace {
                 + " (locked " + locked + ", found " + found + ")");
     }
 
-    /** A locked tag that now points elsewhere is never accepted (ADR-0004). */
+    /** What the resolver needs from each entry of {@code lock} to settle packages. */
+    private static Map<String, Resolver.Locked> settles(Lockfile lock) {
+        Map<String, Resolver.Locked> out = new LinkedHashMap<>();
+        for (LockEntry e : lock.entries()) {
+            out.put(e.path(), new Resolver.Locked(e.source(), e.version(), e.commit()));
+        }
+        return out;
+    }
+
+    /**
+     * A locked tag that now points elsewhere is never accepted (ADR-0004). Settled packages
+     * carry their locked commits, so this applies to the packages read from their hosts.
+     */
     private static void checkTags(Resolution res, Lockfile lock) {
         for (ResolvedPackage p : res.packages()) {
             lock.find(p.path()).ifPresent(e -> {

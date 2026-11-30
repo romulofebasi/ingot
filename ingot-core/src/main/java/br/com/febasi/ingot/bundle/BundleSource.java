@@ -72,6 +72,18 @@ public final class BundleSource implements PackageSource {
         return entry(ref, commit).isPresent() || fallback.cached(ref, commit);
     }
 
+    /** A bundle has no tags: they come from the other source's cache. */
+    @Override
+    public Optional<List<TaggedVersion>> cachedVersions(PackageRef ref) {
+        return fallback.cachedVersions(ref);
+    }
+
+    /** A bundled revision is accepted as {@link #revision} accepts it: the bundle matches the lock. */
+    @Override
+    public boolean cachedRevision(PackageRef ref, String commit) {
+        return entry(ref, commit).isPresent() || fallback.cachedRevision(ref, commit);
+    }
+
     /** A bundled tree has no verification record: it is always hashed through {@link #materialize}. */
     @Override
     public Optional<VerifiedTree> verifiedTree(PackageRef ref, String label, String commit, String hash) {

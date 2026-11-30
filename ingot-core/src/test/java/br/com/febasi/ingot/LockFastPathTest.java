@@ -110,8 +110,9 @@ class LockFastPathTest {
         writeApp("0.9.1", true);
 
         Workspace.LockResult r = workspace().lock(false, true);
-        assertFalse(r.offline());
-        assertTrue(git.networkCalls().contains("ls-remote"), "calls: " + git.calls());
+        assertFalse(r.offline(), "the lock no longer answers alone; resolution runs");
+        // Both packages keep their locked versions, so the lock and the mirrors settle them (ING-40).
+        assertEquals(List.of(), git.networkCalls(), "calls: " + git.calls());
         assertTrue(r.changed(), "the new digest is written");
         Lockfile after = Lockfile.read(app).orElseThrow();
         assertNotEquals(before, after.inputs());
@@ -127,7 +128,8 @@ class LockFastPathTest {
         IngotException e = assertThrows(IngotException.class, () -> workspace().lock(true, true));
         assertEquals("ingot.lock is out of date: resolution changes " + DECIMAL + " 0.9.1 to 0.9.0, removes " + MONEY
                 + ". Run `ingot lock` and commit the result.", e.getMessage());
-        assertTrue(git.networkCalls().contains("ls-remote"), "calls: " + git.calls());
+        // decimal 0.9.0 is below its lock and in the mirror, so no host is read (ING-40).
+        assertEquals(List.of(), git.networkCalls(), "calls: " + git.calls());
     }
 
     @Test
@@ -147,8 +149,9 @@ class LockFastPathTest {
         }
         Workspace.LockResult r = workspace().lock(true, true);
         assertFalse(r.offline());
-        assertTrue(git.networkCalls().contains("ls-remote"), "calls: " + git.calls());
-        assertTrue(git.networkCalls().contains("fetch"), "calls: " + git.calls());
+        // The package without a mirror is read from its host by the fetch that recreates the
+        // mirror and lists its tags; the other one is settled by the lock (ING-40).
+        assertEquals(List.of("fetch"), git.networkCalls(), "calls: " + git.calls());
 
         git.reset();
         assertTrue(workspace().lock(true, true).offline(), "the refilled cache answers again");

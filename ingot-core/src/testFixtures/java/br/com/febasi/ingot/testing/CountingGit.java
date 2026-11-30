@@ -19,10 +19,12 @@ public final class CountingGit {
 
     private final Path script;
     private final Path log;
+    private final Path args;
 
-    private CountingGit(Path script, Path log) {
+    private CountingGit(Path script, Path log, Path args) {
         this.script = script;
         this.log = log;
+        this.args = args;
     }
 
     /** Writes the wrapper script and its log into {@code dir}. */
@@ -30,13 +32,16 @@ public final class CountingGit {
         try {
             Files.createDirectories(dir);
             Path log = dir.resolve("git-calls.log");
+            Path args = dir.resolve("git-args.log");
             Path script = dir.resolve("counting-git");
             Files.writeString(log, "");
-            Files.writeString(script, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '" + log + "'\nexec git \"$@\"\n", StandardCharsets.UTF_8);
+            Files.writeString(args, "");
+            Files.writeString(script, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '" + log + "'\nprintf '%s\\n' \"$*\" >> '" + args
+                    + "'\nexec git \"$@\"\n", StandardCharsets.UTF_8);
             if (!script.toFile().setExecutable(true)) {
                 throw new IOException("cannot make " + script + " executable");
             }
-            return new CountingGit(script, log);
+            return new CountingGit(script, log, args);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -60,8 +65,25 @@ public final class CountingGit {
         return calls().stream().filter(NETWORK::contains).toList();
     }
 
+    /**
+     * The subcommands since the last reset that contacted the repository at {@code url}: every
+     * {@code ls-remote}, {@code fetch} or {@code clone} whose arguments name it.
+     */
+    public List<String> networkCalls(String url) {
+        try {
+            return Files.readAllLines(args, StandardCharsets.UTF_8).stream()
+                    .filter(line -> NETWORK.contains(line.split(" ", 2)[0]))
+                    .filter(line -> List.of(line.split(" ")).contains(url))
+                    .map(line -> line.split(" ", 2)[0])
+                    .toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     public void reset() {
         try {
+            Files.writeString(args, "");
             Files.writeString(log, "");
         } catch (IOException e) {
             throw new UncheckedIOException(e);

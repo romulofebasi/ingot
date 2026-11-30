@@ -342,7 +342,12 @@ never hidden by a cached configuration.
 When `ingot.toml` is unchanged and every locked commit is cached, the build takes the
 [lock fast path](lockfile.md#the-fast-path): no `git ls-remote`, no fetch, and every tree
 answered by its [verification record](lockfile.md#verify-once) without reading its files. It reads no tags, so a moved tag cannot change what is
-built, and it is reported by the next build that asks the hosts. Force that with
+built, and it is reported by the next build that asks the hosts. After an edit of
+`ingot.toml`, the packages the lock still settles are answered from the cache as well, and
+only the packages the edit touches are read from their hosts
+([settled packages](lockfile.md#settled-packages)). Both happen inside the value source, so
+the configuration cache inputs do not change: the result is still the build list. Force a
+read of every host with
 `-Pingot.refresh=true`, the equivalent of `ingot lock --refresh`; CI that restores
 `INGOT_HOME` from a cache should run it on a schedule, and pass `-Pingot.verify=true`
 (the equivalent of `--verify`) so every cached tree is hashed again instead of trusting

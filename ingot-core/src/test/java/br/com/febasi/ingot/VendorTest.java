@@ -292,6 +292,22 @@ class VendorTest {
     }
 
     @Test
+    void aManifestChangeThatKeepsTheLockedVersionsReadsNoHostAndBuildsFromTheVendoredTree() throws Exception {
+        workspace().vendor("ingot test");
+        // The root now also requires decimal directly, at the version the lock already has (ING-40).
+        Files.writeString(app.resolve("ingot.toml"), Files.readString(app.resolve("ingot.toml"))
+                + "\"" + DECIMAL + "\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }\n");
+        git.reset();
+
+        Workspace.LockResult r = workspace().lock(false, false);
+
+        assertEquals(List.of(), git.networkCalls(), "calls: " + git.calls());
+        assertEquals(vendored().resolve(DECIMAL + "@0.9.1"), r.sources().get(DECIMAL).directory());
+        assertEquals(vendored().resolve(MONEY + "@1.4.0"), r.sources().get(MONEY).directory());
+        assertEquals(Lockfile.read(app).orElseThrow().entries(), r.lockfile().entries());
+    }
+
+    @Test
     void lockedFailsOnAnEditedVendoredFileNamingIt() throws Exception {
         workspace().vendor("ingot test");
         Files.writeString(vendoredFile(DECIMAL, "0.9.1", NESTED), "package com.acme; class Evil {}\n");
