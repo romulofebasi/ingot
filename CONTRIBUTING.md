@@ -67,6 +67,41 @@ logos follow [TRADEMARKS.md](TRADEMARKS.md).
   It is not part of `check`; the Native workflow runs it on every push to `main` and on pull
   requests that touch the native build.
 
+## Using a local build
+
+To try a change of the Gradle plugin or the Maven extension in another project before it is
+released, consume it from your checkout instead of the published version.
+
+Gradle, with a composite build that builds the plugin from source:
+
+```kotlin
+// settings.gradle.kts of the other project
+pluginManagement {
+    includeBuild("../ingot")   // path to your checkout
+}
+
+plugins {
+    id("br.com.febasi.ingot")   // no version: the included build provides it
+}
+```
+
+Maven, with the extension installed into your local Maven repository:
+
+```console
+$ ./gradlew :ingot-maven-extension:publishToMavenLocal
+```
+
+Then use the version in `gradle.properties` of the checkout in `.mvn/extensions.xml`.
+
+A change to the build files, `buildSrc` or the publishing scripts also runs the publication
+locally, without credentials, as the Publish dry run workflow does
+([RELEASING.md](RELEASING.md#maven-central-and-the-gradle-plugin-portal)):
+
+```console
+$ sh scripts/publish-stage.sh --ephemeral-key   # stage, sign, check, rebuild and compare
+$ sh scripts/publish-smoke.sh "$(sed -n 's/^version=//p' gradle.properties)" --repository build/staging/repository
+```
+
 ## Benchmarks
 
 `sh scripts/bench.sh` runs the JMH microbenchmarks and the git graph scenarios and writes

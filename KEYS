@@ -1,0 +1,43 @@
+This file holds the OpenPGP public key that signs every Ingot artifact published to Maven
+Central and the Gradle Plugin Portal (RELEASING.md, "Verifying artifacts").
+
+pub   rsa4096 2026-11-30 [SC] [expires: 2028-11-29]
+      EA88 6FC9 A2E9 4030 F43B  22E0 B7F2 5797 003F 852C
+uid   Febasi Releases <seguranca@febasi.com.br>
+
+Import it from this file, or fetch the same key from keys.openpgp.org or
+keyserver.ubuntu.com, and check that the fingerprint matches:
+
+  gpg --import KEYS
+  gpg --keyserver hkps://keys.openpgp.org --recv-keys EA886FC9A2E94030F43B22E0B7F25797003F852C
+
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mQINBGsN+fYBEADY1fWwT9ZgoRCr5v8oBB9BKMuKdwXzxFXGUrbDYKNfrijfJyNS
+pzMkG+9P+YqAT9vRr6DYTVOVc8j5oa66ex+/I7SvNfrS2ZLejo+/0nJdsNWKfY7S
+bofQAX1m92IEPDsvEH3W8oF9TTUX0SUhQlpsa1uJ4hHKVmR1p2htRuWjaVBcWoOh
+pXyMRQLYRQIexD8e4TKJjTegH3eBkrgeos4rBklOIBXGUxzmshx6ZNKLrTMpPVjJ
+oVv7JmG8VcylF4hHR+bvGezrlBxSry/iWofnoT/j0BshG0qUfWxxo9Q2Q289/2Pw
+til+5MAeh0I48RX5qx+FNEqi30D6/dBSEIiixtLlLlr+WoXVgVVYtJrsHey9BxeQ
+7URd1HdKH0T1FvNLQaPMOwLcUOdFNGV2ZOl+4siW9eIQhpZNLC8nWnQ6WCOlitUy
+WJnCxuol2iTs5+EpUBTXptwlQUFZygifNEHRwTtNj+N9utArQO1w9CIkoqlsLdTI
+6yKEL5fx0CqJmLv1o1vntELMclugWHNVaTt0sH8RpoKEWtMRuXrVCjdB+zciPk47
+lmalGeZJlHRwJCgP1XH2ZvRafpBFONnXQvq7brgH09vZqpD19mgxloCCmOiYKcSA
+kRjtmaF+6qMC5sqsmWG3ey+pmwGt64AW+nOZu7O3IssfnFOXctg7O7bwswARAQAB
+tClGZWJhc2kgUmVsZWFzZXMgPHNlZ3VyYW5jYUBmZWJhc2kuY29tLmJyPokCcwQT
+AQgAXRYhBOqIb8mi6UAw9Dsi4LfyV5cAP4UsBQJrDfn2GxSAAAAAAAQADm1hbnUy
+LDIuNSsxLjEyLDAsMwIbAwUJA8JnAAULCQgHAgIiAgYVCgkICwIEFgIDAQIeBwIX
+gAAKCRC38leXAD+FLBFrEACEUNLer+f7ibBpSsCq/9JZDjRqq2VnX2j2B9sywEu3
+EXCJG60AFvGjE3u+QqTX1Rp/TMI16CljnebgaNDeUF9wYYX5fXYGEA/MlxqeJvot
+5UFItlRBpQVhrnuvm7m/qnpjN+c4WmDVOd1JYO6DOIR/H4w11sRTc3ebmtykN841
+naPE9XkcfNPnoOYy082+Ob4GajIdPdKICG0OH+98eE/zzTMAARjylOGU1eqbj4uq
+aUCu93XjEo+gclWqBfv1zmutY+0IHXPwJKU6esmbssZXW/YEcpFw7KFF9YumdySI
+S18nZuCVpCwC2UGSi5LH2wkAvRVEC0gZ3NnDL+uQcXGH6ZkZpeNDlsZiFaHKyDiZ
+VQZfLeK3qCzbbo6ZA9YKHX6kTFReW1XILm3TGf0BSSYo59HboJpdY8IhWrmNm8sC
+I9B3FomQpZGsN+pr3P0WvHaPFGpqXQqKXw9RZfu/VAgpCSUrlAkvKW4xsI1q3MWV
+joznakTIwdOdH8Bz1NvKNyNOXD0SvhppljvaJmGL7gzBRp5BipYQ1O6NZlMDOYo7
+dJs6xXWwGudk3fHQZZeGb8cmjNBYIIbbXwkoOl0b3eWXquzjvocdhkdZVOs0mnDN
+vzhDxWK4gII0SVTCJavfFWONuCt1bkleIyTpMSGOtXLD6AU5CWjE+DbvM7U4wfV+
+IQ==
+=LDKQ
+-----END PGP PUBLIC KEY BLOCK-----

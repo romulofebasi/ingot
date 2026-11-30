@@ -135,6 +135,10 @@ A Homebrew formula is rendered for every release (`ingot.rb` among the assets). 
 organization ([ING-18](https://github.com/romulofebasi/ingot/issues/18)); Homebrew cannot
 download private release assets.
 
+The Gradle plugin and the Maven extension (from v0.7.0) are signed with the Febasi Releases
+key `EA88 6FC9 A2E9 4030 F43B 22E0 B7F2 5797 003F 852C`, in [KEYS](KEYS); how to check them is
+in [RELEASING.md](RELEASING.md#verifying-artifacts).
+
 Without a release, build the JVM distribution or the native image from source (below).
 
 ## Use it with your build
@@ -143,8 +147,7 @@ Ingot does not ask you to leave Gradle or Maven. It adds git dependencies to the
 
 ```kotlin
 // settings.gradle.kts: next to ingot.toml
-pluginManagement { includeBuild("../ingot") }   // a checkout of this repository, until it is published
-plugins { id("br.com.febasi.ingot") }
+plugins { id("br.com.febasi.ingot") version "0.7.0" }   // Gradle Plugin Portal, from v0.7.0
 ```
 
 ```kotlin
@@ -174,7 +177,7 @@ Maven 3.9 or newer, with a core extension:
   <extension>
     <groupId>br.com.febasi.ingot</groupId>
     <artifactId>ingot-maven-extension</artifactId>
-    <version>0.6.0</version>   <!-- ./gradlew :ingot-maven-extension:publishToMavenLocal, until it is published -->
+    <version>0.7.0</version>   <!-- Maven Central, from v0.7.0 -->
   </extension>
 </extensions>
 ```

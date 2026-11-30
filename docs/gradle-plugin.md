@@ -36,23 +36,34 @@ source package as a module with real sources.
 
 ## Getting the plugin
 
-The plugin is not published to the Gradle Plugin Portal yet. Consume it from a checkout of
-this repository with a composite build:
+From v0.7.0 the plugin is published to the Gradle Plugin Portal, so one line in
+`settings.gradle.kts` is all the setup:
+
+```kotlin
+// settings.gradle.kts
+plugins {
+    id("br.com.febasi.ingot") version "0.7.0"
+}
+```
+
+The plugin jar carries `ingot-core` inside it and has no dependencies. Its plugin marker and
+jar are also on Maven Central, so a build whose `pluginManagement` repositories are Maven
+Central only, or a company mirror of it, resolves the plugin too:
 
 ```kotlin
 // settings.gradle.kts
 pluginManagement {
-    includeBuild("../ingot")   // path to a checkout of romulofebasi/ingot
-}
-
-plugins {
-    id("br.com.febasi.ingot")
+    repositories {
+        mavenCentral()
+    }
 }
 ```
 
-Gradle builds the plugin from source the first time and reuses it afterwards. Once the
-plugin is published, the `pluginManagement` block goes away and the plugin line gains a
-version: `id("br.com.febasi.ingot") version "0.3.0"`.
+Every artifact is signed with the Febasi Releases key in [KEYS](../KEYS); Gradle's
+[dependency verification](https://docs.gradle.org/current/userguide/dependency_verification.html)
+can require it, and [RELEASING.md](../RELEASING.md#verifying-artifacts) shows how to check a
+download by hand. To use an unreleased plugin from a checkout of this repository, see
+[CONTRIBUTING.md](../CONTRIBUTING.md#using-a-local-build).
 
 ## Using packages
 

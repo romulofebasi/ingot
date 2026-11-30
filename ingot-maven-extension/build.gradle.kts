@@ -1,7 +1,11 @@
 // ingot-maven-extension: the Maven core extension (ING-13). Git packages become reactor modules.
 plugins {
     id("ingot.java")
-    `maven-publish`
+    // ingot-core is copied into the extension jar, so the extension is one artifact without
+    // dependencies: .mvn/extensions.xml names it and Maven loads it into its own class realm.
+    id("ingot.embedded-core")
+    // Published to Maven Central (ING-46, RELEASING.md).
+    id("ingot.publish")
 }
 
 description = "Maven core extension that adds Ingot git packages to the reactor as synthesized modules."
@@ -12,32 +16,15 @@ description = "Maven core extension that adds Ingot git packages to the reactor 
 val mavenVersion = "3.9.16"
 val testedMaven = listOf(mavenVersion, "3.10.2", "4.0.0-rc-5")
 
-// ingot-core is copied into the extension jar, so the extension is one artifact without
-// dependencies: .mvn/extensions.xml names it and Maven loads it into its own class realm.
-val bundled = configurations.create("bundled") {
-    isCanBeConsumed = false
-    isTransitive = false
-}
-
 dependencies {
-    bundled(project(":ingot-core"))
-    compileOnly(project(":ingot-core"))
     // Maven provides its API at run time: the equivalent of the provided scope.
     compileOnly("org.apache.maven:maven-core:$mavenVersion")
-    testImplementation(project(":ingot-core"))
     testImplementation(testFixtures(project(":ingot-core")))
 }
 
 interface Injected {
     @get:Inject
     val archives: ArchiveOperations
-}
-
-tasks.jar {
-    val archives = objects.newInstance<Injected>().archives
-    from(bundled.elements.map { files -> files.map { archives.zipTree(it.asFile) } }) {
-        exclude("META-INF/MANIFEST.MF")
-    }
 }
 
 publishing {

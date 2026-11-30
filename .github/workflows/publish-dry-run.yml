@@ -1,0 +1,70 @@
+name: Publish dry run
+
+# Builds the full Maven Central bundle of the release without credentials and uploads nothing
+# (ING-46, RELEASING.md). A throwaway signing key is generated in the job; scripts/publish-stage.sh
+# stages and signs every publication, checks the bundle (layout, POMs, checksums, signatures)
+# and rebuilds HEAD in a second worktree to prove the artifacts byte-identical; then
+# scripts/publish-smoke.sh builds a clean Gradle project and a clean Maven project that
+# consume Ingot from the staged repository alone.
+#
+# Runs on pull requests that change the build or the publishing scripts, on push to main and
+# on manual dispatch. It has no secrets and no environment, so it can never publish. Not a
+# required check.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "buildSrc/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "ingot-core/build.gradle.kts"
+      - "ingot-gradle-plugin/build.gradle.kts"
+      - "ingot-maven-extension/build.gradle.kts"
+      - "KEYS"
+      - "scripts/check-bundle.sh"
+      - "scripts/publish-*.sh"
+      - ".github/workflows/publish-dry-run.yml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: publish-dry-run-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    name: Publish dry run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+
+      # xmllint reads the POMs in scripts/check-bundle.sh.
+      - name: xmllint
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libxml2-utils
+
+      - name: Stage with a throwaway key, check and compare with a rebuild
+        run: sh scripts/publish-stage.sh --ephemeral-key
+
+      - name: Consume the staged artifacts from clean projects
+        run: |
+          version=$(sed -n 's/^version=//p' gradle.properties)
+          sh scripts/publish-smoke.sh "$version" --repository build/staging/repository

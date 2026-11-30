@@ -15,6 +15,7 @@ import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.Classpath;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.TaskAction;
+import org.gradle.work.DisableCachingByDefault;
 
 /**
  * {@code ingotCompile} of a package that needs Maven artifacts to compile (ING-32): Ingot does
@@ -26,6 +27,7 @@ import org.gradle.api.tasks.TaskAction;
  * <p>It writes outside the project, into a cache that is complete or absent per key, so Gradle
  * tracks no state for it; it does nothing when the entry exists.
  */
+@DisableCachingByDefault(because = "It writes into the machine-wide output cache, which is complete or absent per key")
 public abstract class StoreOutput extends DefaultTask {
     /** The Base64 of the encoded {@link Output}. */
     @Input

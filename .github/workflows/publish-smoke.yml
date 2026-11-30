@@ -1,0 +1,39 @@
+name: Publish smoke
+
+# After a release (ING-46, RELEASING.md): builds a clean Gradle project, with the plugin from
+# the Gradle Plugin Portal and again from Maven Central only, and a clean Maven project with the
+# extension from Maven Central, all consuming the published version. Run it by hand once the
+# version is visible on both: Central usually within an hour of the release, the Plugin Portal
+# at once (after the one-time approval of a new plugin). Uses no secrets.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The published version to consume, without the v (for example 0.7.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Publish smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Consume the published version from clean projects
+        env:
+          VERSION: ${{ inputs.version }}
+        run: sh scripts/publish-smoke.sh "$VERSION"

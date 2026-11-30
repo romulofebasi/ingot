@@ -9,6 +9,13 @@ name: Release
 # ingot-<version>-<os>-<arch>.tar.gz on every platform first, and this job adds
 # SHA256SUMS and the rendered Homebrew formula (ingot.rb). No release is published
 # unless every platform built and passed its smoke test.
+#
+# Then the publish job (ING-46, RELEASING.md "Maven Central and the Gradle Plugin Portal")
+# stages the JVM artifacts, checks and signs them, proves the build reproducible, and
+# publishes them: Maven Central first, the Gradle Plugin Portal second. It is the only job
+# that runs in the `release` environment and the only one that sees its secrets. A
+# pre-release tag (`-rc.N` and the like) only validates: Central checks the bundle and the
+# deployment is dropped, and the Plugin Portal runs `publishPlugins --validate-only`.
 
 on:
   push:
@@ -16,7 +23,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   native:
@@ -29,6 +36,8 @@ jobs:
   release:
     needs: native
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,3 +120,99 @@ jobs:
             dist/ingot.rb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish:
+    name: Publish
+    needs: [native, release]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    env:
+      VERSION_TAG: ${{ github.ref_name }}
+      PRERELEASE: ${{ contains(github.ref_name, '-') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      # No Gradle cache: the published artifacts are built from the tag alone.
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-disabled: true
+
+      - name: Tag matches the build version
+        run: |
+          version=$(sed -n 's/^version=//p' gradle.properties)
+          if [ "v$version" != "$VERSION_TAG" ]; then
+            echo "::error::tag $VERSION_TAG does not match version=$version in gradle.properties"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # xmllint reads the POMs in scripts/check-bundle.sh.
+      - name: xmllint
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libxml2-utils
+
+      # Signs with the release key, checks the bundle against KEYS, and rebuilds the tag in a
+      # second worktree: every jar, POM and module file must be byte-identical.
+      - name: Stage, check and compare with a rebuild
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: sh scripts/publish-stage.sh
+
+      - name: Keep the staged bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maven-bundle
+          path: build/staging/repository
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Maven Central
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          if [ "$PRERELEASE" = true ]; then
+            sh scripts/publish-central.sh build/staging/repository "$VERSION" --validate-only
+          else
+            sh scripts/publish-central.sh build/staging/repository "$VERSION"
+          fi
+
+      # The same build directory as the staged bundle, so the jars are the ones just compared.
+      - name: Gradle Plugin Portal
+        env:
+          GRADLE_PUBLISH_KEY: ${{ secrets.GRADLE_PUBLISH_KEY }}
+          GRADLE_PUBLISH_SECRET: ${{ secrets.GRADLE_PUBLISH_SECRET }}
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          marker="https://plugins.gradle.org/m2/br/com/febasi/ingot/br.com.febasi.ingot.gradle.plugin/$VERSION/br.com.febasi.ingot.gradle.plugin-$VERSION.pom"
+          if [ "$PRERELEASE" = true ]; then
+            ./gradlew --no-configuration-cache :ingot-gradle-plugin:publishPlugins --validate-only
+          elif curl -fsS -o /dev/null --head "$marker"; then
+            echo "The plugin $VERSION is already on the Plugin Portal; nothing to publish"
+          else
+            ./gradlew --no-configuration-cache :ingot-gradle-plugin:publishPlugins
+          fi
+
+      - name: Summary
+        run: |
+          {
+            if [ "$PRERELEASE" = true ]; then
+              echo "Pre-release $VERSION_TAG: Central validated the bundle and it was dropped; the Plugin Portal validated the plugin. Nothing was published."
+            else
+              echo "Published $VERSION to Maven Central and the Gradle Plugin Portal."
+              echo
+              echo "Run the Publish smoke workflow with version $VERSION once the Plugin Portal shows the plugin (RELEASING.md)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
