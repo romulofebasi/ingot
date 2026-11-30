@@ -98,6 +98,11 @@ public final class Main {
     }
 
     public static void main(String[] args) {
+        // TEMPORARY (ING-26): a deliberate 50 ms slowdown to show that the benchmark gate fails. Reverted next.
+        long end = System.nanoTime() + 50_000_000L;
+        while (System.nanoTime() < end) {
+            Thread.onSpinWait();
+        }
         PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
         PrintStream err = new PrintStream(System.err, true, StandardCharsets.UTF_8);
         int code = new Main(out, err, System.getenv(), Path.of("").toAbsolutePath()).run(args);
