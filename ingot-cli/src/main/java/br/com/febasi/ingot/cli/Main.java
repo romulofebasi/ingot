@@ -49,6 +49,7 @@ public final class Main {
               resolve    Print the build list without writing anything
               lock       Resolve and write ingot.lock
               fetch      Download and verify the sources of every locked package
+              vendor     Copy the locked sources into vendor/ingot with a provenance record
               tree       Show the dependency graph with versions and commits
               model      Print ingot.model/1 JSON for bridges and tools
               lsp        Serve the ingot.toml language server on stdin and stdout
@@ -61,6 +62,7 @@ public final class Main {
                              and the cache already answer, so moved tags are checked
               --verify       (lock, fetch, model) Hash every cached source tree again
                              instead of trusting its verification record
+                             (vendor) Check vendor/ingot against ingot.lock, offline
               --json         (resolve) Print ingot.model/1 without fetching sources
               --no-fetch     (model) Do not materialize sources; directories are null
                              (ide sync) Download nothing; use the trees already cached
@@ -135,6 +137,7 @@ public final class Main {
                 case "resolve" -> resolve(dir, options);
                 case "lock" -> lock(dir, options);
                 case "fetch" -> fetch(dir, options);
+                case "vendor" -> vendor(dir, options);
                 case "tree" -> tree(dir, options);
                 case "model" -> model(dir, options);
                 case "lsp" -> lsp(options);
@@ -169,7 +172,8 @@ public final class Main {
         Path home = configured != null && !configured.isBlank() ? Path.of(configured)
                 : Path.of(System.getProperty("user.home"), ".ingot");
         GitSource source = new GitSource(home.toAbsolutePath(), git, w -> err.println("warning: " + w));
-        return new Workspace(dir, options.contains("--verify") ? source.verifying() : source, Parallel.fromEnvironment(env));
+        return new Workspace(dir, options.contains("--verify") ? source.verifying() : source, Parallel.fromEnvironment(env),
+                w -> err.println("warning: " + w));
     }
 
     private int init(Path dir, Set<String> options) {
@@ -235,6 +239,24 @@ public final class Main {
         allow(options, "fetch", "--refresh", "--verify");
         List<Materialized> sources = workspace(dir, options).fetch(options.contains("--refresh"));
         out.println("verified " + sources.size() + (sources.size() == 1 ? " package" : " packages"));
+        return OK;
+    }
+
+    private int vendor(Path dir, Set<String> options) {
+        allow(options, "vendor", "--verify");
+        if (options.contains("--verify")) {
+            // Offline by construction: only the lock and the vendored tree are read.
+            int n = workspace(dir).verifyVendored().size();
+            out.println("verified " + n + (n == 1 ? " vendored package" : " vendored packages") + " in " + Workspace.VENDOR_DIRECTORY);
+            return OK;
+        }
+        Workspace.VendorResult r = workspace(dir).vendor("ingot " + version());
+        if (r.lock().changed()) {
+            out.println("wrote " + Lockfile.FILE_NAME);
+        }
+        out.println(r.changed()
+                ? "vendored " + r.packages() + (r.packages() == 1 ? " package" : " packages") + " into " + Workspace.VENDOR_DIRECTORY
+                : Workspace.VENDOR_DIRECTORY + " is up to date");
         return OK;
     }
 

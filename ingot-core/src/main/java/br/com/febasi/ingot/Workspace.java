@@ -1,5 +1,8 @@
 package br.com.febasi.ingot;
 
+import br.com.febasi.ingot.bundle.Bundle;
+import br.com.febasi.ingot.bundle.BundleSource;
+import br.com.febasi.ingot.bundle.Provenance;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.Manifest;
@@ -17,6 +20,7 @@ import br.com.febasi.ingot.source.VerifiedTree;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -26,6 +30,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 
 /**
  * A project directory with an {@code ingot.toml}: the entry point every integration uses
@@ -44,9 +49,20 @@ public final class Workspace {
         }
     }
 
+    /**
+     * The outcome of {@link #vendor}.
+     *
+     * @param changed the vendored tree was written; false when it already matched the lock
+     */
+    public record VendorResult(LockResult lock, Path directory, int packages, boolean changed) {}
+
+    /** Where {@code ingot vendor} writes the locked sources, relative to the project directory. */
+    public static final String VENDOR_DIRECTORY = "vendor/ingot";
+
     private final Path dir;
     private final PackageSource source;
     private final Parallel parallel;
+    private final Consumer<String> warnings;
     private Manifest manifest;
 
     /** A workspace with the concurrency limit of {@code INGOT_JOBS}. */
@@ -59,9 +75,15 @@ public final class Workspace {
      * (docs/architecture.md, Parallel resolution). Results never depend on its limit.
      */
     public Workspace(Path dir, PackageSource source, Parallel parallel) {
+        this(dir, source, parallel, w -> {});
+    }
+
+    /** {@code warnings} receives notes that do not fail the command, such as a vendored tree that is out of date. */
+    public Workspace(Path dir, PackageSource source, Parallel parallel, Consumer<String> warnings) {
         this.dir = dir.toAbsolutePath().normalize();
         this.source = source;
         this.parallel = parallel;
+        this.warnings = warnings;
     }
 
     public Path directory() {
@@ -81,7 +103,7 @@ public final class Workspace {
 
     /** Resolves without touching the lock or materializing sources. */
     public Resolution resolve() {
-        return new Resolver(source, parallel).resolve(manifest());
+        return new Resolver(sourceFor(lockfile(), false), parallel).resolve(manifest());
     }
 
     /** Same as {@link #lock(boolean, boolean, boolean)} with the fast path allowed. */
@@ -103,18 +125,27 @@ public final class Workspace {
      * @param refresh always ask the git hosts ({@code --refresh})
      */
     public LockResult lock(boolean locked, boolean write, boolean refresh) {
+        return lock(locked, write, refresh, true);
+    }
+
+    /**
+     * {@link #lock(boolean, boolean, boolean)}; with {@code bundles}, a vendored tree that
+     * matches the existing lock serves its packages (with {@code locked} it must match).
+     */
+    private LockResult lock(boolean locked, boolean write, boolean refresh, boolean bundles) {
         Optional<Lockfile> existing = lockfile();
         if (locked && existing.isEmpty()) {
             throw new IngotException("there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first");
         }
+        PackageSource source = bundles ? sourceFor(existing, locked) : this.source;
         if (!refresh && existing.isPresent()) {
-            Optional<PackageSource> cache = answeredByCache(existing.get());
+            Optional<PackageSource> cache = answeredByCache(existing.get(), source);
             if (cache.isPresent()) {
                 return fromLock(existing.get(), cache.get(), true);
             }
         }
 
-        Resolution res = resolve();
+        Resolution res = new Resolver(source, parallel).resolve(manifest());
         existing.ifPresent(lock -> checkTags(res, lock));
 
         Map<String, Materialized> sources = new LinkedHashMap<>();
@@ -172,6 +203,7 @@ public final class Workspace {
     public List<Materialized> fetch(boolean refresh) {
         Lockfile lock = lockfile().orElseThrow(() -> new IngotException(
                 "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
+        PackageSource source = sourceFor(Optional.of(lock), true);
         Optional<PackageSource> offline = refresh ? Optional.empty() : source.offline();
         List<Materialized> out = new ArrayList<>();
         try (Batch<Materialized> batch = parallel.start(lock.entries(), LockEntry::source, e -> {
@@ -204,7 +236,7 @@ public final class Workspace {
     public Map<String, Object> model(boolean fetch, boolean refresh) {
         if (!fetch && !refresh) {
             Optional<Lockfile> lock = lockfile();
-            Optional<PackageSource> cache = lock.flatMap(this::answeredByCache);
+            Optional<PackageSource> cache = lock.flatMap(l -> answeredByCache(l, sourceFor(lock, false)));
             if (cache.isPresent()) {
                 LockResult r = fromLock(lock.get(), cache.get(), false);
                 Map<String, String> hashes = new LinkedHashMap<>();
@@ -238,7 +270,7 @@ public final class Workspace {
      * root requirements and has not been edited since) and every locked commit is cached,
      * either as a recorded verified tree or as a commit in the mirror.
      */
-    private Optional<PackageSource> answeredByCache(Lockfile lock) {
+    private Optional<PackageSource> answeredByCache(Lockfile lock, PackageSource source) {
         if (lock.inputs().isEmpty() || !lock.inputs().equals(Lockfile.inputs(manifest(), lock.entries()))) {
             return Optional.empty();
         }
@@ -300,6 +332,73 @@ public final class Workspace {
         } catch (IOException ex) {
             throw new IngotException("cannot read " + file + ": " + ex.getMessage(), ex);
         }
+    }
+
+    /**
+     * The source for a command that reads {@code lock}: the git source, or a {@link BundleSource}
+     * over it when the project has a vendored tree that copies the lock. A vendored tree with
+     * a broken layout or record always fails. One written for another lock fails with
+     * {@code strict} and is otherwise ignored with a warning, so {@code ingot lock} can still
+     * move the lock forward before {@code ingot vendor} runs again.
+     */
+    private PackageSource sourceFor(Optional<Lockfile> lock, boolean strict) {
+        Path vendored = dir.resolve(VENDOR_DIRECTORY);
+        if (!Files.exists(vendored, LinkOption.NOFOLLOW_LINKS)) {
+            return source;
+        }
+        Bundle bundle = Bundle.open(vendored, VENDOR_DIRECTORY);
+        Optional<String> reason = lock.isEmpty() ? Optional.of("there is no " + Lockfile.FILE_NAME) : bundle.mismatch(lock.get());
+        if (reason.isEmpty()) {
+            return new BundleSource(bundle, source);
+        }
+        String message = VENDOR_DIRECTORY + " does not match " + Lockfile.FILE_NAME + ": " + reason.get()
+                + ". Run `ingot vendor` and commit the result.";
+        if (strict) {
+            throw new IngotException(message);
+        }
+        warnings.accept(message + " Until then it is not used.");
+        return source;
+    }
+
+    /**
+     * Locks as {@code ingot lock} does, without reading the current vendored tree, and copies
+     * every locked package into {@value #VENDOR_DIRECTORY} with its provenance record
+     * (docs/vendor.md). A vendored tree that already verifies against the lock is left as it
+     * is, so running the command twice changes nothing.
+     *
+     * @param tool the Ingot writing the record, for example {@code ingot 0.6.0}
+     */
+    public VendorResult vendor(String tool) {
+        LockResult r = lock(false, true, false, false);
+        Path target = dir.resolve(VENDOR_DIRECTORY);
+        int count = r.lockfile().entries().size();
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                Bundle.open(target, VENDOR_DIRECTORY).verify(r.lockfile());
+                return new VendorResult(r, target, count, false);
+            } catch (IngotException stale) {
+                // Out of date or edited: written again below from the verified sources.
+            }
+        }
+        Map<String, Path> trees = new LinkedHashMap<>();
+        r.sources().forEach((path, m) -> trees.put(path, m.directory()));
+        Bundle.write(target, VENDOR_DIRECTORY, Provenance.VENDOR, tool, r.lockfile(), trees);
+        return new VendorResult(r, target, count, true);
+    }
+
+    /**
+     * Checks {@value #VENDOR_DIRECTORY} against {@code ingot.lock} without contacting any host or
+     * running git: every locked package and nothing else, every file as recorded
+     * ({@code ingot vendor --verify}). Returns the verified trees by package path.
+     */
+    public Map<String, Materialized> verifyVendored() {
+        Lockfile lock = lockfile().orElseThrow(() -> new IngotException(
+                "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
+        Path target = dir.resolve(VENDOR_DIRECTORY);
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IngotException("there is no " + VENDOR_DIRECTORY + " in " + dir + "; run `ingot vendor` first");
+        }
+        return Bundle.open(target, VENDOR_DIRECTORY).verify(lock);
     }
 
     private static Optional<VerifiedTree> recorded(PackageSource from, LockEntry e) {

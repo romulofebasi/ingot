@@ -209,6 +209,11 @@ difference. To make it the default on a CI machine instead of passing it per com
 `ingot.locked=true` in that machine's `~/.gradle/gradle.properties`. Do not put it in the
 project's `gradle.properties`, or local builds can no longer update the lock.
 
+When the project has a vendored tree (`ingot vendor`, see [vendor.md](vendor.md)), the
+synthesized projects point at `vendor/ingot/<package>@<version>` instead of the cache. The
+plugin verifies every vendored file on each build, and a locked build from a vendored tree
+needs neither the git hosts nor `INGOT_HOME`.
+
 ## Configuration cache
 
 The plugin is compatible with the configuration cache. Resolution runs as a Gradle value

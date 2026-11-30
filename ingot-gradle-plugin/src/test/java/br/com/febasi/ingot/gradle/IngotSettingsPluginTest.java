@@ -4,13 +4,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.source.git.GitRunner;
+import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.GitFixture;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
 import org.gradle.testkit.runner.BuildResult;
@@ -536,5 +541,36 @@ class IngotSettingsPluginTest {
 
         assertFalse(r.getOutput().contains("Reusing configuration cache."), r.getOutput());
         assertEquals("0.9.1", Lockfile.read(app).orElseThrow().find(DECIMAL).orElseThrow().version());
+    }
+
+    /** Removes a directory tree, read-only files included. */
+    private static void delete(Path root) throws IOException {
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                p.toFile().setWritable(true);
+                Files.delete(p);
+            }
+        }
+    }
+
+    @Test
+    void aVendoredProjectBuildsInLockedModeWithoutTheHostsOrTheCache() throws Exception {
+        new Workspace(app, new GitSource(home, new GitRunner(), w -> {})).vendor("ingot test");
+        delete(money.directory());
+        delete(decimal.directory());
+        delete(home);
+
+        BuildResult r = gradle("run", "-Pingot.locked=true").build();
+        String output = r.getOutput();
+
+        assertTrue(output.contains("total: 12.50 BRL"), output);
+        assertTrue(Files.isDirectory(app.resolve("build/ingot/money/classes/java/main/com/acme/money")), output);
+        assertEquals(2, new Workspace(app, new GitSource(home, new GitRunner(), w -> {})).verifyVendored().size(),
+                "nothing was written into the vendored tree");
+
+        Path vendored = app.resolve("vendor/ingot/" + MONEY + "@1.4.0/src/main/java/com/acme/money/Money.java");
+        Files.writeString(vendored, Files.readString(vendored).replace("BRL", "USD"));
+        String failed = gradle("compileJava", "-Pingot.locked=true").buildAndFail().getOutput();
+        assertTrue(failed.contains(MONEY + "@1.4.0/src/main/java/com/acme/money/Money.java was modified"), failed);
     }
 }

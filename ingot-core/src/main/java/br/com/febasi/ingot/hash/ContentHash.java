@@ -38,6 +38,20 @@ public final class ContentHash {
         return this;
     }
 
+    /**
+     * Adds a file whose content digest is already known, as {@code hex(sha256(content))}. The
+     * result is the same as {@link #add} with that content.
+     */
+    public ContentHash addDigest(String path, String hexDigest) {
+        files.add(new File(path.getBytes(StandardCharsets.UTF_8), hexDigest));
+        return this;
+    }
+
+    /** {@code hex(sha256(content))}: the per-file digest the content hash is built from. */
+    public static String fileDigest(byte[] content) {
+        return hex(sha256(content));
+    }
+
     /** The hash, as {@code sha256:<64 hex digits>}. */
     public String value() {
         List<File> sorted = new ArrayList<>(files);

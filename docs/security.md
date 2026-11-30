@@ -44,7 +44,7 @@ flowchart LR
 - **That the code is safe.** A locked commit can still contain malicious code. Review
   what you depend on, as with any package manager.
 - **That a repository stays available.** A deleted repository cannot be fetched. Use
-  `ingot vendor` (v0.6.0) or keep mirrors for anything critical.
+  [`ingot vendor`](vendor.md) or keep mirrors for anything critical.
 - **That the cache was not edited after it was verified.** Each tree in `~/.ingot` is
   hashed once and recorded; later commands trust the record and notice a deleted or
   replaced tree, but not a file edited in place. Anyone who can write to `~/.ingot` can
@@ -59,6 +59,11 @@ A credential in a workflow that a pull request can modify can be read by that pu
 request. For private dependencies in CI, follow
 [ADR-0008](adr/0008-private-libraries-vendor-and-export.md): vendor the sources, or let a
 protected worker export a verified bundle to the credentialless job.
+
+A vendored tree is in the repository, so a pull request can change it. It is verified
+against `ingot.lock` file by file on every build, and a changed, added or missing file, a
+symbolic link or a record for another lock fails the build
+([bundle threat model](bundle.md#threat-model)).
 
 ## Reporting a vulnerability
 

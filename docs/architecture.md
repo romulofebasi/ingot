@@ -72,6 +72,7 @@ flowchart LR
         lock[lock<br/>ingot.lock]
         hash[hash<br/>content hash]
         model[model<br/>ingot.model/1]
+        bundle[bundle<br/>vendored trees, provenance]
     end
     cli[ingot-cli] --> core
     gradle[ingot-gradle-plugin] --> core
@@ -84,6 +85,8 @@ flowchart LR
     gitsrc -.implements.-> source
     lock --> hash
     model --> resolve
+    bundle -.implements.-> source
+    bundle --> hash
 ```
 
 | Module | Responsibility | Depends on |
@@ -294,6 +297,22 @@ $INGOT_HOME
 └── out/<key>/                       compiled jar and sources jar per (commit, JDK, flags)
 ```
 
+## Vendored trees and bundles
+
+A **bundle** is a directory of locked package trees with an `ingot.provenance` record
+([bundle.md](bundle.md)). `ingot vendor` writes one into `vendor/ingot/` of the project
+([vendor.md](vendor.md)). When a bundle matches `ingot.lock`, the `Workspace` puts a
+`BundleSource` in front of the git source: locked commits are served from the bundle, after
+every file was checked against the record and the record against the lock, and nothing
+else is. Tags still come from the hosts, so resolution is unchanged; only the place the
+locked bytes are read from moves. The bridges get this without code of their own, because
+they run the same `Workspace`.
+
+The bundle code lives in the core (`br.com.febasi.ingot.bundle`): it needs only the JDK
+and the content hash, and no git. ADR-0013 planned to split the git source into
+`ingot-git` when a second source arrived; that move is left to its own change, so it is
+not mixed with new behavior.
+
 ## Usage modes
 
 [ADR-0009](adr/0009-usage-modes.md) defines how far a project hands its build to Ingot:
@@ -319,8 +338,8 @@ Ingot runs the system `git` with `GIT_TERMINAL_PROMPT=0`. Everything a developer
 configured keeps working: SSH agents, credential helpers (`gh auth setup-git`, the macOS
 keychain, Git Credential Manager), `url.<base>.insteadOf` rewrites and proxies.
 Ingot never reads, stores or logs a credential. When git reports an authentication
-failure, Ingot explains how to configure one. In CI, the trusted export flow
-([ADR-0008](adr/0008-private-libraries-vendor-and-export.md)) keeps credentials out of
+failure, Ingot explains how to configure one. In CI, vendoring and the trusted export flow
+([ADR-0008](adr/0008-private-libraries-vendor-and-export.md)) keep credentials out of
 pull-request jobs.
 
 ## The integration contract
