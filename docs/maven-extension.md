@@ -36,7 +36,7 @@ Maven needs. Then register it in `.mvn/extensions.xml` at the root of your proje
   <extension>
     <groupId>br.com.febasi.ingot</groupId>
     <artifactId>ingot-maven-extension</artifactId>
-    <version>0.2.0</version>
+    <version>0.6.0</version>
   </extension>
 </extensions>
 ```
