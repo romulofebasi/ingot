@@ -8,9 +8,9 @@ description = "Ingot resolution engine: manifest, versions, MVS, git source, loc
 
 dependencies {
     // Test only: validates emitted ingot.model/1 documents against the published schema.
-    testImplementation("com.networknt:json-schema-validator:1.5.6")
+    testImplementation("com.networknt:json-schema-validator:3.0.9")
     // Test only: ManifestSchema validates ingot.toml text against schemas/ingot.toml.schema.json.
-    testFixturesImplementation("com.networknt:json-schema-validator:1.5.6")
+    testFixturesImplementation("com.networknt:json-schema-validator:3.0.9")
 }
 
 tasks.test {
