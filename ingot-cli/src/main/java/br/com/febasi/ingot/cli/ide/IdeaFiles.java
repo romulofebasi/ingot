@@ -1,23 +1,30 @@
 package br.com.febasi.ingot.cli.ide;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 
 /**
- * The IntelliJ IDEA project files. The root is a module; every git package is a module of its
- * own (named {@code ingot.<id>}, so IntelliJ groups them under {@code ingot}) whose content root
- * is its read-only tree in the Ingot cache, as the Gradle bridge presents them. Module and
- * library dependencies follow the model's graph and are exported, so a dependency's API types
- * reach its consumers. Passed-through Maven artifacts are project libraries.
+ * The IntelliJ IDEA project files. The root is a module, every workspace member is a module
+ * named after its package whose content root is its directory, and every git package is a
+ * module of its own (named {@code ingot.<id>}, so IntelliJ groups them under {@code ingot})
+ * whose content root is its read-only tree in the Ingot cache, as the Gradle bridge presents
+ * them. Module and library dependencies follow the model's graph with the scope of their kind
+ * (ADR-0017): {@code compile} and {@code optional} as COMPILE, {@code compile-only} as PROVIDED,
+ * {@code runtime-only} as RUNTIME, dev-dependencies as TEST. A dependency of a package or a
+ * member is exported when its consumers see it ({@code compile} and {@code runtime-only}), so a
+ * dependency's API types reach its consumers. Passed-through Maven artifacts are project
+ * libraries.
  */
 final class IdeaFiles {
     static final String MODULES = ".idea/modules.xml";
     static final String MISC = ".idea/misc.xml";
     /** Directory of the package modules; every {@code .iml} in it belongs to Ingot. */
     static final String PACKAGE_DIR = ".idea/ingot";
+    /** Directory of the workspace member modules; every {@code .iml} in it belongs to Ingot. */
+    static final String MEMBER_DIR = PACKAGE_DIR + "/members";
     static final String LIBRARY_DIR = ".idea/libraries";
     /** File name prefix of the libraries Ingot writes in {@link #LIBRARY_DIR}. */
     static final String LIBRARY_PREFIX = "ingot_";
@@ -36,8 +43,9 @@ final class IdeaFiles {
         return LIBRARY_DIR + "/" + LIBRARY_PREFIX + lib.label().replaceAll("[^A-Za-z0-9]", "_") + ".xml";
     }
 
-    static String rootModuleFile(IdeLayout layout) {
-        return layout.model.root().name() + ".iml";
+    /** {@code <name>.iml} at the root, {@code .idea/ingot/members/<name>.iml} for a member. */
+    static String localModuleFile(IdeModel.Local l) {
+        return l.isRoot() ? l.name() + ".iml" : MEMBER_DIR + "/" + l.name() + ".iml";
     }
 
     static String packageModuleFile(IdeLayout.Unit u) {
@@ -49,7 +57,9 @@ final class IdeaFiles {
         Map<String, String> files = new TreeMap<>();
         files.put(MISC, misc(layout.model.root().java()));
         files.put(MODULES, modules(layout));
-        files.put(rootModuleFile(layout), rootModule(layout));
+        for (IdeModel.Local l : layout.model.locals()) {
+            files.put(localModuleFile(l), localModule(layout, l));
+        }
         for (IdeLayout.Unit u : layout.units) {
             files.put(packageModuleFile(u), packageModule(layout, u));
         }
@@ -73,7 +83,7 @@ final class IdeaFiles {
 
     private static String modules(IdeLayout layout) {
         List<String> files = new ArrayList<>();
-        files.add(rootModuleFile(layout));
+        layout.model.locals().forEach(l -> files.add(localModuleFile(l)));
         layout.units.forEach(u -> files.add(packageModuleFile(u)));
         Xml x = new Xml("  ").open("project", "version", "4").open("component", "name", "ProjectModuleManager").open("modules");
         for (String f : files) {
@@ -82,28 +92,86 @@ final class IdeaFiles {
         return x.close("modules").close("component").close("project").toString();
     }
 
-    private static String rootModule(IdeLayout layout) {
-        IdeModel.Root root = layout.model.root();
-        Xml x = start(root.java()).open("content", "url", "file://$MODULE_DIR$");
-        for (IdeLayout.Folder f : layout.rootFolders) {
-            folder(x, "file://$MODULE_DIR$/" + f.path(), f);
+    /** IntelliJ's scope of a kind; {@code null} is COMPILE, the default. */
+    static String scope(IdeModel.Kind kind) {
+        return switch (kind) {
+            case COMPILE_ONLY -> "PROVIDED";
+            case RUNTIME_ONLY -> "RUNTIME";
+            case COMPILE, OPTIONAL -> null;
+        };
+    }
+
+    /** One order entry: a module or library, its scope ({@code null} for COMPILE) and whether it is exported. */
+    private record Use(String scope, boolean exported) {
+        /** Two uses of one module: COMPILE wins, PROVIDED and RUNTIME together are COMPILE, TEST only alone. */
+        Use merge(Use other) {
+            String s;
+            if (Objects.equals(scope, other.scope)) {
+                s = scope;
+            } else if ("TEST".equals(scope)) {
+                s = other.scope;
+            } else if ("TEST".equals(other.scope)) {
+                s = scope;
+            } else {
+                s = null;
+            }
+            return new Use(s, exported || other.exported);
         }
-        x.empty("excludeFolder", "url", "file://$MODULE_DIR$/bin").empty("excludeFolder", "url", "file://$MODULE_DIR$/out")
-                .close("content");
+    }
+
+    /**
+     * The entries of a local project (the root or a member). Members are required by other
+     * local projects, so their edges are exported like a package's; the root's are not.
+     */
+    private static String localModule(IdeLayout layout, IdeModel.Local l) {
+        String base = l.isRoot() ? "file://$MODULE_DIR$" : "file://$MODULE_DIR$/../../../" + l.subdir();
+        Xml x = start(l.java()).open("content", "url", base);
+        for (IdeLayout.Folder f : IdeLayout.folders(l)) {
+            folder(x, base + "/" + f.path(), f);
+        }
+        x.empty("excludeFolder", "url", base + "/bin").empty("excludeFolder", "url", base + "/out");
+        x.close("content");
         x.empty("orderEntry", "type", "inheritedJdk").empty("orderEntry", "type", "sourceFolder", "forTests", "false");
 
-        // Module dependencies by package path; a test scope only when no main use exists.
-        Map<String, Boolean> modules = new TreeMap<>();
-        root.dependencies().forEach(p -> modules.put(p, false));
-        root.devDependencies().forEach(p -> modules.putIfAbsent(p, true));
-        root.maven().stream().filter(m -> m.providedBy() != null)
-                .forEach(m -> modules.merge(m.providedBy(), m.test(), (a, b) -> a && b));
-        modules.forEach((path, test) -> module(x, layout.unit(path), test, false));
-        Map<String, Boolean> libs = new TreeMap<>();
-        root.maven().stream().filter(m -> m.providedBy() == null)
-                .forEach(m -> libs.merge(m.coordinate(), m.test(), (a, b) -> a && b));
-        libs.forEach((coordinate, test) -> library(x, layout.libraries.get(coordinate), test, false));
+        boolean exports = !l.isRoot();
+        Map<String, Use> modules = new TreeMap<>();
+        for (String d : l.dependencies()) {
+            String name = moduleOf(layout, d);
+            if (name != null) {
+                modules.merge(name, new Use(scope(l.kind(d)), exports && l.kind(d).exported()), Use::merge);
+            }
+        }
+        for (String d : l.devDependencies()) {
+            String name = moduleOf(layout, d);
+            if (name != null) {
+                modules.merge(name, new Use("TEST", false), Use::merge);
+            }
+        }
+        Map<String, Use> libs = new TreeMap<>();
+        for (IdeModel.Maven m : l.maven()) {
+            Use use = m.test() ? new Use("TEST", false) : new Use(scope(m.kind()), exports && m.kind().exported());
+            if (m.providedBy() != null) {
+                String name = moduleOf(layout, m.providedBy());
+                if (name != null) {
+                    modules.merge(name, use, Use::merge);
+                }
+            } else if (layout.libraries.containsKey(m.coordinate())) {
+                libs.merge(m.coordinate(), use, Use::merge);
+            }
+        }
+        modules.forEach((name, use) -> module(x, name, use));
+        libs.forEach((coordinate, use) -> library(x, layout.libraries.get(coordinate), use));
         return finish(x);
+    }
+
+    /** The module of a package or member path; {@code null} for a package without a tree, reported when the layout was built. */
+    private static String moduleOf(IdeLayout layout, String path) {
+        IdeModel.Local m = layout.model.member(path);
+        if (m != null) {
+            return m.name();
+        }
+        IdeLayout.Unit u = layout.unit(path);
+        return u == null ? null : moduleName(u);
     }
 
     private static String packageModule(IdeLayout layout, IdeLayout.Unit u) {
@@ -114,13 +182,27 @@ final class IdeaFiles {
         }
         x.close("content");
         x.empty("orderEntry", "type", "inheritedJdk").empty("orderEntry", "type", "sourceFolder", "forTests", "false");
-        Map<String, Boolean> modules = new LinkedHashMap<>();
-        p.dependencies().forEach(d -> modules.put(d, false));
-        p.maven().stream().filter(m -> m.providedBy() != null).map(IdeModel.Maven::providedBy).sorted()
-                .forEach(d -> modules.put(d, false));
-        modules.keySet().forEach(d -> module(x, layout.unit(d), false, true));
-        p.maven().stream().filter(m -> m.providedBy() == null).map(IdeModel.Maven::coordinate).sorted().distinct()
-                .forEach(c -> library(x, layout.libraries.get(c), false, true));
+        Map<String, Use> modules = new TreeMap<>();
+        for (String d : p.dependencies()) {
+            String name = moduleOf(layout, d);
+            if (name != null) {
+                modules.merge(name, new Use(scope(p.kind(d)), p.kind(d).exported()), Use::merge);
+            }
+        }
+        Map<String, Use> libs = new TreeMap<>();
+        for (IdeModel.Maven m : p.maven()) {
+            Use use = new Use(scope(m.kind()), m.kind().exported());
+            if (m.providedBy() != null) {
+                String name = moduleOf(layout, m.providedBy());
+                if (name != null) {
+                    modules.merge(name, use, Use::merge);
+                }
+            } else if (layout.libraries.containsKey(m.coordinate())) {
+                libs.merge(m.coordinate(), use, Use::merge);
+            }
+        }
+        modules.forEach((name, use) -> module(x, name, use));
+        libs.forEach((coordinate, use) -> library(x, layout.libraries.get(coordinate), use));
         return finish(x);
     }
 
@@ -142,20 +224,13 @@ final class IdeaFiles {
         }
     }
 
-    /** A package without a tree has no module; it was reported when the layout was built. */
-    private static void module(Xml x, IdeLayout.Unit u, boolean test, boolean exported) {
-        if (u != null) {
-            x.empty("orderEntry", "type", "module", "module-name", moduleName(u), "exported", exported ? "" : null,
-                    "scope", test ? "TEST" : null);
-        }
+    private static void module(Xml x, String name, Use use) {
+        x.empty("orderEntry", "type", "module", "module-name", name, "exported", use.exported() ? "" : null, "scope", use.scope());
     }
 
-    /** An artifact missing from the local repository has no library; it was reported when the layout was built. */
-    private static void library(Xml x, IdeLayout.Library lib, boolean test, boolean exported) {
-        if (lib != null) {
-            x.empty("orderEntry", "type", "library", "exported", exported ? "" : null, "scope", test ? "TEST" : null,
-                    "name", libraryName(lib), "level", "project");
-        }
+    private static void library(Xml x, IdeLayout.Library lib, Use use) {
+        x.empty("orderEntry", "type", "library", "exported", use.exported() ? "" : null, "scope", use.scope(),
+                "name", libraryName(lib), "level", "project");
     }
 
     private static String library(IdeLayout.Library lib) {

@@ -151,6 +151,44 @@ public final class Workspace {
     }
 
     /**
+     * The workspace that {@code dir} is a member of (ADR-0016, amended by ING-45).
+     *
+     * @param root the workspace root directory
+     * @param subdir the member's subdirectory, as {@code [workspace] members} lists it
+     */
+    public record Enclosing(Path root, String subdir) {}
+
+    /**
+     * The workspace whose member {@code dir} is: the nearest ancestor of {@code dir} with an
+     * {@code ingot.toml} that has {@code [workspace]}, when its {@code members} list {@code dir}.
+     * Empty when {@code dir} has no {@code ingot.toml}, when that nearest workspace does not list
+     * it, or when there is none. Ancestors whose manifest has no {@code [workspace]}, or cannot be
+     * read, are passed over. Reads manifests only; no git, no network.
+     */
+    public static Optional<Enclosing> enclosing(Path dir) {
+        Path start = dir.toAbsolutePath().normalize();
+        if (!Files.isRegularFile(start.resolve(ManifestParser.FILE_NAME))) {
+            return Optional.empty();
+        }
+        for (Path a = start.getParent(); a != null; a = a.getParent()) {
+            if (!Files.isRegularFile(a.resolve(ManifestParser.FILE_NAME))) {
+                continue;
+            }
+            Optional<br.com.febasi.ingot.manifest.WorkspaceInfo> ws;
+            try {
+                ws = ManifestParser.read(a).workspaceInfo();
+            } catch (IngotException e) {
+                continue;
+            }
+            if (ws.isPresent()) {
+                String subdir = a.relativize(start).toString().replace('\\', '/');
+                return ws.get().members().contains(subdir) ? Optional.of(new Enclosing(a, subdir)) : Optional.empty();
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
      * The members of the workspace whose root manifest is {@code root}, read from {@code dir};
      * empty without a {@code [workspace]} table. For tools that hold the root manifest
      * themselves, such as an editor buffer.

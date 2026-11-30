@@ -87,6 +87,8 @@ public final class IdeCommand {
         List<String> wanted = new ArrayList<>();
         if (eclipse) {
             wanted.addAll(GitIgnore.ECLIPSE);
+            // Each member's project files are in its own directory.
+            model.members().forEach(m -> wanted.addAll(EclipseFiles.ignored(m)));
         }
         if (idea) {
             wanted.addAll(GitIgnore.IDEA);
@@ -130,6 +132,7 @@ public final class IdeCommand {
     private static List<String> stale(Path dir, Set<String> current) {
         List<String> out = new ArrayList<>();
         out.addAll(listed(dir, IdeaFiles.PACKAGE_DIR, n -> n.endsWith(".iml")));
+        out.addAll(listed(dir, IdeaFiles.MEMBER_DIR, n -> n.endsWith(".iml")));
         out.addAll(listed(dir, IdeaFiles.LIBRARY_DIR, n -> n.startsWith(IdeaFiles.LIBRARY_PREFIX) && n.endsWith(".xml")));
         out.removeAll(current);
         return out.stream().sorted().toList();

@@ -138,13 +138,59 @@ decided per package (ING-40).
     every manifest of the workspace that has it.
 18. The language server completes versions and tags from the tags with the dependency's prefix
     and checks a workspace root's lock against the root and its members.
+    Amended 2026-11-30 (ING-45): a member's manifest is checked against its workspace root's
+    lock, and the lock action locks the root (amendment, item 2).
 
 ## Amendment (ING-45)
 
 2026-11-30. Follow-ups of ING-21 and ING-42, settled before the contracts are declared stable
 (issue #79). Each item is implemented or declined here.
 
-### 4. Symbolic links in every package
+### 1. `ingot ide sync` wires members and kinds (implemented)
+
+Every member is an IntelliJ module (`.idea/ingot/members/<name>.iml`, its content root the
+member's directory) and an Eclipse project (`.project`, `.classpath` and `.settings/` in the
+member's directory). A dependency on a member is a module or project dependency, never a git
+package. Kinds become scopes: IntelliJ `COMPILE` for `compile` and `optional`, `PROVIDED` for
+`compile-only`, `RUNTIME` for `runtime-only`, `TEST` for dev-dependencies; an edge of a package or
+a member is exported when its consumers see it (`compile`, `runtime-only`). JDT has no such
+scopes and compiles the sources it links, so an Eclipse project links what its own compile needs
+and leaves runtime-only dependencies out; the remaining gaps are documented
+([ide-integration.md](../ide-integration.md#tier-2-projects-without-gradle-or-maven)). The sync
+still renders `ingot.model/1` only (ADR-0006); the model is unchanged.
+
+### 2. Commands in a member directory find the workspace (implemented)
+
+A command run in a directory whose `ingot.toml` is listed as a member by the nearest ancestor
+`ingot.toml` with `[workspace]` runs at that root, on its lock, and prints a note naming both.
+`--no-workspace` keeps the member a project of its own: a member is also a package consumers
+build alone, and its maintainer must be able to see that view. `ingot run` and `ingot package`
+pick the member they were run in. `ingot init` and `ingot lsp` are not redirected; the language
+server checks a member's buffer against the root's lock and locks the root. The search reads
+manifests only, stops at the nearest workspace, and starts only from a directory with an
+`ingot.toml`, so a project that is not a member behaves as before. Discovering the project from a
+subdirectory without a manifest (Cargo's search) is a separate change for every project, not
+only members, and is left out.
+
+### 3. A git package that requires a member stays an error (declined)
+
+Replacing the published member by the local one, as `go.work` does, was declined:
+
+- Every package of the build list is compiled in the consuming build against its own build list
+  (ADR-0017); compiled against a local member, a package's output no longer follows from content
+  hashes, so the output cache (ING-32), the bridges' binary mode and cache directories (ING-33)
+  would each need a second, uncacheable path.
+- The lock would record a package whose dependency is not in the lock, and its build would
+  depend on files of the checkout that no hash covers. The lock stays reproducible only for the
+  workspace, while a consumer outside resolves the member from its tag: two builds of one lock
+  entry would differ.
+- MVS would stop seeing the package's requirement on the member, so the version the package was
+  released against is no longer checked anywhere.
+- The usual cause is a cycle between repositories, which the error exposes. The error now says
+  how to break it: make the package a member too, or move what it uses into a package of its
+  own. It can be revisited without a format change, as the risk below says.
+
+### 4. Symbolic links in every package (implemented)
 
 A git symbolic link is a blob with mode `120000` whose content is the target; the content hash
 covers the target string, never the file it leads to. Rule 7 refused escaping links only in
@@ -174,6 +220,14 @@ a build would read a file of the consumer's machine that no hash covers.
    checked once more on its first use after the upgrade. This is a behavior change for root
    packages, stated in the release notes ([security.md](../security.md#symbolic-links)).
 
+### 5. No virtual workspace root (declined)
+
+A root without `[package]` would make `root` in `ingot.model/1` optional, which every
+integration reads (name, Java release, directory), and change the manifest schema's required
+table: a contract change for every consumer, for little gain. A root with no code of its own is
+already expressible: a `[package]` without `src/` builds nothing itself and its members build
+(standalone mode, the bridges). Revisit with data if that shape proves awkward.
+
 ## Consequences
 
 ### Positive
@@ -199,12 +253,13 @@ a build would read a file of the consumer's machine that no hash covers.
 - A monorepo renames a subdirectory: the identity changes, as for a repository rename
   (ADR-0002). Mitigation: the same future `[replace]` table.
 - A package from git depends on a member of the workspace that consumes it (a cycle between
-  repositories). Mitigation: a clear error naming the package and the member; supporting it
-  would need the local member to replace the published one in the whole graph, which can be
-  added later without changing the format.
+  repositories). Mitigation: a clear error naming the package and the member and how to break
+  the cycle; supporting it would need the local member to replace the published one in the
+  whole graph, which can be added later without changing the format (declined for now in
+  item 3 of the amendment).
 - Commands run inside a member directory treat it as a standalone project with its own lock.
-  Mitigation: the documentation says to run them at the workspace root; discovering the root
-  from a member can be added later.
+  Resolved by item 2 of the amendment: they find the workspace root, and `--no-workspace` keeps
+  the old behavior.
 
 ## Alternatives Considered
 

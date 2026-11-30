@@ -433,7 +433,8 @@ public final class Resolver {
         if (local.contains(d.path())) {
             throw new IngotException(where + " requires " + d.path() + ", which is a member of this workspace. Members are"
                     + " built from the workspace, and a package resolved from git cannot depend on one: the build would hold"
-                    + " two copies of it.");
+                    + " two copies of it." + (where.equals("root") ? "" : " Make that package a member of this workspace too, or"
+                    + " move what it uses from the member into a package of its own (docs/manifest.md#workspace)."));
         }
     }
 

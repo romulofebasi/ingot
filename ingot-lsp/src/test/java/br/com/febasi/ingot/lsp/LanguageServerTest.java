@@ -339,6 +339,32 @@ class LanguageServerTest {
                 broken.toString());
     }
 
+    @Test
+    void aMemberIsCheckedAgainstItsWorkspaceRootsLockAndLockedThere() throws Exception {
+        // ING-45: a member has no lock of its own; the root's lock is the one that applies.
+        save("[package]\nname = \"billing\"\n\n[workspace]\nrepository = \"example.com/acme/billing\"\nmembers = [\"core\"]\n");
+        Path core = Files.createDirectories(app.resolve("core"));
+        String member = GitFixture.packageManifest("core", "\"" + DECIMAL + "\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }");
+        Files.writeString(core.resolve("ingot.toml"), member);
+        lock();
+        uri = core.resolve("ingot.toml").toUri().toString();
+        assertEquals(List.of(), codes(open(member)), "the root's lock covers the member");
+
+        String more = member + "\"" + MONEY + "\" = " + moneyVersion("1.4.0") + "\n";
+        assertEquals(List.of("lock-missing-entry"), codes(change(more)), "the edited buffer is checked, not the file on disk");
+        Files.writeString(core.resolve("ingot.toml"), more);
+
+        Map<String, Object> action = codeActions(3).stream().filter(a -> "source".equals(a.get("kind"))).findFirst()
+                .orElseThrow(() -> new AssertionError("no lock action"));
+        Map<String, Object> command = map(action.get("command"));
+        int from = client.mark();
+        assertEquals("wrote ingot.lock", client.request("workspace/executeCommand",
+                obj("command", command.get("command"), "arguments", command.get("arguments"))));
+        assertTrue(Files.notExists(core.resolve("ingot.lock")), "the member has no lock of its own");
+        assertTrue(Files.readString(app.resolve("ingot.lock")).contains(MONEY), "the root's lock gained the member's requirement");
+        assertEquals(List.of(), lockOnly(diagnostics(from, version)));
+    }
+
     // no hidden network
 
 
