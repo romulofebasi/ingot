@@ -43,10 +43,10 @@ billing
 └── github.com/acme/internal-sdk 2.1.0 (0c4e88a)
 ```
 
-> Status: pre-release, private. The core resolver and CLI of milestone
-> [v0.2.0](https://github.com/romulofebasi/ingot/milestone/1) are merged, and so is the
-> Gradle settings plugin of v0.3.0; benchmarks and performance work are next. Nothing is
-> published yet. See the [roadmap](ROADMAP.md).
+> Status: pre-release, private. v0.6.0 is released: the resolver and CLI, the Gradle and
+> Maven bridges, editor support, vendoring and CI caches. The native CLI, standalone builds
+> and Maven Central artifacts are in progress for v0.7.0. Nothing is published to a plugin
+> portal or Maven Central yet. See the [roadmap](ROADMAP.md).
 
 ## Why
 
@@ -59,7 +59,7 @@ URL and a version. Java still lives in two worlds:
 | Depend on a **private** library | A token in `settings.xml` or `gradle.properties`, even to read | Your SSH agent or `gh auth`, nothing else |
 | Use your fork of a published library | Publish the fork under new coordinates | `provides = ["maven:group:artifact"]` |
 | Know a tag was not moved | Trust the server | `ingot.lock` stores the commit and a content hash |
-| Open it in your IDE | Works | Works: dependencies are source modules you can step into |
+| Open it in your IDE | Works | Works: dependencies come with sources you can step into |
 
 Gradle has had experimental source dependencies since 2018, without locking and with
 broken IDE import. JitPack builds on someone else's machine and charges for private
@@ -76,7 +76,7 @@ flowchart LR
     MD --> GP[Gradle plugin]
     MD --> MX[Maven extension]
     MD --> IDE[IDEs: sync, LSP]
-    MD --> CLI[ingot build]
+    MD --> CLI["ingot build (planned)"]
 ```
 
 1. **Identity is the repository path.** `github.com/acme/money-java` is both the name
@@ -85,7 +85,7 @@ flowchart LR
    minimum anyone in the graph asked for ([minimal version selection](docs/adr/0003-minimal-version-selection.md)).
    The same manifest resolves to the same versions next year, lockfile or not.
 3. **The lockfile is an integrity record.** It stores the commit and a SHA-256 of the
-   source tree for every package. A moved tag fails the build.
+   source tree for every package. A moved tag is never accepted: the read that sees it fails.
 4. **The core speaks one contract.** Every integration (Gradle, Maven, IDEs) consumes
    [`ingot.model/1`](docs/model.md) instead of resolving on its own.
 
@@ -173,7 +173,7 @@ Maven 3.9 or newer, with a core extension:
   <extension>
     <groupId>br.com.febasi.ingot</groupId>
     <artifactId>ingot-maven-extension</artifactId>
-    <version>0.2.0</version>   <!-- ./gradlew :ingot-maven-extension:publishToMavenLocal, until it is published -->
+    <version>0.6.0</version>   <!-- ./gradlew :ingot-maven-extension:publishToMavenLocal, until it is published -->
   </extension>
 </extensions>
 ```
@@ -200,9 +200,10 @@ Any existing Gradle or Maven library becomes an Ingot package by adding an `ingo
 at its root. The standard `src/main/java` layout is the Ingot layout.
 
 Three modes, chosen per project ([ADR-0009](docs/adr/0009-usage-modes.md)): **bridge**
-(Gradle or Maven compile git packages as source projects), **hybrid** (they consume jars
-Ingot compiled once per machine) and **standalone**, an opt-in `ingot build` with no
-plugins and no build scripts for projects that can drop Gradle or Maven.
+(Gradle or Maven compile git packages as source projects; the Maven default), **hybrid**
+(they consume jars Ingot compiled once per machine; the Gradle default) and
+**standalone**, a planned opt-in `ingot build` with no plugins and no build scripts for
+projects that can drop Gradle or Maven.
 
 ## IDE support
 
@@ -232,25 +233,23 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 | `ingot ide sync` | Write Eclipse (jdt.ls) and IntelliJ project files from the model, for projects without Gradle or Maven |
 | `ingot store status` | Show the content-addressed store, the cached source trees and the registered projects |
 | `ingot store prune` | Remove cached trees and store entries that no lock on this machine references |
+| `ingot store export` / `import <dir>` | Carry locked sources and compiled packages between machines, checked against `ingot.lock` ([cache directories](docs/cache.md)) |
 
-Add `--locked` to fail instead of changing the lock, and `--json` for machine output.
-When `ingot.lock` and the cache already answer, `lock`, `fetch` and `model` make no network
-call; add `--refresh` to ask the git hosts anyway ([the fast path](docs/lockfile.md#the-fast-path)).
-Each source tree is hashed once and recorded, so a warm command reads no package file; add
-`--verify` to hash every tree again, as CI should ([verify once](docs/lockfile.md#verify-once)).
-Tags, fetches and trees of different repositories are handled in parallel, at most 8 git
-operations per host at once; set `INGOT_JOBS` to change that, or to 1 to run sequentially. The
-result never depends on it ([parallel resolution](docs/architecture.md#parallel-resolution)).
-Source files are kept once per content in `$INGOT_HOME/store` and cloned into each tree where
-the file system can clone (APFS); `INGOT_STORE_LINK` chooses `clone`, `hardlink` or `copy`
-([the store](docs/store.md)). A clean CI machine can start from the sources and compiled
-packages of an earlier run with `ingot store import`, checked against `ingot.lock`
-([cache directories](docs/cache.md)).
-Warm commands never read a host just to look for updates. What online commands already read is
-kept in `$INGOT_HOME/freshness`, and at a terminal (never in CI) Ingot prints at most one line a
-day when it shows newer releases or a moved tag; `INGOT_NO_UPDATE_HINTS=1` turns it off. Nothing
-leaves your machine beyond the git reads you already make. Scheduled CI templates watch for
-moved tags and open update pull requests ([freshness](docs/freshness.md), [CI](docs/ci.md)).
+Add `--locked` to fail instead of changing the lock, and `--json` for machine output. Worth knowing:
+
+- **No network when the lock answers.** `lock`, `fetch` and `model` answer from `ingot.lock` and
+  the cache, and a manifest change re-reads only the packages it touches; `--refresh` asks every
+  host, as a scheduled CI job should ([fast path](docs/lockfile.md#the-fast-path),
+  [settled packages](docs/lockfile.md#settled-packages)).
+- **Verify once.** Each source tree is hashed once and recorded; `--verify` hashes every tree
+  again ([verify once](docs/architecture.md#verify-once)).
+- **Parallel.** At most 8 git operations per host at once; `INGOT_JOBS` changes the limit, never
+  the result ([parallel resolution](docs/architecture.md#parallel-resolution)).
+- **One copy per file.** Sources live once in `$INGOT_HOME/store`, cloned into trees on APFS and
+  hard-linked on Linux; `INGOT_STORE_LINK` overrides it ([the store](docs/store.md)).
+- **Update hints without phoning home.** At a terminal, never in CI, at most one line a day about
+  newer releases or a moved tag, from what online commands already read;
+  `INGOT_NO_UPDATE_HINTS=1` turns it off ([freshness](docs/freshness.md), [CI templates](docs/ci.md)).
 
 ## Badges for your repository
 
@@ -295,13 +294,15 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [Bundles and `ingot.provenance`](docs/bundle.md): the format and its verification
 - [The store](docs/store.md): the content-addressed store, link modes and `ingot store prune`
 - [Cache directories](docs/cache.md): `ingot store export` and `import` for CI and team caches, with a GitHub Actions example
+- [Freshness](docs/freshness.md): `ingot outdated`, `ingot update` and update hints
+- [CI recipes](docs/ci.md): locked builds, the moved-tag watch and update pull requests
 - [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
 - [Maven core extension](docs/maven-extension.md): setup, coordinates, locked mode, IDE check
 - [IDE integration](docs/ide-integration.md)
 - [Native image](docs/native-image.md): building the native CLI and its reachability metadata
 - [Security model](docs/security.md)
 - [Comparison with existing tools](docs/comparison.md)
-- [Benchmarks](docs/benchmarks.md): method, how to run, the v0.2.0 baseline
+- [Benchmarks](docs/benchmarks.md): method, budgets, results and the comparison with Maven and Gradle
 - [Architecture decision records](docs/adr/index.md)
 - [Brand and badges](docs/brand.md)
 
