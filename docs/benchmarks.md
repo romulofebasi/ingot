@@ -609,6 +609,47 @@ What the numbers say:
 - These numbers come from small generated sources on one machine, with the noise described
   below; they show the shape, not what a real graph gains.
 
+## Cache directories (ING-33)
+
+A clean CI run in binary mode, with an empty Ingot home, cold and with the
+[cache directory](cache.md) of an earlier run, measured by `CacheTransportMeasurement` in
+`ingot-gradle-plugin` on the graph of [binary mode](#binary-mode-ing-32), skipped unless
+`INGOT_MEASURE=1`:
+
+```console
+$ INGOT_MEASURE=1 INGOT_MEASURE_PACKAGES=30 INGOT_MEASURE_CLASSES=40 \
+    ./gradlew :ingot-gradle-plugin:test --tests '*CacheTransportMeasurement' --rerun --no-configuration-cache -i
+```
+
+| Scenario | What runs |
+| :-- | :-- |
+| cold | `compileJava -Pingot.locked=true` in a fresh checkout with an empty home: every package is fetched from its repository and compiled |
+| warm cache directory | `store import --trust-outputs` of a cache directory exported (with `--prune`) by an earlier run, with the default check (one output drawn at random compiled again, with the imported packages it compiles against), then the same build with the repositories moved away, so nothing can be fetched |
+
+The import runs in the test JVM through the core API, so the CLI's JVM start (about 0.2 s) is
+not included. Laptop (Apple M3 Pro), 2026-11-30, warm Gradle daemon, median of 3 runs,
+milliseconds:
+
+| Graph | Cache directory | cold | warm: import | warm: build | warm: total |
+| :-- | --: | --: | --: | --: | --: |
+| 12 packages, 20 classes each | 727 KiB | 2409 | 487 | 138 | 601 |
+| 30 packages, 40 classes each | 3455 KiB | 6778 | 1789 | 185 | 1974 |
+
+- **The acceptance holds**: with the warm cache directory the build asks no git host (the
+  repositories are gone) and compiles no package. The functional test
+  `CacheTransportBuildTest` checks the same with the jars' inodes and times.
+- **Import is hashing and the check.** Every source file is hashed when its entry is verified
+  and again as it is written into the store. The default check compiles one package drawn at
+  random and, so that no compile reads a jar from the cache, every imported package it compiles
+  against. In this graph package `i` compiles against every package after it, so the check
+  compiles half the graph on average; that is most of the import time at 30 packages. A graph
+  with a flatter closure costs less; `--check-outputs 0` leaves only the hashing. Before the
+  security review the check compiled the sample against the cache's jars, and the import took
+  244 ms and 783 ms.
+- The build is the configuration and the consumer's own compile.
+- Exporting took 154 ms and 347 ms. The compression of the archive is the CI cache's; Ingot's
+  choice not to compress is measured in [cache.md](cache.md#compression).
+
 ## Settled packages (ING-40)
 
 Before is `main` at `487b21a`; after is the same plus ING-40

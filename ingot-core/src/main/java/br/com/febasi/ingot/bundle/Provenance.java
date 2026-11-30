@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
  * syntax, safe relative file paths, no duplicates, and that the listed file digests add up
  * to each package's content hash. {@link Bundle} checks the tree on disk against it.
  *
- * @param kind {@value #VENDOR} or {@value #EXPORT}: the command that wrote it
+ * @param kind {@value #VENDOR}, {@value #EXPORT} or {@value #CACHE}: the command that wrote it
  * @param tool the Ingot that wrote it, for example {@code ingot 0.6.0}
  * @param created when it was written, an ISO-8601 instant in UTC
  * @param lock {@link br.com.febasi.ingot.lock.Lockfile#digest()} of the lock it was written for
@@ -37,6 +37,8 @@ public record Provenance(String kind, String tool, String created, String lock, 
     public static final int FORMAT = 1;
     public static final String VENDOR = "vendor";
     public static final String EXPORT = "export";
+    /** One package of a cache directory, written by {@code ingot store export} (ING-33, docs/cache.md). */
+    public static final String CACHE = "cache";
 
     private static final Set<String> TOP = Set.of("provenance-version", "kind", "ingot", "created", "lock", "package");
     private static final Set<String> KEYS = Set.of("path", "version", "source", "tag", "commit", "hash", "files");
@@ -86,7 +88,11 @@ public record Provenance(String kind, String tool, String created, String lock, 
     public String render() {
         StringBuilder sb = new StringBuilder();
         sb.append("# ").append(FILE_NAME).append(": written by `")
-                .append(kind.equals(VENDOR) ? "ingot vendor" : "ingot fetch --export").append("`. Do not edit.\n");
+                .append(switch (kind) {
+                    case VENDOR -> "ingot vendor";
+                    case CACHE -> "ingot store export";
+                    default -> "ingot fetch --export";
+                }).append("`. Do not edit.\n");
         sb.append("provenance-version = ").append(FORMAT).append('\n');
         field(sb, "kind", kind);
         field(sb, "ingot", tool);
@@ -130,8 +136,8 @@ public record Provenance(String kind, String tool, String created, String lock, 
             throw invalid(source, "unsupported provenance-version " + root.get("provenance-version") + "; this ingot reads version " + FORMAT);
         }
         String kind = string(root, "kind", source);
-        if (!kind.equals(VENDOR) && !kind.equals(EXPORT)) {
-            throw invalid(source, "kind must be \"" + VENDOR + "\" or \"" + EXPORT + "\"");
+        if (!kind.equals(VENDOR) && !kind.equals(EXPORT) && !kind.equals(CACHE)) {
+            throw invalid(source, "kind must be \"" + VENDOR + "\", \"" + EXPORT + "\" or \"" + CACHE + "\"");
         }
         String tool = string(root, "ingot", source);
         String created = string(root, "created", source);

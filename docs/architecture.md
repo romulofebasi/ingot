@@ -248,6 +248,11 @@ the JDK, the options and the commits and content hashes of the package and every
 compiles against ([store.md](store.md#compiled-outputs)). They are written once per machine,
 renamed into place like store entries, and pruned with the trees they were compiled from.
 
+A [cache directory](cache.md) (ING-33) carries trees and compiled outputs to a clean machine:
+`ingot store import` checks every source file against `ingot.lock`, writes the trees into `src/`
+through the store with a verification record marked as imported, which is trusted without a
+mirror, and imports compiled outputs only on request.
+
 Mirrors make repeated resolution offline-capable: with a mirror in place, `ls-remote` is
 attempted first and a network failure falls back to the mirror's tags with a warning. Every
 repository a command reads online is asked for its tags once, also for a `rev` requirement

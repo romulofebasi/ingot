@@ -148,7 +148,7 @@ public final class OutputCache {
             out.put(p.path(), new Output(sha256(String.join("\n", key) + "\n"), p.path(), p.version(), p.commit(),
                     coordinate.substring(0, colon), coordinate.substring(colon + 1), release(p),
                     sources.get(p.path()).directory().toAbsolutePath().normalize(), dependencies, List.copyOf(closure), trees,
-                    List.copyOf(artifacts)));
+                    List.copyOf(artifacts), compiler));
         }
         return out;
     }
@@ -285,6 +285,14 @@ public final class OutputCache {
      * existing one is kept and the temporary copy removed.
      */
     void publish(Output o, JavaCompilation.Jars jars) {
+        publish(o, jars, false);
+    }
+
+    /** The record line of an entry imported from a cache directory (ING-33), which export leaves out unless asked. */
+    static final String IMPORTED = "origin cache";
+
+    /** {@link #publish(Output, JavaCompilation.Jars)}; {@code imported} marks an entry that came from a cache directory. */
+    void publish(Output o, JavaCompilation.Jars jars, boolean imported) {
         Path tmp = null;
         try {
             tmp = temporary(o);
@@ -296,6 +304,9 @@ public final class OutputCache {
             write(tmp.resolve(o.file(".pom")), pom);
             write(tmp.resolve(o.file(".module")), module);
             StringBuilder record = new StringBuilder(o.encode());
+            if (imported) {
+                record.append(IMPORTED).append('\n');
+            }
             record.append(FILE).append(o.jar()).append(' ').append(sha256(jars.jar())).append('\n');
             record.append(FILE).append(o.file("-sources.jar")).append(' ').append(sha256(jars.sources())).append('\n');
             write(tmp.resolve(RECORD), record.toString().getBytes(StandardCharsets.UTF_8));

@@ -96,6 +96,18 @@ public interface PackageSource {
     }
 
     /**
+     * Writes a tree that a cache directory supplied into this source's cache and records it as
+     * verified, after checking that {@code files} (path to content) add up to {@code hash}
+     * (ING-33, docs/cache.md). Empty for a source without a cache, which cannot take one.
+     *
+     * @throws br.com.febasi.ingot.IngotException when the files do not add up to {@code hash}
+     */
+    default Optional<Materialized> install(PackageRef ref, String label, String commit, String hash,
+            java.util.Map<String, byte[]> files) {
+        return Optional.empty();
+    }
+
+    /**
      * The Ingot home ({@code INGOT_HOME}) this source caches in, where commands keep state that
      * belongs to this machine and never to a checkout, such as import records
      * (docs/trusted-export.md). Empty for a source without one.

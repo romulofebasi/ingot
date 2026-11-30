@@ -41,6 +41,12 @@ Amended 2026-11-30 (ING-39), with the reasoning in [store.md](../store.md#hard-l
 
 - `auto` hard-links on Linux file systems (ext2, ext3, ext4, XFS, Btrfs, ZFS, F2FS, overlay, tmpfs), where nothing can be cloned and a copy shares nothing. The ING-31 amendment kept hard links opt-in everywhere; that took the rule from the exception. A write through a link needs a tool that makes a read-only file writable or a process running as root, binary mode (the Gradle default since ING-32) shows IDEs sources jars instead of store trees, and pnpm has hard-linked by default since 2017 with rare damage. APFS keeps clones; other file systems keep copies. `INGOT_STORE_LINK=copy` remains for setups where the exception is likely.
 
+Amended 2026-11-30 (ING-33), with the design and the measurements in [cache.md](../cache.md):
+
+- Rule 4 is kept for the local store and changed for transport: Ingot moves store entries and outputs between machines as a **cache directory**, a plain directory that Ingot does not compress, not as zstd bundles. On a realistic set, zstd and deflate (`java.util.zip`) differ by 3% of the size (sources compress about 6 to 1 with either, jars by about 10%), the JDK has no zstd, a zstd module would add a native library and a decompressor of untrusted input to the CLI for that 3%, and `actions/cache` already compresses its archive with zstd, so an archive compressed by Ingot would be compressed twice. A plain directory is verified by the bundle code with no archive path rules, and synchronizes entry by entry for a team cache. Compression belongs to the transport.
+- Entries are per package: sources as a one-package bundle of the ING-15 format, named by the digest of a lock of that package alone, and outputs under their ING-32 key. A cache of an earlier lock serves every package that did not change.
+- Sources from a cache are verified against `ingot.lock` file by file before they are written into the store; compiled outputs are imported only on request (`--trust-outputs`), under a key computed again from the lock, only with their whole closure, with a sample compiled again here together with its imported closure and compared byte for byte, and are not passed on to another cache without `--include-imported`. Trees imported this way are recorded as imported and trusted without a mirror.
+
 ## Consequences
 
 ### Positive
@@ -66,3 +72,4 @@ Amended 2026-11-30 (ING-39), with the reasoning in [store.md](../store.md#hard-l
 
 - Tracking: [ING-23](https://github.com/romulofebasi/ingot/issues/25), [ING-31](https://github.com/romulofebasi/ingot/issues/33), [ING-32](https://github.com/romulofebasi/ingot/issues/34), [ING-33](https://github.com/romulofebasi/ingot/issues/35)
 - [Architecture](../architecture.md)
+- [Cache directories](../cache.md)
