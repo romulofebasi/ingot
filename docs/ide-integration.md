@@ -255,7 +255,7 @@ attached to every TOML file next to Taplo.
 
 | Capability | What it does | Network |
 | :-- | :-- | :-- |
-| Completion | Inside a version string (`"1.4.0"`, `{ version = "..." }`) lists the semver tags of that repository, newest first; inside `{ tag = "..." }` lists the tag names. Tags that are not versions are left out. | Yes: `git ls-remote`, only when completion is requested, cached for 5 minutes per URL |
+| Completion | Inside a version string (`"1.4.0"`, `{ version = "..." }`) lists the semver tags of that repository, newest first; inside `{ tag = "..." }` lists the tag names. Tags that are not versions are left out. | Yes: `git ls-remote` (for a repository with no mirror yet, the fetch that creates it), only when completion is requested, cached for 5 minutes per URL |
 | Hover | On a dependency: the locked version and tag, the full commit, the source URL, and who requires it (this manifest and every locked package that depends on it) | No: reads `ingot.lock` |
 | Diagnostics | TOML syntax and manifest errors at the position the core parser reports; every invalid package path; no `ingot.lock` yet; lock out of date, on the dependency that changed; two majors of one package in the graph, when the git cache already holds the graph | No: the buffer, `ingot.lock` and the git cache |
 | Code action: update | Update to the latest compatible tag: same major, no pre-release, keeping the `version` or `tag` spelling | No: tags from the last completion or from the cache |

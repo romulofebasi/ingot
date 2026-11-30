@@ -304,19 +304,60 @@ rerun before anyone reads them as a regression. In `shared-3`, the disk ratio is
 10 packages and 1.013 at 100 packages: the second figure matches v0.2.0, and the first
 is still within the 1.2 budget.
 
+## Minimal fetch (ING-29)
+
+Before is `main` at `b676453` (with parallel resolution, ING-28); after is the same plus
+ING-29 ([minimal fetch](architecture.md#minimal-fetch)). Same laptop on 2026-11-30, 3 runs
+per cell after one warmup, both builds measured in the same session and alternated,
+default `INGOT_JOBS` (8). `add-one` at 50 packages is the median of a second, alternated rerun; the first run gave 2.49 s and 2.81 s, which the rerun did not reproduce.
+
+| Scenario | Packages | Latency | Before | After | Connections before / after | Transferred before / after |
+| :-- | --: | --: | --: | --: | --: | --: |
+| cold | 10 | 50 ms | 2.69 s | 2.04 s | 20 / 10 | 53.5 / 48.4 KiB |
+| warm | 10 | 50 ms | 1.64 s | 1.21 s | 10 / 10 | 5.2 / 5.2 KiB |
+| update-one | 10 | 50 ms | 1.27 s | 1.13 s | 10 / 10 | 5.2 / 5.2 KiB |
+| add-one | 10 | 50 ms | 1.48 s | 1.29 s | 12 / 11 | 10.5 / 10.0 KiB |
+| clean-ci | 10 | 50 ms | 2.58 s | 2.05 s | 20 / 10 | 53.5 / 48.4 KiB |
+| warm | 50 | 50 ms | 2.86 s | 2.89 s | 50 / 50 | 26.0 / 26.0 KiB |
+| update-one | 50 | 50 ms | 2.21 s | 2.35 s | 50 / 50 | 26.0 / 26.0 KiB |
+| add-one | 50 | 50 ms | 2.44 s | 2.34 s | 52 / 51 | 31.3 / 30.8 KiB |
+| cold | 100 | 100 ms | 15.84 s | 12.95 s | 200 / 100 | 537.0 / 485.9 KiB |
+| clean-ci | 100 | 100 ms | 15.84 s | 12.72 s | 200 / 100 | 537.0 / 485.9 KiB |
+
+A cold cache now opens one connection per repository instead of two. Scenarios with every
+mirror in place (`warm`, `update-one`) still list the tags of every package with
+`ls-remote`, so they are unchanged within the noise; at 50 packages their time is the five
+levels of the graph, each a round of listings. The generated graphs have one commit per
+version, so the bytes barely move here.
+
+A separate run measured the history a mirror no longer receives: one package with 300
+commits and 10 releases (8.2 MiB of objects upstream), served at 50 ms through the same
+kind of proxy, the cache size measured with `du`.
+
+| Step | Before | After |
+| :-- | --: | --: |
+| Cold `ingot lock`, mirror size | 8.3 MiB | 5.7 MiB |
+| Cold `ingot lock`, wall clock | 0.76 s | 0.55 s |
+| 30 more commits and a release upstream, project raised to it: mirror growth | 756 KiB | 156 KiB |
+| Same, wall clock | 0.72 s | 0.63 s |
+
+A cold mirror still receives the snapshot of every tag; with many releases whose trees
+differ a lot, that is most of the repository. A commit fetched later is only its snapshot.
+
 ## ADR-0011 budgets
 
 | Budget | Target | v0.2.0 | Main at `1ba82da` | Status |
 | :-- | :-- | :-- | :-- | :-- |
 | `ingot --version`, native image | 50 ms | No native image yet. On the JVM, `--version` takes 38 ms (median of 10, informal timing outside the harness) | Not measured | Not measurable |
 | No-op `lock --locked`, 50 packages, warm | 100 ms native, 400 ms JVM | 6.94 s at 0 ms, 17.55 s at 50 ms | 109 ms at 0 ms, 127 ms at 50 ms (p95 429 ms) | JVM budget met on main, not in v0.2.0; native not measurable |
-| One dependency changed, 50 packages, 50 ms | 1 s | `update-one` 18.03 s | 27.27 s (noisy run) | Not met |
-| Cold, 100 packages, depth 5, 100 ms | 3 s | 74.24 s | 87.50 s (noisy run) | Not met |
+| One dependency changed, 50 packages, 50 ms | 1 s | `update-one` 18.03 s | 27.27 s (noisy run); 2.21 s with ING-28, 2.35 s with ING-29 | Not met |
+| Cold, 100 packages, depth 5, 100 ms | 3 s | 74.24 s | 87.50 s (noisy run); 15.84 s with ING-28, 12.95 s with ING-29 | Not met |
 | Three projects sharing dependencies, disk | 1.2 times one project | 1.013 | 1.013 at 100 packages, 1.129 at 10 | Met |
 
-The remaining time budgets need the rest of the planned architecture work: parallel
-resolution (ING-28, merged after these runs and not yet measured) and fewer round trips
-per package, so that a change to one dependency does not contact every other package.
+The remaining time budgets need the rest of the planned architecture work. Parallel
+resolution (ING-28) and minimal fetch (ING-29) are measured above. What is left is that a
+command which has to resolve still lists the tags of every package, one level of the graph
+after another, so that a change to one dependency contacts every other package.
 
 ## Noise and limits
 

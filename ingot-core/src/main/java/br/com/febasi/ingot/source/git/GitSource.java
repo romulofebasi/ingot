@@ -41,8 +41,11 @@ import java.util.stream.Stream;
  * Packages from git, through a bare mirror per URL under {@code INGOT_HOME/git} and
  * read-only source trees under {@code INGOT_HOME/src} (docs/architecture.md, Caches).
  *
- * <p>Tags come from {@code git ls-remote}, so they reflect the server now; when the server
- * cannot be reached and a mirror exists, the mirror's tags are used with a warning.
+ * <p>Tags reflect the server now. A repository without a mirror is asked once: the fetch that
+ * creates the mirror brings every tag with its snapshot only ({@code --depth=1}), and the tags
+ * are read from it. A repository with a mirror is listed with {@code git ls-remote}, and a commit
+ * the mirror lacks is then fetched alone, by its id and without its history (ING-29). When the
+ * server cannot be reached and a mirror exists, the mirror's tags are used with a warning.
  *
  * <p>The {@link #offline()} view reads the mirrors only: it never runs {@code ls-remote},
  * {@code fetch} or {@code clone}, and it fails for a repository that has no mirror yet.
@@ -52,8 +55,9 @@ import java.util.stream.Stream;
  * The {@link #verifying()} view ignores the records, so every tree is hashed again.
  *
  * <p>An instance is safe for concurrent use. Tags are listed and a mirror is fetched at most
- * once per URL and instance, by the first caller; concurrent callers for the same URL wait
- * for it. Creating or fetching into a mirror holds its {@link MirrorLock}, which also
+ * once per URL and instance, by the first caller, and a missing commit is fetched at most once
+ * per instance; concurrent callers wait for it. Creating or fetching into a mirror holds its
+ * {@link MirrorLock}, which also
  * excludes other processes sharing {@code INGOT_HOME}; a new mirror is built in a temporary
  * directory and renamed into place, so readers never see a partial one.
  */
@@ -62,7 +66,8 @@ public final class GitSource implements PackageSource {
     private final GitRunner git;
     private final Consumer<String> warnings;
     private final Map<String, Once<List<TaggedVersion>>> versions = new ConcurrentHashMap<>();
-    private final Map<String, Once<Path>> fetched = new ConcurrentHashMap<>();
+    /** Commits fetched alone, by {@code url + " " + commit}. */
+    private final Map<String, Once<Boolean>> fetched = new ConcurrentHashMap<>();
     /** URLs whose tags this instance listed from the host itself. */
     private final Set<String> listed = ConcurrentHashMap.newKeySet();
     private final boolean offline;
@@ -92,8 +97,13 @@ public final class GitSource implements PackageSource {
 
     @Override
     public List<TaggedVersion> versions(PackageRef ref) {
+        return versions(ref, "list the tags of");
+    }
+
+    /** The tags of {@code ref}, listed once per instance; {@code action} names the step in a failure. */
+    private List<TaggedVersion> versions(PackageRef ref, String action) {
         return versions.computeIfAbsent(ref.url(), url -> new Once<>())
-                .get(() -> offline ? toVersions(mirrorTags(cachedMirror(ref))) : listTags(ref));
+                .get(() -> offline ? toVersions(mirrorTags(cachedMirror(ref))) : listTags(ref, action));
     }
 
     @Override
@@ -132,7 +142,12 @@ public final class GitSource implements PackageSource {
         return mirror;
     }
 
-    private List<TaggedVersion> listTags(PackageRef ref) {
+    private List<TaggedVersion> listTags(PackageRef ref, String action) {
+        Optional<Map<String, String>> created = createMirror(ref, action);
+        if (created.isPresent()) {
+            listed.add(ref.url());
+            return toVersions(created.get());
+        }
         GitRunner.Result r = git.run(null, List.of("ls-remote", "--tags", ref.url()));
         Map<String, String> tags;
         if (r.exitCode() == 0) {
@@ -141,7 +156,7 @@ public final class GitSource implements PackageSource {
         } else {
             Path mirror = mirror(ref);
             if (!Files.isDirectory(mirror)) {
-                throw failure(ref, "list the tags of", r.stderr());
+                throw failure(ref, action, r.stderr());
             }
             warn("cannot reach " + ref.url() + " (" + firstLine(r.stderr()) + "); using the tags cached in " + mirror);
             tags = mirrorTags(mirror);
@@ -369,58 +384,106 @@ public final class GitSource implements PackageSource {
     }
 
     /**
-     * The mirror of {@code ref}, fetched first unless this instance already asked the host for
-     * its tags and the mirror holds {@code commit}. A commit names its content for good, so a
-     * cached one needs no second round trip: the tags that chose it came from {@code ls-remote},
-     * which is where moved tags are noticed. Without that {@code ls-remote} (a {@code rev}
-     * requirement, {@code fetch}), the mirror is fetched, so every repository a command reads
-     * online is still asked once.
+     * The mirror of {@code ref}, holding {@code commit} when the host has it. The tags are
+     * listed first, once per instance, even for a {@code rev} requirement or {@code fetch}: every
+     * repository a command reads online is asked once, moved tags are noticed there, and a
+     * repository without a mirror gets one from that same fetch. A commit the mirror still lacks
+     * (a new release, a revision) is then fetched alone. A commit names its content for good, so
+     * a cached one needs nothing more. Offline, the mirror must exist.
      */
     private Path mirrorWith(PackageRef ref, String commit) {
-        Path mirror = mirror(ref);
-        if (!offline && listed.contains(ref.url()) && Files.isDirectory(mirror)
-                && git.run(mirror, List.of("cat-file", "-e", commit + "^{commit}")).exitCode() == 0) {
-            return mirror;
-        }
-        return fetch(ref);
-    }
-
-    /**
-     * Ensures the mirror exists and has been fetched once by this instance; offline, only that
-     * it exists. Concurrent callers for one URL wait for the first.
-     */
-    private Path fetch(PackageRef ref) {
         if (offline) {
             return cachedMirror(ref);
         }
-        return fetched.computeIfAbsent(ref.url(), url -> new Once<>()).get(() -> update(ref));
+        versions(ref, "fetch");
+        Path mirror = mirror(ref);
+        if (listed.contains(ref.url()) && !has(mirror, commit)) {
+            fetched.computeIfAbsent(ref.url() + " " + commit, k -> new Once<>()).get(() -> fetchCommit(ref, commit));
+        }
+        return mirror;
     }
 
-    /** Creates or fetches into the mirror of {@code ref} while holding its lock. */
-    private Path update(PackageRef ref) {
+    private boolean has(Path mirror, String commit) {
+        return Files.isDirectory(mirror) && git.run(mirror, List.of("cat-file", "-e", commit + "^{commit}")).exitCode() == 0;
+    }
+
+    /**
+     * Creates the mirror of {@code ref} when there is none, and returns the tags it was created
+     * with; empty when a mirror exists. One fetch lists the tags and downloads the snapshot of
+     * each tagged commit without its history ({@code --depth=1}). The tree of a fetched commit is
+     * complete, which is all the content hash needs (ADR-0004).
+     */
+    private Optional<Map<String, String>> createMirror(PackageRef ref, String action) {
         Path mirror = mirror(ref);
+        if (Files.isDirectory(mirror)) {
+            return Optional.empty();
+        }
         MirrorLock lock = MirrorLock.acquire(mirror);
         try {
-            if (!Files.isDirectory(mirror)) {
-                create(ref, mirror);
-                return mirror;
+            if (Files.isDirectory(mirror)) {
+                // Another process created it while this one waited for the lock.
+                return Optional.empty();
             }
-            GitRunner.Result r = git.run(mirror, fetchArguments(ref));
-            if (r.exitCode() != 0) {
-                warn("cannot fetch " + ref.url() + " (" + firstLine(r.stderr()) + "); using the cached mirror");
-            }
-            return mirror;
+            create(ref, mirror, action);
+            return Optional.of(mirrorTags(mirror));
         } finally {
             lock.close();
         }
     }
 
     /**
+     * Fetches one commit into an existing mirror, holding its lock, without its history, by its
+     * id. Protocol v2 serves any commit the host has without a round trip to list refs; protocol
+     * v0 serves a commit a tag advertises. A host that refuses the id (a {@code rev} commit no
+     * tag names, over protocol v0) gets the fetch Ingot 0.2 did: every branch and tag with full
+     * history. The commit is kept under its tag names, or under {@code refs/ingot/commits/}, so it
+     * stays reachable. Returns whether the mirror holds the commit; a failure is reported by the
+     * caller that reads it.
+     */
+    private boolean fetchCommit(PackageRef ref, String commit) {
+        Path mirror = mirror(ref);
+        MirrorLock lock = MirrorLock.acquire(mirror);
+        try {
+            if (has(mirror, commit)) {
+                return true;
+            }
+            List<String> tags = new ArrayList<>();
+            for (TaggedVersion v : versions(ref, "fetch")) {
+                if (v.commit().equals(commit)) {
+                    tags.add(v.tag());
+                }
+            }
+            List<String> byId = new ArrayList<>(SNAPSHOT);
+            byId.add(ref.url());
+            if (tags.isEmpty()) {
+                byId.add("+" + commit + ":refs/ingot/commits/" + commit);
+            }
+            tags.forEach(t -> byId.add("+" + commit + ":refs/tags/" + t));
+            if (git.run(mirror, byId).exitCode() == 0 && has(mirror, commit)) {
+                return true;
+            }
+            List<String> everything = new ArrayList<>(List.of("fetch", "--quiet", "--force", "--no-write-fetch-head"));
+            if (git.run(mirror, List.of("rev-parse", "--is-shallow-repository")).out().strip().equals("true")) {
+                everything.add("--unshallow");
+            }
+            everything.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*", "+refs/heads/*:refs/heads/*"));
+            git.run(mirror, everything);
+            return has(mirror, commit);
+        } finally {
+            lock.close();
+        }
+    }
+
+    /** A fetch of snapshots: the named objects without history, and no tags followed. */
+    private static final List<String> SNAPSHOT = List.of("fetch", "--quiet", "--force", "--no-tags", "--no-write-fetch-head",
+            "--depth=1");
+
+    /**
      * Builds the mirror in a temporary directory next to it and renames it into place, so the
      * mirror directory, once it exists, is complete. Called with the mirror lock held, so a
      * temporary directory left for this mirror by a process that died is removed first.
      */
-    private void create(PackageRef ref, Path mirror) {
+    private void create(PackageRef ref, Path mirror, String action) {
         Path parent = mirror.getParent();
         String prefix = mirror.getFileName() + ".tmp-";
         Path tmp;
@@ -434,10 +497,23 @@ public final class GitSource implements PackageSource {
             throw new IngotException("cannot create a mirror in " + parent + ": " + e.getMessage(), e);
         }
         try {
-            git.check(null, List.of("init", "--bare", "--quiet", tmp.toString()));
-            GitRunner.Result r = git.run(tmp, fetchArguments(ref));
+            GitRunner.Result init = git.run(null, List.of("init", "--bare", "--quiet", tmp.toString()));
+            if (init.exitCode() != 0) {
+                throw failure(ref, action, init.stderr());
+            }
+            List<String> fetch = new ArrayList<>(SNAPSHOT);
+            fetch.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*"));
+            GitRunner.Result r = git.run(tmp, fetch);
             if (r.exitCode() != 0) {
-                throw failure(ref, "fetch", r.stderr());
+                // A shallow fetch that matches no ref fails without a message, so a repository
+                // without tags (pinned by rev) is told apart from an unreachable one by listing.
+                GitRunner.Result list = git.run(null, List.of("ls-remote", "--tags", ref.url()));
+                if (list.exitCode() != 0) {
+                    throw failure(ref, action, list.stderr());
+                }
+                if (!parseLsRemote(list.out()).isEmpty()) {
+                    throw failure(ref, action, r.stderr());
+                }
             }
             try {
                 Files.move(tmp, mirror, StandardCopyOption.ATOMIC_MOVE);
@@ -452,11 +528,6 @@ public final class GitSource implements PackageSource {
                 deleteQuietly(tmp);
             }
         }
-    }
-
-    private static List<String> fetchArguments(PackageRef ref) {
-        return List.of("fetch", "--quiet", "--force", "--no-write-fetch-head", ref.url(), "+refs/tags/*:refs/tags/*",
-                "+refs/heads/*:refs/heads/*");
     }
 
     /** A warning, held in order when called from a {@link Parallel} batch. */
