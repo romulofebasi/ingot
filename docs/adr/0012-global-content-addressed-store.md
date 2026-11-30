@@ -47,6 +47,10 @@ Amended 2026-11-30 (ING-33), with the design and the measurements in [cache.md](
 - Entries are per package: sources as a one-package bundle of the ING-15 format, named by the digest of a lock of that package alone, and outputs under their ING-32 key. A cache of an earlier lock serves every package that did not change.
 - Sources from a cache are verified against `ingot.lock` file by file before they are written into the store; compiled outputs are imported only on request (`--trust-outputs`), under a key computed again from the lock, only with their whole closure, with a sample compiled again here together with its imported closure and compared byte for byte, and are not passed on to another cache without `--include-imported`. Trees imported this way are recorded as imported and trusted without a mirror.
 
+Amended 2026-11-30 (ING-34), with the reasoning in [ADR-0018](./0018-maven-artifacts-in-standalone-mode.md) rule 7:
+
+- Maven artifacts of standalone mode are not store entries. They live in `$INGOT_HOME/maven/repository`, Maven Resolver's local repository in the `maven2` layout, never in `~/.m2`, and class paths name those files. A jar is already one file per coordinate and version, so the store's dedup gains nothing, and class path archives keep their `.jar` names. Each file is checked against the SHA-256 in `ingot.lock` and its verification recorded once, like a tree. Rule 5 does not cover `maven/` yet: it is a cache the lock rebuilds, and a prune by lock reference is a follow-up.
+
 ## Consequences
 
 ### Positive
@@ -70,6 +74,6 @@ Amended 2026-11-30 (ING-33), with the design and the measurements in [cache.md](
 
 ## References
 
-- Tracking: [ING-23](https://github.com/romulofebasi/ingot/issues/25), [ING-31](https://github.com/romulofebasi/ingot/issues/33), [ING-32](https://github.com/romulofebasi/ingot/issues/34), [ING-33](https://github.com/romulofebasi/ingot/issues/35)
+- Tracking: [ING-23](https://github.com/romulofebasi/ingot/issues/25), [ING-31](https://github.com/romulofebasi/ingot/issues/33), [ING-32](https://github.com/romulofebasi/ingot/issues/34), [ING-33](https://github.com/romulofebasi/ingot/issues/35), [ING-34](https://github.com/romulofebasi/ingot/issues/36)
 - [Architecture](../architecture.md)
 - [Cache directories](../cache.md)

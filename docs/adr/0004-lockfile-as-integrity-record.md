@@ -24,6 +24,8 @@ With MVS the versions are reproducible from manifests alone (ADR-0003). What is 
 4. `--locked` fails on any difference between resolution and lock. CI uses it.
 5. The file is deterministic: sorted entries and a fixed field order.
 
+Amended 2026-11-30 (ING-34): Maven artifacts resolved in standalone mode are integrity-recorded too ([ADR-0018](./0018-maven-artifacts-in-standalone-mode.md)). An additive `maven-inputs` field and `[[maven]]` entries record each artifact's version, effective scope, the SHA-256 of its file (not the repository's SHA-1) and its dependencies. A locked version whose bytes differ is an error, as a moved tag is (rule 3), and is accepted only by deleting the entry by hand. `lock-version` stays `1`; the section is outside the `inputs` digest and the package digest, and the core keeps it when it rewrites the git entries ([lockfile.md](../lockfile.md#maven-artifacts)).
+
 ## Consequences
 
 ### Positive
@@ -48,5 +50,5 @@ With MVS the versions are reproducible from manifests alone (ADR-0003). What is 
 
 ## References
 
-- Tracking: [ING-21](https://github.com/romulofebasi/ingot/issues/21), [ING-5](https://github.com/romulofebasi/ingot/issues/5), [ING-19](https://github.com/romulofebasi/ingot/issues/19), [ING-40](https://github.com/romulofebasi/ingot/issues/64), [ING-41](https://github.com/romulofebasi/ingot/issues/65)
+- Tracking: [ING-21](https://github.com/romulofebasi/ingot/issues/21), [ING-5](https://github.com/romulofebasi/ingot/issues/5), [ING-19](https://github.com/romulofebasi/ingot/issues/19), [ING-40](https://github.com/romulofebasi/ingot/issues/64), [ING-41](https://github.com/romulofebasi/ingot/issues/65), [ING-34](https://github.com/romulofebasi/ingot/issues/36)
 - [Architecture](../architecture.md)

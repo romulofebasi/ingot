@@ -7,12 +7,15 @@ import br.com.febasi.ingot.toml.TomlTable;
 import br.com.febasi.ingot.version.Requirement;
 import br.com.febasi.ingot.version.Version;
 import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -20,12 +23,15 @@ import java.util.regex.Pattern;
 public final class ManifestParser {
     public static final String FILE_NAME = "ingot.toml";
 
-    private static final Set<String> TOP_LEVEL = Set.of("package", "dependencies", "dev-dependencies", "workspace");
+    private static final Set<String> TOP_LEVEL = Set.of("package", "dependencies", "dev-dependencies", "workspace", "maven-repositories");
     private static final Set<String> WORKSPACE_KEYS = Set.of("repository", "members");
     private static final Set<String> PACKAGE_KEYS = Set.of("name", "module", "java", "description", "license", "provides", "transport");
     private static final Set<String> TRANSPORTS = Set.of(PackageInfo.GIT, PackageInfo.VENDOR, PackageInfo.IMPORT);
     private static final Set<String> GIT_KEYS = Set.of("version", "tag", "rev", "git", "path", "kind", "optional");
     private static final Set<String> MAVEN_KEYS = Set.of("version", "kind", "optional");
+    private static final Set<String> REPOSITORY_KEYS = Set.of("url", "allow-http", "groups");
+    private static final Pattern GROUP = Pattern.compile("[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*");
+    private static final Pattern REPOSITORY_ID = Pattern.compile("[A-Za-z0-9._-]+");
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
     private static final Pattern MODULE = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
     private static final Pattern JAVA = Pattern.compile("[1-9][0-9]*");
@@ -51,7 +57,8 @@ public final class ManifestParser {
         for (String key : root.keys()) {
             if (!TOP_LEVEL.contains(key)) {
                 throw new TomlException(root.entry(key).keyPosition(),
-                        "unknown key \"" + key + "\" (expected [package], [dependencies], [dev-dependencies] or [workspace])");
+                        "unknown key \"" + key + "\" (expected [package], [dependencies], [dev-dependencies], [workspace]"
+                        + " or [maven-repositories])");
             }
         }
         TomlTable pkg = table(root, "package");
@@ -61,7 +68,8 @@ public final class ManifestParser {
         PackageInfo info = packageInfo(pkg);
         List<Dependency> deps = dependencies(table(root, "dependencies"), false);
         List<Dependency> dev = dependencies(table(root, "dev-dependencies"), true);
-        return new Manifest(source, info, deps, dev, workspace(table(root, "workspace")));
+        return new Manifest(source, info, deps, dev, workspace(table(root, "workspace")),
+                repositories(table(root, "maven-repositories")));
     }
 
     /**
@@ -108,6 +116,98 @@ public final class ManifestParser {
             members.add(s);
         }
         return new WorkspaceInfo(repository, members);
+    }
+
+    /**
+     * {@code [maven-repositories]}: {@code id = "url"} or {@code id = { url = "...", allow-http = true }}.
+     * Only {@code https} is accepted unless {@code allow-http} is set, and a URL never carries
+     * credentials, a query or a fragment (docs/maven-artifacts.md).
+     */
+    private static List<MavenRepository> repositories(TomlTable table) {
+        List<MavenRepository> out = new ArrayList<>();
+        if (table == null) {
+            return out;
+        }
+        for (String id : table.keys()) {
+            TomlTable.Entry e = table.entry(id);
+            if (!REPOSITORY_ID.matcher(id).matches()) {
+                throw new TomlException(e.keyPosition(), "maven repository id \"" + id + "\" must be letters, digits, '.', '_' and '-'");
+            }
+            String url;
+            boolean allowHttp = false;
+            List<String> groups = new ArrayList<>();
+            if (e.value() instanceof String s) {
+                url = s;
+            } else if (e.value() instanceof TomlTable t) {
+                for (String k : t.keys()) {
+                    if (!REPOSITORY_KEYS.contains(k)) {
+                        throw new TomlException(t.entry(k).keyPosition(), "unknown key \"" + k + "\" for maven repository \"" + id
+                                + "\" (expected one of " + String.join(", ", REPOSITORY_KEYS.stream().sorted().toList()) + ")");
+                    }
+                }
+                url = string(t, "url");
+                if (url == null) {
+                    throw new TomlException(e.valuePosition(), "maven repository \"" + id + "\" needs a url");
+                }
+                TomlTable.Entry allow = t.entry("allow-http");
+                if (allow != null) {
+                    if (!(allow.value() instanceof Boolean b)) {
+                        throw new TomlException(allow.valuePosition(), "allow-http must be true or false");
+                    }
+                    allowHttp = b;
+                }
+                TomlTable.Entry g = t.entry("groups");
+                if (g != null) {
+                    if (!(g.value() instanceof List<?> list)) {
+                        throw new TomlException(g.valuePosition(), "groups must be an array of group ids such as [\"com.acme\"]");
+                    }
+                    for (Object o : list) {
+                        if (!(o instanceof String s) || !GROUP.matcher(s).matches()) {
+                            throw new TomlException(g.valuePosition(), "groups entries must be group ids such as \"com.acme\", found " + o);
+                        }
+                        for (MavenRepository other : out) {
+                            if (other.pins(s) || other.groups().stream().anyMatch(p -> p.startsWith(s + "."))) {
+                                throw new TomlException(g.valuePosition(), "group \"" + s + "\" is also pinned to maven repository \""
+                                        + other.id() + "\"; a group can be pinned to one repository only");
+                            }
+                        }
+                        groups.add(s);
+                    }
+                }
+            } else {
+                throw new TomlException(e.valuePosition(), "maven repository \"" + id + "\" must be a URL string or an inline table with url");
+            }
+            String problem = repositoryProblem(id, url, allowHttp);
+            if (problem != null) {
+                throw new TomlException(e.valuePosition(), problem);
+            }
+            out.add(new MavenRepository(id, url, allowHttp, groups));
+        }
+        return out;
+    }
+
+    private static String repositoryProblem(String id, String url, boolean allowHttp) {
+        URI uri;
+        try {
+            uri = new URI(url);
+        } catch (URISyntaxException ex) {
+            return "maven repository \"" + id + "\" is not a URL: " + ex.getMessage();
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        if (!scheme.equals("https") && !(scheme.equals("http") && allowHttp)) {
+            return "maven repository \"" + id + "\" must use https; plain http needs { url = \"http://...\", allow-http = true }";
+        }
+        if (uri.getRawUserInfo() != null) {
+            return "maven repository \"" + id + "\" has credentials in its URL; credentials never go in ingot.toml"
+                    + " (docs/maven-artifacts.md#credentials)";
+        }
+        if (uri.getHost() == null || uri.getHost().isEmpty()) {
+            return "maven repository \"" + id + "\" needs a host";
+        }
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            return "maven repository \"" + id + "\" must be a plain URL without query or fragment";
+        }
+        return null;
     }
 
     private static TomlTable table(TomlTable root, String key) {

@@ -32,7 +32,20 @@
       },
       "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#dependencies-and-dev-dependencies" } }
     },
-    "workspace": { "$ref": "#/$defs/workspace" }
+    "workspace": { "$ref": "#/$defs/workspace" },
+    "maven-repositories": {
+      "description": "Maven repositories for the standalone resolution of `maven:` dependencies, tried in order after Maven Central. The key is the repository id; `central` replaces Maven Central (a mirror or proxy). Read from the root manifest only. Credentials never go here: they come from the environment or the credentials file (docs/maven-artifacts.md).",
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z0-9._-]+$" },
+      "additionalProperties": { "$ref": "#/$defs/mavenRepository" },
+      "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/maven-artifacts.md#repositories" } },
+      "examples": [
+        {
+          "central": "https://nexus.example.com/repository/maven-central/",
+          "corp": "https://maven.example.com/releases"
+        }
+      ]
+    }
   },
   "$defs": {
     "workspace": {
@@ -229,6 +242,45 @@
       "type": "boolean",
       "default": false,
       "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#dependency-kinds" } }
+    },
+    "httpsUrl": {
+      "description": "An https URL without credentials, query or fragment.",
+      "type": "string",
+      "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(/[^@?#\\s]*)?$",
+      "examples": ["https://maven.example.com/releases"]
+    },
+    "httpUrl": {
+      "description": "An http or https URL without credentials, query or fragment.",
+      "type": "string",
+      "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/@?#\\s]+(/[^@?#\\s]*)?$"
+    },
+    "mavenRepository": {
+      "description": "A Maven repository: an https URL, or an inline table with `url` and `allow-http`. Plain http needs `allow-http = true`.",
+      "oneOf": [
+        { "$ref": "#/$defs/httpsUrl" },
+        {
+          "type": "object",
+          "required": ["url"],
+          "additionalProperties": false,
+          "properties": {
+            "url": { "$ref": "#/$defs/httpUrl", "description": "The repository URL, in the maven2 layout." },
+            "allow-http": {
+              "description": "Accept plain http for this repository. Credentials are still sent over http only to a loopback address.",
+              "type": "boolean",
+              "default": false
+            },
+            "groups": {
+              "description": "Group ids pinned to this repository: an artifact of one of these groups, or of a group below one (`com.acme` covers `com.acme.billing`), is requested from this repository only, never from Maven Central or another repository. A group can be pinned to one repository only.",
+              "type": "array",
+              "items": { "type": "string", "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$" },
+              "examples": [["com.acme"]]
+            }
+          },
+          "if": { "not": { "required": ["allow-http"], "properties": { "allow-http": { "const": true } } } },
+          "then": { "properties": { "url": { "$ref": "#/$defs/httpsUrl" } } },
+          "examples": [{ "url": "http://127.0.0.1:8081/releases", "allow-http": true }]
+        }
+      ]
     },
     "mavenVersion": {
       "description": "The version handed to Gradle or Maven as written, so a range or a BOM-managed version follows the host tool's rules.",

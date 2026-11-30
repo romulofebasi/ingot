@@ -36,6 +36,8 @@ Amended 2026-11-30 (ING-32): neither `ingot-build` nor `ingot-store` is created 
 
 Amended 2026-11-30 (ING-33): cache directories (`br.com.febasi.ingot.CacheTransport`, `br.com.febasi.ingot.output.OutputTransport`) live in `ingot-core`. They need the bundle verifier, the output cache and the git source's store, all in the core, and only the JDK. No compression module is created: the measurements in [cache.md](../cache.md#compression) left zstd 3% ahead of deflate on a realistic set, and the CI cache compresses anyway, so no third-party library is needed (ADR-0012, amended).
 
+Amended 2026-11-30 (ING-34): `ingot-maven-resolver` is created as planned ([ADR-0018](./0018-maven-artifacts-in-standalone-mode.md)). It is the only module with Maven Resolver on its class path and depends on `ingot-core` (`api`); the core gained only data: the `[maven-repositories]` table of the manifest and the `[[maven]]` section of the lock, which it parses, validates and keeps without resolving. The CLI does not depend on the module yet, so neither the JVM distribution nor the native image (ING-17) carries Maven Resolver; the standalone build (ING-16) decides how the command loads it.
+
 Rules: the core keeps no runtime dependency outside the JDK (ADR-0005); a module with third-party dependencies is never required by the core; bridges depend on the core API or on `ingot.model/1`.
 
 ## Consequences

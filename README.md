@@ -299,6 +299,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [CI recipes](docs/ci.md): locked builds, the moved-tag watch and update pull requests
 - [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
 - [Maven core extension](docs/maven-extension.md): setup, coordinates, locked mode, IDE check
+- [Maven artifacts in standalone mode](docs/maven-artifacts.md): `ingot-maven-resolver`, mediation, `provides`, repositories, credentials, the `[[maven]]` lock section
 - [IDE integration](docs/ide-integration.md)
 - [Native image](docs/native-image.md): building the native CLI and its reachability metadata
 - [Security model](docs/security.md)

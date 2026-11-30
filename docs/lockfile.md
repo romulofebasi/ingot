@@ -46,6 +46,59 @@ dependencies = ["github.com/acme/decimal-java"]
 | `commit` | The full commit id the tag pointed at. |
 | `hash` | `sha256:` content hash of the tree at that commit. |
 | `dependencies` | Package paths this version requires, sorted. Maven coordinates are not listed. |
+| `maven-inputs`, `[[maven]]` | Maven artifacts resolved for standalone mode; see [Maven artifacts](#maven-artifacts). Absent in other modes. |
+
+## Maven artifacts
+
+In standalone mode, `ingot-maven-resolver` adds the Maven artifacts of the build to the lock
+([maven-artifacts.md](maven-artifacts.md), [ADR-0018](adr/0018-maven-artifacts-in-standalone-mode.md)):
+
+```toml
+lock-version = 1
+inputs = "sha256:0d4e...7a91"
+maven-inputs = "sha256:9f2c...41be"
+
+[[package]]
+path = "github.com/acme/money-java"
+# ...
+
+[[maven]]
+artifact = "com.fasterxml.jackson.core:jackson-annotations"
+version = "2.18.2"
+scope = "compile"
+repository = "central"
+hash = "sha256:7b12...a4c9"
+dependencies = []
+
+[[maven]]
+artifact = "com.fasterxml.jackson.core:jackson-databind"
+version = "2.18.2"
+scope = "compile"
+repository = "central"
+hash = "sha256:6e3a...c01d"
+dependencies = ["com.fasterxml.jackson.core:jackson-annotations", "com.fasterxml.jackson.core:jackson-core"]
+```
+
+| Field | Meaning |
+| :-- | :-- |
+| `maven-inputs` | Digest of the repositories (with pinned groups), the reconciled `maven:` requests (coordinate, version, scope, in order), the coordinates packages provide and the `[[maven]]` entries themselves. While it matches, the lock answers alone; a hand-edited entry never matches. |
+| `artifact` | `group:artifact`, followed by `:extension[:classifier]` when the artifact is not a plain jar. Entries are sorted by it. |
+| `version` | The resolved version, never a range. |
+| `scope` | Effective Maven scope: `compile`, `runtime`, `provided` or `test`. |
+| `repository` | Id of the repository that served the file (`central` or a key of `[maven-repositories]`). |
+| `hash` | `sha256:` and the SHA-256 of the file, computed by Ingot. The repository's SHA-1 is checked during the download but not recorded. |
+| `dependencies` | The `artifact` keys of its dependencies in the resolved graph, in class path order (not sorted). Class paths are a preorder walk from the requests. |
+
+The section is additive, so `lock-version` stays `1`:
+
+- It is part of neither `inputs` nor the package digest of bundles, so it never affects the git
+  fast path, settled packages, vendoring or the trusted export.
+- `ingot lock` keeps it unchanged when it rewrites the `[[package]]` entries; only the Maven
+  resolution writes it, and removes it when no `maven:` dependency remains. A lock without it
+  reads as an empty section.
+- Ingot 0.5 and earlier ignore it, and drop it when they rewrite the file.
+- A locked version whose file has another SHA-256 is always an error, never an update; accept a
+  replaced release only by deleting its entry by hand.
 
 ## The content hash
 

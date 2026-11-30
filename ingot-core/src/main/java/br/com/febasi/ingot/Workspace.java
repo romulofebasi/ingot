@@ -318,7 +318,8 @@ public final class Workspace {
                         p.commit(), m.hash(), p.dependencies()));
             }
         }
-        Lockfile next = new Lockfile(entries).withInputs(resolutionRoot());
+        // The Maven section belongs to ingot-maven-resolver (ING-34); it is kept as it is.
+        Lockfile next = new Lockfile(entries, "", existing.map(Lockfile::maven).orElse(null)).withInputs(resolutionRoot());
         if (locked) {
             // --locked guards the build list. A lock that only lacks the current inputs digest
             // (written by Ingot 0.2.0, or before a manifest edit that left the build list as

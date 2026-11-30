@@ -32,6 +32,10 @@ Amended 2026-11-30 (ING-32), with the design in [gradle-plugin.md](../gradle-plu
 - Ingot, not Gradle, compiles a binary package: `javax.tools` in the Gradle daemon, during configuration, in the thread of the plugin's value source. A fixed recipe keeps the output independent of the consumer's build logic, so it can be shared by every project; compiling before dependency resolution means an IDE sync sees jars at once.
 - Rule 3 holds for the hybrid mode too: the core does not resolve Maven artifacts. A package that needs one to compile is built as a source project by the first build that needs it, whose `ingotCompile` task compiles it with Ingot's recipe against the class path Gradle resolved and stores it; later builds consume the jar. The Maven bridge (ING-13) is out of scope.
 
+Amended 2026-11-30 (ING-34), with the design in [ADR-0018](./0018-maven-artifacts-in-standalone-mode.md) and [maven-artifacts.md](../maven-artifacts.md):
+
+- Rule 3 is implemented by `ingot-maven-resolver`, which depends on the core and is never a dependency of it. It reads the core's resolution, resolves the `maven:` requests of the build list with Maven Resolver, and pins every artifact by SHA-256 in an additive `[[maven]]` section of `ingot.lock`. Bridges and hybrid mode are unchanged: they still hand `maven:` coordinates to Gradle or Maven.
+
 ## Consequences
 
 ### Positive

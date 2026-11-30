@@ -57,7 +57,11 @@ flowchart TB
 
 Ingot resolves git packages. Maven coordinates declared in a manifest are handed to the
 host build tool unchanged, so Gradle and Maven keep resolving them with their own
-repositories, mirrors and proxies.
+repositories, mirrors and proxies. In standalone mode, which has no host tool, the separate
+`ingot-maven-resolver` module resolves them with Maven Resolver and pins each artifact by SHA-256
+in `ingot.lock` ([maven-artifacts.md](maven-artifacts.md),
+[ADR-0018](adr/0018-maven-artifacts-in-standalone-mode.md)); the core never does
+([ADR-0009](adr/0009-usage-modes.md) rule 3).
 
 ## Modules
 
@@ -80,6 +84,7 @@ flowchart LR
     gradle[ingot-gradle-plugin] --> core
     maven[ingot-maven-extension] --> core
     lspmod[ingot-lsp<br/>v0.4.0] --> core
+    mvnres[ingot-maven-resolver<br/>Maven Resolver] --> core
 
     manifest --> version
     resolve --> source
@@ -100,6 +105,7 @@ flowchart LR
 | `ingot-gradle-plugin` | Settings plugin that consumes packages as compiled jars (binary mode) or source projects | `ingot-core`, Gradle API |
 | `ingot-maven-extension` | Core extension that adds packages as reactor modules, with a workspace reader | `ingot-core` (bundled in its jar), Maven API (provided) |
 | `ingot-lsp` | Language server for `ingot.toml` (`ingot lsp`), with JSON-RPC on the JDK | `ingot-core` |
+| `ingot-maven-resolver` | Resolves `maven:` coordinates for standalone mode, pins them by SHA-256 in `ingot.lock` ([maven-artifacts.md](maven-artifacts.md)); not bundled in the CLI until ING-16 | `ingot-core`, Maven Resolver 2.0 with the Maven 3 model builder |
 | `ingot-bench` | JMH microbenchmarks and git graph scenarios ([benchmarks.md](benchmarks.md)) | `ingot-core`, JMH |
 
 `ingot-core` has **no third-party dependencies** ([ADR-0005](adr/0005-jdk-only-core-and-system-git.md)).
@@ -211,6 +217,7 @@ Nothing observable depends on the scheduling:
 | A tag is moved to another commit | The lock stores the commit; verification fails and names both commits |
 | History is rewritten under the same commit id | The lock stores a SHA-256 content hash computed from file contents, not from git object ids |
 | A mirror or cache is tampered with | The hash is recomputed when sources are materialized |
+| A Maven repository replaces a released artifact (standalone mode) | The lock stores the SHA-256 of every artifact; a different file fails and is deleted ([maven-artifacts.md](maven-artifacts.md#the-lock)) |
 | A dependency runs code at build time | Ingot packages have no build scripts; annotation processors require an explicit opt-in (v0.7.0) |
 
 The content hash is computed over the tree at the commit:
@@ -239,9 +246,13 @@ $INGOT_HOME (default ~/.ingot)
 ├── freshness/
 │   ├── <sha256(url)[0:16]>          the tags a host had at its last read, and when (docs/freshness.md)
 │   └── hinted/<key>                 when the update hint was last shown for a project
-└── build/
-    ├── <sha256 of the compile inputs>/   one compiled package: jar, sources jar, POM, module metadata
-    └── tmp/                         outputs being written
+├── build/
+│   ├── <sha256 of the compile inputs>/   one compiled package: jar, sources jar, POM, module metadata
+│   └── tmp/                         outputs being written
+└── maven/                           standalone mode only (ingot-maven-resolver, docs/maven-artifacts.md)
+    ├── repository/                  Maven Resolver's local repository, maven2 layout; never ~/.m2
+    ├── verified/<key>               verification record of one jar against its locked SHA-256
+    └── credentials.toml             optional repository credentials, private to the user
 ```
 
 Trees are extracted from the mirror into the content-addressed store
@@ -399,6 +410,11 @@ failure, Ingot explains how to configure one. In CI, vendoring and the trusted e
 ([ADR-0008](adr/0008-private-libraries-vendor-and-export.md)) keep credentials out of
 pull-request jobs.
 
+Maven repositories in standalone mode are the one place Ingot itself handles a credential: it
+reads `INGOT_MAVEN_<ID>_USERNAME` and `_PASSWORD`, or a private
+`$INGOT_HOME/maven/credentials.toml`, and hands them to Maven Resolver in process, never in a
+URL, an argument, the manifest or the lock ([maven-artifacts.md](maven-artifacts.md#credentials)).
+
 ## The integration contract
 
 Every consumer of resolution reads one document, `ingot.model/1`
@@ -458,6 +474,7 @@ ingot/
 ├── ingot-cli/       the ingot command
 ├── ingot-gradle-plugin/  the Gradle settings plugin (bridge mode)
 ├── ingot-maven-extension/  the Maven core extension (bridge mode)
+├── ingot-maven-resolver/   Maven artifacts for standalone mode (Maven Resolver)
 ├── ingot-bench/     benchmarks (scripts/bench.sh)
 ├── schemas/         JSON Schemas: ingot.toml, ingot.model/1
 ├── docs/            this documentation and the ADRs

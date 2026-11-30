@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.lock.MavenLock;
+import br.com.febasi.ingot.lock.MavenLockEntry;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.CountingGit;
 import br.com.febasi.ingot.testing.GitFixture;
@@ -120,6 +122,22 @@ class LockFastPathTest {
         git.reset();
         assertTrue(workspace().lock(true, true).offline());
         assertEquals(List.of(), git.networkCalls());
+    }
+
+    @Test
+    void relockingTheGitPackagesKeepsTheMavenSection() throws Exception {
+        // The [[maven]] section is written by ingot-maven-resolver (ING-34); the core neither
+        // resolves nor checks it, and must not drop it when it rewrites the git entries.
+        MavenLock maven = new MavenLock("sha256:" + "5".repeat(64), List.of(new MavenLockEntry("org.slf4j:slf4j-api", "2.0.16",
+                "compile", "sha256:" + "6".repeat(64), List.of())));
+        Files.writeString(app.resolve("ingot.lock"), Lockfile.read(app).orElseThrow().withMaven(maven).render());
+        writeApp("0.9.1", true);
+
+        assertTrue(workspace().lock(false, true).changed());
+        Lockfile after = Lockfile.read(app).orElseThrow();
+        assertEquals(maven, after.maven());
+        assertEquals(after.inputs(), Lockfile.inputs(workspace().manifest(), after.entries()));
+        assertTrue(workspace().lock(true, true).offline(), "the Maven section does not affect the git fast path");
     }
 
     @Test

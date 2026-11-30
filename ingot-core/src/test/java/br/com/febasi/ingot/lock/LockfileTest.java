@@ -111,4 +111,57 @@ class LockfileTest {
         assertNotEquals(base, Lockfile.inputs(manifest("\"example.com/acme/decimal\" = \"0.9.1\"\n\"example.com/acme/money\" = \"1.4.0\"\n"),
                 List.of(edited)), "an edited entry");
     }
+    private static final MavenLockEntry DATABIND = new MavenLockEntry("com.fasterxml.jackson.core:jackson-databind", "2.18.2", "compile",
+            "central", "sha256:" + "3".repeat(64), List.of("com.fasterxml.jackson.core:jackson-annotations", "com.fasterxml.jackson.core:jackson-core"));
+    private static final MavenLockEntry ANNOTATIONS = new MavenLockEntry("com.fasterxml.jackson.core:jackson-annotations", "2.18.2",
+            "compile", "sha256:" + "4".repeat(64), List.of());
+
+    @Test
+    void theMavenSectionRoundTripsSortedAfterThePackages() {
+        Manifest root = manifest("\"example.com/acme/decimal\" = \"0.9.1\"\n");
+        Lockfile lock = new Lockfile(List.of(DECIMAL)).withInputs(root).withMaven(new MavenLock("sha256:" + "5".repeat(64),
+                List.of(DATABIND, ANNOTATIONS)));
+        String text = lock.render();
+        assertEquals(List.of(ANNOTATIONS, DATABIND), lock.maven().artifacts(), "sorted by artifact");
+        assertTrue(text.contains("inputs = \"" + lock.inputs() + "\"\nmaven-inputs = \"sha256:" + "5".repeat(64) + "\"\n"), text);
+        assertTrue(text.indexOf("[[maven]]") > text.indexOf("[[package]]"), text);
+        assertTrue(text.contains("""
+                [[maven]]
+                artifact = "com.fasterxml.jackson.core:jackson-databind"
+                version = "2.18.2"
+                scope = "compile"
+                repository = "central"
+                hash = "sha256:%s"
+                dependencies = ["com.fasterxml.jackson.core:jackson-annotations", "com.fasterxml.jackson.core:jackson-core"]
+                """.formatted("3".repeat(64))), text);
+        assertEquals(lock, Lockfile.parse("ingot.lock", text));
+    }
+
+    @Test
+    void theMavenSectionChangesNeitherThePackageDigestNorTheInputs() {
+        Manifest root = manifest("\"example.com/acme/decimal\" = \"0.9.1\"\n");
+        Lockfile git = new Lockfile(List.of(DECIMAL)).withInputs(root);
+        Lockfile both = git.withMaven(new MavenLock("sha256:" + "5".repeat(64), List.of(DATABIND)));
+        assertEquals(git.digest(), both.digest());
+        assertEquals(git.inputs(), both.withInputs(root).inputs());
+        assertEquals(both.maven(), both.withInputs(root).maven(), "recomputing the inputs keeps the Maven section");
+        assertEquals(MavenLock.EMPTY, git.maven());
+        assertEquals(MavenLock.EMPTY, Lockfile.parse("ingot.lock", git.render()).maven());
+    }
+
+    @Test
+    void anUnknownKeyInAMavenEntryIsAnError() {
+        String text = new Lockfile(List.of(DECIMAL)).withMaven(new MavenLock("sha256:" + "5".repeat(64), List.of(ANNOTATIONS))).render()
+                .replace("scope = \"compile\"\n", "scope = \"compile\"\nsha1 = \"x\"\n");
+        TomlException e = assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", text));
+        assertTrue(e.getMessage().contains("unknown key \"sha1\" in [[maven]]"), e.getMessage());
+    }
+
+    @Test
+    void aMavenEntryNeedsAnArtifactVersionScopeAndHash() {
+        String text = new Lockfile(List.of(DECIMAL)).withMaven(new MavenLock("sha256:" + "5".repeat(64), List.of(ANNOTATIONS))).render()
+                .replace("hash = \"sha256:" + "4".repeat(64) + "\"\n", "");
+        TomlException e = assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", text));
+        assertTrue(e.getMessage().contains("[[maven]] is missing hash"), e.getMessage());
+    }
 }
