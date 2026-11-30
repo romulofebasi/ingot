@@ -45,6 +45,10 @@ $ ./gradlew check                       # JDK 25+ and git 2.30+ required
 `sh scripts/bench.sh` runs the JMH microbenchmarks and the git graph scenarios and writes
 JSON to `build/bench/` ([docs/benchmarks.md](docs/benchmarks.md)). It is never part of
 `./gradlew check`. Use `--quick` while iterating; record numbers only from a full run.
+`sh scripts/compare.sh` runs the comparison with Maven and Gradle, speed and setup cost
+([docs/benchmarks.md](docs/benchmarks.md#comparison-with-maven-and-gradle)). A change to a
+setup step lives in `scripts/compare/setup/`; its counts come from the script, never from
+an edit to the tables by hand.
 
 Pull requests that touch runtime code, the build or the benchmark tooling also run the
 `Bench gate` check: it measures the `no-op` and `warm` scenarios of the base and of the pull

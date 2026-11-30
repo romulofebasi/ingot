@@ -20,6 +20,15 @@ real sources.
 
   This writes `gradle/gradle-daemon-jvm.properties`; commit it. Without it, a daemon on an
   older JDK fails with "Dependency requires at least JVM runtime version 25".
+  The task needs a toolchain download repository in the build (for example the foojay
+  resolver plugin) and fails with "No toolchain download repositories configured" without
+  one. A build without it can write the file by hand instead; Gradle then picks a JDK 25
+  installed on the machine:
+
+  ```properties
+  # gradle/gradle-daemon-jvm.properties
+  toolchainVersion=25
+  ```
 - git 2.30 or newer on the `PATH`, with your usual credentials (see
   [architecture.md](architecture.md#credentials)).
 

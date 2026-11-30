@@ -13,6 +13,7 @@ dependencies {
     implementation(project(":ingot-core"))
     implementation("org.openjdk.jmh:jmh-core:$jmhVersion")
     annotationProcessor("org.openjdk.jmh:jmh-generator-annprocess:$jmhVersion")
+    testImplementation(testFixtures(project(":ingot-core")))
 }
 
 application {
@@ -26,4 +27,11 @@ tasks.register("printJavaHome") {
     description = "Prints the toolchain JDK that scripts/bench.sh runs the benchmarks with."
     val home = benchJavaHome
     doLast { println(home.get()) }
+}
+
+// scripts/compare.sh measures Gradle with the distribution of this build's wrapper.
+tasks.register("printGradleHome") {
+    description = "Prints the Gradle distribution that scripts/compare.sh measures."
+    val home = gradle.gradleHomeDir?.absolutePath ?: ""
+    doLast { println(home) }
 }

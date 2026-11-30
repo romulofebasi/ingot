@@ -3,9 +3,9 @@
 Speed is one of Ingot's claims, so it is measured from the first version
 ([ADR-0011](adr/0011-performance-budgets-and-benchmarking.md)). This page describes the
 harness in `ingot-bench`, how to run it, the pull request gate and the recorded history
-(ING-26), the v0.2.0 baseline and a first run on a later `main`.
-
-Comparisons with Maven and Gradle (ING-25) build on this harness and are not part of it yet.
+(ING-26), the v0.2.0 baseline and a first run on a later `main`, and the
+[comparison with Maven and Gradle](#comparison-with-maven-and-gradle) (ING-25), speed and
+setup cost.
 
 ## What is measured
 
@@ -589,3 +589,373 @@ after another, so that a change to one dependency contacts every other package.
   store-backed cache is an upper bound ([content-addressed store](#content-addressed-store-ing-31)).
 - The raw JSON files were local and are not in the repository; rerun `scripts/bench.sh` to
   produce new ones.
+
+## Comparison with Maven and Gradle
+
+ADR-0011 rule 2 (ING-25): the same task with Maven, Gradle and Ingot, on one machine and
+one JDK, for speed and for the work needed to get there. The task is **consuming a
+private library with one transitive dependency**: `lib-a` 1.0.0, which depends on `lib-b`
+1.0.0, both private. `scripts/compare.sh` measures it; every number below comes from its
+JSON output, and every count of the setup cost comes from a script.
+
+### The private host: simulated, not GitHub Packages
+
+ING-25 named GitHub Packages. The suite does not publish anything to GitHub Packages or to
+any other registry and needs no real token. A local host stands in for it:
+`PrivateRegistry` (`ingot-bench`), a JDK `com.sun.net.httpserver` server on 127.0.0.1 that
+serves
+
+- a Maven repository in the `maven2` layout under `/maven/` (`GET`, `HEAD`, and `PUT` for
+  `mvn deploy` and Gradle's `publish`), the role of GitHub Packages;
+- git over smart HTTP under `/git/` (`git http-backend` as a CGI program: clone, fetch,
+  push), the role of the private git host that Ingot and `includeBuild` read from.
+
+Every request needs the token, as HTTP Basic (any user name, the token as password, as
+GitHub accepts a personal access token) or Bearer. Without it the answer is `401` with a
+Basic challenge, so Maven, Gradle and git pay the same extra round trip as against a real
+host. The server sits behind the `LatencyProxy` of the scenarios, which adds a fixed round
+trip to every exchange. A fresh random token is generated per run.
+
+Why: publishing test packages to GitHub Packages needs a real token with
+`write:packages`, leaves packages behind that are hard to delete, and makes the numbers
+depend on GitHub's latency on the day. A local host makes every run reproducible
+offline, with the same latency for every tool.
+
+What the simulation does not have, so real numbers would be higher for every tool:
+
+- **No TLS.** A real host adds a TLS handshake per new connection (one round trip with TLS
+  1.3, plus the certificate work). Tools that open more connections pay more; the
+  `connections` field of the raw data shows how many each one opened.
+- **No real authentication service.** Checking the token is a string comparison here;
+  GitHub's token checks, its redirects to package storage and its rate limits are absent.
+- **Fixed latency, unlimited bandwidth.** The libraries are a few KiB, so bandwidth does
+  not matter for this task.
+
+### Variants
+
+| Variant | Tool and version | How it gets the library | Measured command |
+| :-- | :-- | :-- | :-- |
+| `maven-3.9` | Maven 3.9.16 | Private Maven repository declared in `pom.xml`, token in `settings.xml` | `mvn -B -q compile` |
+| `maven-4` | Maven 4.0.0-rc-5 | Same | `mvn -B -q compile` |
+| `gradle` | Gradle 9.9.3 | Private Maven repository with `credentials(PasswordCredentials::class)`, credentials in `gradle.properties` | `gradle -q compileJava` |
+| `gradle-composite` | Gradle 9.9.3 | git checkouts of `lib-a` and `lib-b` next to the project, `includeBuild` | `gradle -q compileJava` |
+| `ingot-cli` | Ingot CLI | git, `ingot.toml` | `ingot lock` (resolves and fetches sources, **compiles nothing**) |
+| `ingot-gradle` | Gradle 9.9.3 with the Ingot settings plugin | git, `ingot.toml` | `gradle -q compileJava` |
+| `ingot-maven-3.9` | Maven 3.9.16 with the Ingot core extension | git, `ingot.toml` | `mvn -B -q compile` |
+| `ingot-maven-4` | Maven 4.0.0-rc-5 with the Ingot core extension | git, `ingot.toml` | `mvn -B -q compile` |
+
+The Maven versions are the ones the extension's functional tests run (Gradle already
+caches their distributions); Gradle is the version of this repository's wrapper, started
+from its distribution directory rather than through a `gradlew` script. Maven 4 is a
+release candidate. `ingot-cli` compiles nothing, so its row is a lower bound of the work
+Ingot does, not a build to compare with the others.
+
+What is the same for everyone:
+
+- **JDK**: the Gradle toolchain JDK of this build (Eclipse Adoptium 25.0.5.1+2), as
+  `JAVA_HOME` of every tool, the Gradle daemon included. `JAVA_OPTS`, `MAVEN_OPTS`,
+  `GRADLE_OPTS` and `JAVA_TOOL_OPTIONS` are cleared.
+- **Compiler flags**: `javac --release 25` for the consumer and the libraries, with no
+  other options. Maven uses `maven.compiler.release`, Gradle `options.release`, Ingot the
+  package's `java` key. The jars in the Maven repository were compiled the same way.
+- **Sources**: the same `Main` class calling `lib-a`, and the same `lib-a`, `lib-b` and
+  `lib-c` sources in the jars and in the git repositories.
+
+Each tool is set up the way its documentation recommends:
+
+- Gradle uses what `gradle init` writes in Gradle 9 in `gradle.properties`: configuration
+  cache, build cache and parallel execution on, and the daemon.
+- Maven runs as installed, without the Maven Daemon (`mvnd`) or the build cache extension,
+  which are separate products.
+- The Gradle consumer declares only the private repository. The Maven consumer cannot
+  drop Maven Central (the super POM declares it), so Maven asks Central first for each
+  private artifact. In the suite, Central is mirrored by an empty local directory (a
+  global `settings.xml` of the harness, not of the setup), so those misses cost nothing;
+  against the real Central they cost Maven a round trip per file. This favors Maven.
+- The Ingot projects commit `ingot.lock`, as recommended.
+
+The unpublished Ingot integrations are installed where a published release would be
+found: the Gradle plugin, its marker and `ingot-core` in a file repository standing in for
+the Plugin Portal, and the Maven extension in the local Maven repository, as
+`publishToMavenLocal` puts it. The tools' own plugins never come from the network during
+a measurement: each Maven version's plugins are seeded once from Maven Central into a
+local repository that every cold run starts from.
+
+### Scenarios
+
+| Scenario | Starting state (prepared without timing) | What is timed |
+| :-- | :-- | :-- |
+| `cold` | Fresh checkout of the consumer; no library in any cache (Maven: only the seeded plugins; Gradle: dependency cache and build cache deleted; Ingot: empty `INGOT_HOME`); the tool installed and used before | The build. For `gradle-composite`, also the two `git clone`s of the libraries |
+| `warm` | Fresh checkout of the consumer (no build outputs); the dependency cache as a priming build left it, Gradle's build cache included | The build |
+| `no-op` | The `warm` state, then one untimed build | The same build again, nothing changed |
+| `add-one` | The `no-op` state, then `lib-c` is added to the build files; `lib-c` is in no cache | The build. For `gradle-composite`, also the `git clone` of `lib-c` |
+
+Gradle variants are measured twice:
+
+- **daemon cold**: `gradle --stop` before every run, so the timed build starts a daemon.
+- **daemon warm**: a daemon that has already run builds. In `cold`, the daemon has to be
+  stopped to delete its dependency cache safely (a running daemon keeps parts of it in
+  memory); it is then started again and warmed with three builds of an unrelated empty
+  project, so it is running but has not seen the measured project.
+
+Details that keep the states honest:
+
+- Every run restores its state from scratch: Maven and Ingot caches are copies (APFS
+  clones on macOS) of the primed state, and projects are written fresh.
+- Gradle's dependency cache cannot be reset per run without stopping the daemon, so each
+  Gradle `add-one` run adds a different version of `lib-c` (`1.0.<n>`), which is never
+  cached. The other tools add `lib-c` 1.0.0 to a restored cache.
+- Wall clock is measured around each process, JVM start included. The tables show the
+  median and the nearest-rank p95 (the slowest run, with 5 runs) of **5 measured runs after
+  1 discarded warmup run** per cell, at **0 ms and 50 ms** of added round trip. The raw
+  data also has every sample, HTTP requests, refused (`401`) requests, connections and
+  bytes.
+
+### How to run
+
+Requirements: JDK 25 provisioned by Gradle, as for the build; git 2.30 or newer with
+`git http-backend` (shipped with git); network access to Maven Central once, to seed the
+Maven plugins.
+
+```console
+$ sh scripts/compare.sh                       # setup cost, then speed: about 30 minutes
+$ sh scripts/compare.sh --setup-only          # setup cost only, about two minutes
+$ sh scripts/compare.sh --speed-only --runs 5 --latencies 0,50
+$ sh scripts/compare.sh --speed-only --variants maven-3.9,gradle,ingot-gradle \
+    --scenarios cold,no-op --daemons warm --runs 3 --warmup 1 --latencies 50
+```
+
+The script builds `ingot-cli`, `ingot-bench`, the plugin and extension jars, unpacks the two
+Maven distributions, and runs `SetupCost` and `CompareRunner` (`ingot-bench`) outside
+Gradle with the toolchain JDK. It writes:
+
+- `build/compare/speed-<stamp>.json`: schema `ingot.bench/1` with `"kind": "comparison"`.
+  Each result has `tool`, `daemon`, `scenario`, `latencyMs`, and `wallMs`, `httpRequests`,
+  `unauthorizedRequests`, `connections` and `bytesTransferred` (median, p95, min, max,
+  mean and samples).
+- `build/compare/setup-<stamp>.json`: schema `ingot.setup/1`, one entry per tool and task
+  with every step, the files it touched, the lines it added and removed, and the output of
+  the verification.
+
+Both runners also print a Markdown table. Scratch data (Maven seeds, Gradle user homes,
+projects, the server) goes to `build/compare/work` and is deleted at the end unless
+`--keep` is given. It peaked at 290 MB in the run below, as `du` counts it (the APFS clones
+share blocks, so less was allocated).
+
+The raw data of the run below is in the repository, in
+[`docs/benchmarks/comparison-2026-11-30/`](benchmarks/comparison-2026-11-30/):
+`speed.json` and `setup.json`, as the script wrote them except that the checkout path is
+replaced by `<checkout>` and the home directory by `~`. The tables below are those files
+arranged by scenario; rerunning `sh scripts/compare.sh` produces new files with the same
+schema, and `CompareRunner` and `SetupCost` print the same numbers as Markdown.
+
+### Setup cost
+
+Each task is a directory of scripts under `scripts/compare/setup/<tool>/<task>/`:
+`base.sh` builds the starting point (not counted), each `NN-*.sh` is one step a person
+takes, and `verify.sh` proves the result works (not counted). `SetupCost` (`ingot-bench`)
+runs them in a sandbox with its own `$HOME` and private host, compares the files under
+`$HOME` and the project before and after each step, and counts files and lines with a line
+diff (blank lines excluded; build outputs, caches, `.git` and `~/.git-credentials` are not
+configuration). A step's header says who does it: `edit` (a person types it), `command` (a
+person runs it, the tool writes the files) or `manual` (done outside the machine, such as
+creating a token on GitHub), and `secret` when it needs a new credential.
+
+The starting point is the same for every tool: a project that builds but does not use the
+library, and a developer who can already clone the private repositories with git (a
+credential helper holding a git credential). For a release, the library's repository
+already exists on the host with its history, and the developer can push to it.
+
+**First dependency**: a consumer starts using `lib-a` (and so `lib-b`).
+
+| Tool | Steps | Manual | Commands | Files touched | Lines added | Typed by hand | Secrets | Token written to | Works |
+| :-- | --: | --: | --: | --: | --: | --: | --: | :-- | :-- |
+| Maven (3.9 and 4) | 4 | 1 | 0 | 2 | 22 | 22 | 1 | `~/.m2/settings.xml` | yes |
+| Gradle | 4 | 1 | 0 | 2 | 12 | 12 | 1 | `~/.gradle/gradle.properties` | yes |
+| Gradle, `includeBuild` | 4 | 0 | 2 | 2 | 5 | 5 | 0 | none | yes |
+| Ingot CLI | 3 | 0 | 2 | 3 | 38 | 1 | 0 | none | yes |
+| Ingot Gradle plugin | 5 | 0 | 0 | 4 | 16 | 16 | 0 | none | yes |
+| Ingot Maven extension (3.9 and 4) | 5 | 0 | 1 | 4 | 19 | 19 | 0 | none | yes |
+
+**First release**: the library `lib-r` 1.0.0 becomes consumable.
+
+| Tool | Steps | Manual | Commands | Files touched | Lines added | Typed by hand | Secrets | Token written to | Works |
+| :-- | --: | --: | --: | --: | --: | --: | --: | :-- | :-- |
+| Maven (`mvn deploy`) | 4 | 1 | 1 | 2 | 15 | 15 | 1 | `~/.m2/settings.xml` | yes |
+| Gradle (`maven-publish`) | 4 | 1 | 1 | 2 | 17 | 17 | 1 | `~/.gradle/gradle.properties` | yes |
+| Gradle, `includeBuild` (a git tag) | 2 | 0 | 2 | 0 | 0 | 0 | 0 | none | yes |
+| Ingot (any integration) | 4 | 0 | 4 | 2 | 18 | 0 | 0 | none | yes |
+
+Lines removed were 0 in every task. "Lines added" includes what commands wrote; "typed by
+hand" only counts `edit` steps. The steps, per tool:
+
+- **Maven**: create a token with `read:packages` (GitHub Packages has no anonymous Maven
+  read, also for public packages); a `<server>` with the token in `~/.m2/settings.xml` (9
+  lines when the file does not exist yet); a `<repository>` in `pom.xml` (6); the
+  `<dependency>` (7, with its `<dependencies>` block). Releasing: a token with
+  `write:packages`, the same `<server>`, `<distributionManagement>` (6), `mvn deploy`.
+- **Gradle**: the token; `githubUsername` and `githubPassword` in
+  `~/.gradle/gradle.properties` (2); a `maven { }` repository with
+  `credentials(PasswordCredentials::class)` (7); the dependency (3). Releasing: the token,
+  the same 2 lines, `maven-publish` with a publication and the repository (15), `gradle
+  publish`.
+- **Gradle `includeBuild`**: clone `lib-a` and also `lib-b` at their tags (a composite does
+  not follow `lib-a`'s dependency to a checkout; each one has to be cloned and included by
+  hand), two `includeBuild` lines, the dependency (3). Releasing is a tag and a push.
+  Consumers pick versions by what they check out; nothing records or verifies them.
+- **Ingot CLI**: `ingot init` (writes `ingot.toml` and `.gitignore` entries, 18 lines), one
+  dependency line, `ingot lock` (writes the 19-line `ingot.lock`, to commit).
+- **Ingot Gradle plugin**: a `pluginManagement` repository (5 lines, only until the plugin
+  is on the Plugin Portal), the plugin (3), `ingot.toml` (4), `implementation(ingot(...))`
+  (3), and the daemon JVM criteria file (1; see the note below). The first build writes
+  `ingot.lock`.
+- **Ingot Maven extension**: install the extension into `~/.m2` (a command, only until it is
+  on Maven Central), `.mvn/extensions.xml` (7), `ingot.toml` (4), the `<dependency>` (7),
+  `.ingot/` in `.gitignore` (1). The first build writes `ingot.lock`.
+- **Ingot release**: `ingot init`, commit, tag, push. A package has no version field and
+  needs no registry; consumers read the tag.
+
+Read the counts with care:
+
+- **Secrets are where Ingot and `includeBuild` differ from a registry.** Both registry
+  setups need a personal access token that exists only for the registry, stored in plain
+  text in a file under `$HOME`, and a second one with write access to release. Ingot needs
+  none beyond the git access the developer already has. (Maven can encrypt the password
+  with `settings-security.xml`, and Gradle can read it from environment variables; both
+  add steps and neither was used, as GitHub's own instructions do not use them.)
+- **In lines, Ingot does not win.** The Ingot Gradle plugin takes 16 typed lines against
+  12 for plain Gradle, 11 once the plugin is published. The Maven extension takes 19
+  against 22 for Maven: 7 register the extension and 7 are the `<dependency>`, which every
+  Maven dependency needs. `includeBuild` is the shortest
+  first dependency (5 lines) but makes every consumer clone every library in the graph.
+- **A second dependency is cheaper everywhere.** Most of the registry lines (token,
+  server, repository) and of the Ingot lines (plugin or extension, manifest header) are
+  paid once per machine or per project.
+- **The daemon JVM file is a documentation finding.** docs/gradle-plugin.md said to run
+  `gradle updateDaemonJvm --jvm-version=25`. In Gradle 9.9 that task fails with "No
+  toolchain download repositories configured" unless the build also applies a toolchain
+  resolver plugin. The step writes `toolchainVersion=25` by hand instead, and
+  docs/gradle-plugin.md now says so.
+
+### Speed
+
+**These numbers come from a developer laptop, not from the ADR-0011 reference machine**,
+in one run on 2026-11-30: Apple M3 Pro, 11 cores, 36 GiB, macOS 26.5.1, on AC power, with
+another agent's work running on the same machine; JDK 25.0.5.1+2 (Eclipse Adoptium), git
+2.50.1, Maven 3.9.16 and 4.0.0-rc-5, Gradle 9.9.3, Ingot 0.2.0 (`ingot-core` and
+`ingot-cli` identical to `472539e`; the harness of this change uncommitted apart from
+documentation). Median of 5 runs after 1 warmup, p95 (the slowest run) in parentheses,
+HTTP requests to the private host in brackets. `ingot-cli` compiles nothing (see
+[Variants](#variants)).
+
+**0 ms added round trip**
+
+| Variant | Gradle daemon | cold | warm | no-op | add-one |
+| :-- | :-- | --: | --: | --: | --: |
+| maven-3.9 |  | 1.38 s (1.40 s) [9] | 1.29 s (1.42 s) [0] | 939 ms (1.01 s) [0] | 1.25 s (1.27 s) [5] |
+| maven-4 |  | 1.27 s (1.31 s) [14] | 1.15 s (1.26 s) [0] | 952 ms (1.08 s) [0] | 1.19 s (1.23 s) [6] |
+| gradle | cold | 3.03 s (3.06 s) [6] | 2.71 s (2.87 s) [0] | 2.18 s (2.31 s) [0] | 5.02 s (5.23 s) [3] |
+| gradle | warm | 1.41 s (1.45 s) [6] | 394 ms (401 ms) [0] | 360 ms (366 ms) [0] | 655 ms (764 ms) [3] |
+| gradle-composite | cold | 3.31 s (3.47 s) [8] | 2.79 s (7.30 s) [0] | 2.94 s (3.36 s) [0] | 3.21 s (3.53 s) [4] |
+| gradle-composite | warm | 1.63 s (1.66 s) [8] | 666 ms (754 ms) [0] | 497 ms (522 ms) [0] | 588 ms (2.21 s) [4] |
+| ingot-cli |  | 614 ms (689 ms) [8] | 152 ms (195 ms) [0] | 85 ms (102 ms) [0] | 568 ms (1.01 s) [10] |
+| ingot-gradle | cold | 4.27 s (4.46 s) [8] | 3.04 s (3.06 s) [0] | 2.35 s (2.55 s) [0] | 5.29 s (6.71 s) [10] |
+| ingot-gradle | warm | 1.97 s (2.00 s) [8] | 520 ms (539 ms) [0] | 356 ms (364 ms) [0] | 1.14 s (1.33 s) [10] |
+| ingot-maven-3.9 |  | 2.20 s (2.30 s) [8] | 1.62 s (1.71 s) [0] | 1.36 s (1.86 s) [0] | 1.60 s (2.35 s) [10] |
+| ingot-maven-4 |  | 1.80 s (1.86 s) [8] | 1.44 s (1.53 s) [0] | 1.11 s (1.18 s) [0] | 1.67 s (1.71 s) [10] |
+
+**50 ms added round trip**
+
+| Variant | Gradle daemon | cold | warm | no-op | add-one |
+| :-- | :-- | --: | --: | --: | --: |
+| maven-3.9 |  | 1.83 s (1.85 s) [9] | 1.14 s (1.22 s) [0] | 926 ms (941 ms) [0] | 1.57 s (1.59 s) [5] |
+| maven-4 |  | 2.30 s (2.30 s) [14] | 1.15 s (1.17 s) [0] | 970 ms (980 ms) [0] | 1.70 s (1.76 s) [6] |
+| gradle | cold | 3.22 s (3.25 s) [6] | 2.56 s (2.59 s) [0] | 2.09 s (2.13 s) [0] | 4.95 s (5.09 s) [3] |
+| gradle | warm | 1.65 s (1.67 s) [6] | 380 ms (388 ms) [0] | 345 ms (348 ms) [0] | 816 ms (860 ms) [3] |
+| gradle-composite | cold | 3.79 s (3.91 s) [8] | 2.72 s (2.83 s) [0] | 2.14 s (2.17 s) [0] | 3.23 s (3.26 s) [4] |
+| gradle-composite | warm | 2.24 s (2.30 s) [8] | 433 ms (456 ms) [0] | 359 ms (373 ms) [0] | 860 ms (877 ms) [4] |
+| ingot-cli |  | 1.12 s (1.17 s) [8] | 136 ms (139 ms) [0] | 79 ms (79 ms) [0] | 905 ms (929 ms) [10] |
+| ingot-gradle | cold | 4.20 s (4.32 s) [8] | 2.89 s (3.01 s) [0] | 2.17 s (2.20 s) [0] | 3.95 s (4.05 s) [10] |
+| ingot-gradle | warm | 2.50 s (2.60 s) [8] | 500 ms (514 ms) [0] | 347 ms (348 ms) [0] | 1.60 s (1.66 s) [10] |
+| ingot-maven-3.9 |  | 2.27 s (2.30 s) [8] | 1.31 s (1.35 s) [0] | 1.02 s (1.08 s) [0] | 2.03 s (2.13 s) [10] |
+| ingot-maven-4 |  | 2.30 s (2.35 s) [8] | 1.38 s (1.49 s) [0] | 1.04 s (1.06 s) [0] | 2.07 s (2.10 s) [10] |
+
+Connections opened in `cold` (each a TLS handshake against a real host): Maven 3.9 1,
+Maven 4 4, Gradle 2, `gradle-composite` 2 (one per clone), every Ingot variant 2 (one per
+repository). Every tool was refused once per connection before sending the token, as
+clients that wait for the Basic challenge are.
+
+**Noise.** An earlier full run of the same code on the same day (discarded because it
+reused, at 50 ms, a cache primed through the 0 ms proxy port, which made Maven 4 send two
+extra requests in `warm`) gives a measure of the noise at 0 ms: 30 of 44 cells were within
+10% of the run above, and 14 differed by more, up to 63% (`ingot-gradle` `add-one` with a
+cold daemon: 3.25 s then 5.29 s; `gradle-composite` `no-op`, cold daemon: 2.16 s then
+2.94 s; `ingot-maven-3.9` `cold`: 1.70 s then 2.20 s). Almost all of those were slower in
+the run above, during a busy stretch of the shared machine. At 50 ms, 39 of 44 cells were
+within 10% of the earlier run, and the other 5 were 10% to 15% faster above (one of them
+Maven 4 `warm`, which the fix concerns). Differences of a few hundred milliseconds between
+tools are not rankings; the 50 ms table is the steadier of the two.
+
+### What the comparison says
+
+On this small task, **Ingot is not faster than Maven or Gradle**; its advantage is in the
+setup. In detail, using the 50 ms table:
+
+- **A warm Gradle daemon wins every scenario where the dependency is cached**: 345 ms
+  `no-op` and 380 ms `warm` against 0.93 to 1.15 s for Maven. The Ingot plugin on a warm
+  daemon ties on `no-op` (347 ms: the [lock fast path](lockfile.md#the-fast-path) makes no
+  request) and is 120 ms slower on `warm` (500 ms), where it resolves the build list from
+  the lock and configures two more projects.
+- **Maven wins every scenario against a cold Gradle daemon**, 2.1 to 5 s for Gradle, because
+  starting and warming the daemon costs more than Maven's whole build. CI jobs and the first
+  build after a reboot pay that.
+- **Maven 3.9 is the fastest cold build** that compiles (1.83 s), with one connection. The
+  Ingot variants take 2.2 to 2.5 s cold (Maven extension, plugin on a warm daemon) and
+  4.2 s on a cold daemon: they clone two repositories over git's protocol, which takes more
+  round trips than two `GET`s per artifact, and they compile `lib-a` and `lib-b` from source
+  where the registry tools download jars.
+- **Adding a dependency costs Ingot more than it should.** `add-one` makes 10 requests on 3
+  connections in every Ingot variant, against 3 to 6 for the registry tools: a change to the
+  manifest resolves again and lists the tags of `lib-a` and `lib-b`, which did not change.
+  This is the remaining item of the [ADR-0011 budgets](#adr-0011-budgets); it shows here as
+  1.60 s against 0.82 s for Gradle on a warm daemon.
+- **Latency hurts Maven 4 most.** From 0 to 50 ms, cold grows by about 1 s for Maven 4 (14
+  requests on 4 connections), 0.45 s for Maven 3.9, 0.2 s for Gradle and up to 0.6 s for
+  `gradle-composite` and the Ingot variants (some of their 0 ms numbers are inflated by the
+  noise below the tables, so the growth is not exact). A real host adds TLS per connection on top, which favors the tools that
+  open fewer connections: Maven 3.9 (1), then Gradle and Ingot (2).
+- **`includeBuild` is the closest relative of Ingot** (sources, no registry, no token) and
+  is faster than the Ingot plugin here: 2.24 s cold on a warm daemon against 2.50 s, with
+  the clones included. It records no versions, verifies nothing and does not follow
+  transitive dependencies, which is what the extra Ingot work buys.
+- **The Ingot extension costs Maven about 0.1 s** on `no-op` (1.02 to 1.04 s against 0.93 to
+  0.97 s).
+- `ingot lock` alone takes 79 ms on `no-op` and 136 ms on `warm`: resolution is not where the
+  integrations spend their time; JVM start, the build tool and compilation are.
+
+### Not measured
+
+- **GitHub Packages itself**, and any real network: see
+  [the private host](#the-private-host-simulated-not-github-packages). With the same round
+  trip, TLS and real authentication add cost per connection to every tool.
+- **Larger graphs.** The task has two libraries (three with `add-one`). The scenario
+  harness above covers Ingot alone up to 500 packages; Maven and Gradle were not measured
+  on large graphs here.
+- **The Maven Daemon (`mvnd`)**, Maven's build cache extension, Gradle's remote build cache,
+  Gradle dependency locking and Gradle's dependency verification. Each would change its
+  tool's numbers; none is the default setup.
+- **Gradle through its wrapper.** The suite runs the distribution's `bin/gradle`; `gradlew`
+  adds the start of the wrapper's own small JVM to every command.
+- **Tests and packaging.** The measured command compiles; it does not run tests or build
+  jars.
+- **Peak memory and disk use** of the tools, and CPU time: the comparison records wall
+  clock, requests, connections and bytes only.
+- **Linux and CI runners.** One run on one laptop; the results are not part of the
+  scheduled history or of the pull request gate.
+- **IDE import** and the time a person spends reading documentation: the setup cost
+  counts what a person types and runs, not how long it takes to find out what to type.
+- **A second dependency or a second machine.** Setup is counted for the first dependency
+  and the first release only.
+- **A release with Maven's release plugin**, signing, or tagging alongside `mvn deploy` and
+  `gradle publish`: the release tasks stop at the minimum that makes the library
+  consumable.
