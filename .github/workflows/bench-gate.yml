@@ -1,0 +1,100 @@
+name: Bench gate
+
+# Pull request benchmark gate (ADR-0011 rule 3, docs/benchmarks.md#pull-request-gate).
+#
+# 1. It runs on EVERY pull request and decides inside the job whether anything that can change
+#    performance changed, so the check always reports and can be required by name.
+# 2. Base and head are built and measured in the same job, on the same runner, in interleaved
+#    rounds; a hosted runner is never compared with another hosted runner.
+# 3. One job, named `Bench gate`. If branch protection requires it, never rename it.
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Revision to compare against. The head commit itself measures the runner noise (A/A)."
+        required: false
+        default: origin/main
+
+concurrency:
+  group: bench-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Bench gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: What changed
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "perf=true" >> "$GITHUB_OUTPUT"
+            echo "reason=manual run" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          printf 'changed files:\n%s\n' "$changed"
+          # Runtime code of the measured command, the build that produces it, the harness and
+          # this gate. Tests, documentation and other workflows cannot change the timings.
+          if printf '%s\n' "$changed" | grep -qE '^(ingot-core/src/main/|ingot-core/build\.gradle\.kts$|ingot-cli/src/main/|ingot-cli/build\.gradle\.kts$|ingot-bench/src/main/|ingot-bench/build\.gradle\.kts$|buildSrc/|gradle/|gradle\.properties$|gradlew$|build\.gradle\.kts$|settings\.gradle\.kts$|scripts/bench|\.github/workflows/bench-gate\.yml$)'; then
+            echo "perf=true" >> "$GITHUB_OUTPUT"
+            echo "reason=code that can change performance changed" >> "$GITHUB_OUTPUT"
+          else
+            echo "perf=false" >> "$GITHUB_OUTPUT"
+            echo "reason=nothing that can change performance changed" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: JDK
+        if: steps.scope.outputs.perf == 'true'
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Gradle
+        if: steps.scope.outputs.perf == 'true'
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: Compare base and head
+        if: steps.scope.outputs.perf == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
+        run: sh scripts/bench-gate.sh --base "$BASE"
+
+      - name: Upload results
+        if: always() && steps.scope.outputs.perf == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-gate
+          path: build/bench-gate/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Report
+        if: always()
+        env:
+          PERF: ${{ steps.scope.outputs.perf }}
+          REASON: ${{ steps.scope.outputs.reason }}
+        run: |
+          if [ "$PERF" != "true" ]; then
+            {
+              echo "> Nothing measured ($REASON). The gate reports green so the pull request"
+              echo "> is mergeable, and no runner time went to benchmarks."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Bench gate::Skipped ($REASON)"
+          fi
