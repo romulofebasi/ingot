@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Follows Conventional
 Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
 Versions before the baseline predate this changelog.
 
+## [0.6.0] - 2026-11-30
+
+### Features
+- **ING-33** Carry sources and compiled packages between machines as cache directories (#69) ([`6df5dbb`](https://github.com/romulofebasi/ingot/commit/6df5dbbfd7af0232b4a63b4e2a3bfd2ff91167f3)) [#69](https://github.com/romulofebasi/ingot/issues/69)
+- **ING-41** Add the freshness watch with outdated, update and hints (#68) ([`4b1d3db`](https://github.com/romulofebasi/ingot/commit/4b1d3db7dd3228e9b0bbbf999f80c7eeb9665b54)) [#68](https://github.com/romulofebasi/ingot/issues/68)
+
+### Bug Fixes
+- **ING-38** Refuse FAT and exFAT volumes on macOS instead of tripping on AppleDouble files (#70) ([`f2756df`](https://github.com/romulofebasi/ingot/commit/f2756df1c2e11741ecf684f2daa1368de4e71ba7)) [#70](https://github.com/romulofebasi/ingot/issues/70)
+
+### Documentation
+- **ING-41** Mark v0.5.0 tagged and v0.6.0 ready for release in the roadmap (#72) ([`8c46e83`](https://github.com/romulofebasi/ingot/commit/8c46e83b9b4a05830e42c88173c546bf3a0b8412)) [#72](https://github.com/romulofebasi/ingot/issues/72)
 ## [0.5.0] - 2026-11-30
 
 ### Features
