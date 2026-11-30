@@ -74,6 +74,15 @@ public final class Main {
               update <path> [<version>]
                          Raise the requirement of a direct dependency (default: the
                          newest compatible release) and write ingot.lock
+              build      Compile the package (and workspace members) into build/libs
+                         with javac, against the locked git packages and Maven
+                         artifacts; skipped when nothing changed (standalone mode)
+              test       Build, then run the tests with the JUnit Platform console
+                         launcher (--tests <pattern>, --tag <expr>, -- <launcher args>)
+              run [-- <args>]
+                         Build, then run [package] main with the runtime class path
+              package    Build, then write build/dist/<name>.jar with its lib/ (--fat:
+                         one runnable <name>-all.jar instead; nothing is shaded)
               lsp        Serve the ingot.toml language server on stdin and stdout
               ide sync   Write Eclipse (jdt.ls) and IntelliJ project files from the model
               store status
@@ -92,7 +101,11 @@ public final class Main {
 
             Options:
               -C <dir>       Run as if started in <dir>
-              --locked       (lock) Fail instead of changing ingot.lock
+              --locked       (lock, build, test, run, package) Fail instead of changing
+                             ingot.lock
+              --offline      (build, test, run, package) Never contact a Maven repository
+              --member <name>
+                             (run, package) The workspace member to run or package
               --refresh      (lock, fetch, model) Ask the git hosts even when ingot.lock
                              and the cache already answer, so moved tags are checked
               --verify       (lock, fetch, model) Hash every cached source tree again
@@ -182,7 +195,9 @@ public final class Main {
                 dir = cwd.resolve(args.get(1)).normalize();
                 args = args.subList(2, args.size());
             }
-            if (args.isEmpty() || args.contains("-h") || args.contains("--help") || args.getFirst().equals("help")) {
+            // Arguments after -- belong to the program of `ingot run` or the test launcher.
+            List<String> own = args.contains("--") ? args.subList(0, args.indexOf("--")) : args;
+            if (args.isEmpty() || own.contains("-h") || own.contains("--help") || args.getFirst().equals("help")) {
                 out.print(HELP);
                 return args.isEmpty() ? USAGE : OK;
             }
@@ -191,6 +206,9 @@ public final class Main {
                 return OK;
             }
             String command = args.getFirst();
+            if (STANDALONE.contains(command)) {
+                return standalone(dir, args);
+            }
             Set<String> options = new HashSet<>(args.subList(1, args.size()));
             int code = switch (command) {
                 case "init" -> init(dir, options);
@@ -219,6 +237,41 @@ public final class Main {
             err.println("error: " + e.getMessage());
             return FAILED;
         }
+    }
+
+    /** The standalone build commands (ING-16), which compile Java and therefore run on a JDK. */
+    private static final Set<String> STANDALONE = Set.of("build", "test", "run", "package");
+
+    /** The class of ingot-build that runs them; the JVM distribution has it, the native image does not. */
+    private static final String STANDALONE_COMMAND = "br.com.febasi.ingot.build.StandaloneCommand";
+
+    /** Set in the JVM that a native binary starts for a standalone command, so it never starts another. */
+    static final String DELEGATED = "INGOT_DELEGATED";
+
+    /**
+     * Runs a standalone build command with ingot-build when this process has it (the JVM
+     * distribution), and otherwise hands the whole command line to a JVM that does
+     * (docs/native-image.md#what-runs-native-what-runs-on-a-jvm).
+     */
+    private int standalone(Path dir, List<String> args) {
+        Class<?> type;
+        try {
+            type = Class.forName(STANDALONE_COMMAND);
+        } catch (ClassNotFoundException e) {
+            return new JvmDelegate(env).run(dir, args);
+        }
+        java.util.function.Function<Boolean, Workspace> workspaces = verify -> workspace(dir, verify ? Set.of("--verify") : Set.of());
+        java.util.function.ToIntFunction<List<String>> command;
+        try {
+            @SuppressWarnings("unchecked")
+            java.util.function.ToIntFunction<List<String>> created = (java.util.function.ToIntFunction<List<String>>) type
+                    .getConstructor(PrintStream.class, PrintStream.class, Map.class, Path.class, java.util.function.Function.class)
+                    .newInstance(out, err, env, home(), workspaces);
+            command = created;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(STANDALONE_COMMAND + " does not match this CLI", e);
+        }
+        return command.applyAsInt(args);
     }
 
     private static void allow(Set<String> options, String command, String... allowed) {

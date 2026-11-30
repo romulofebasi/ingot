@@ -198,7 +198,8 @@ public final class Workspace {
                     .forEach(dev::add);
         }
         sameRevision(deps, dev);
-        return new Manifest(root.source(), root.pkg(), deps, dev, root.workspace());
+        // The root keeps its [maven-repositories]: the standalone Maven resolution reads them from here.
+        return new Manifest(root.source(), root.pkg(), deps, dev, root.workspace(), root.mavenRepositories());
     }
 
     /** The package paths of the members. */

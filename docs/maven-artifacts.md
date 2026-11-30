@@ -5,7 +5,7 @@ which resolve it with their own repositories ([manifest](manifest.md#maven-coord
 standalone mode there is no host tool, so `ingot-maven-resolver` resolves those coordinates
 itself, with Apache Maven Resolver, and pins every artifact in `ingot.lock`
 ([ADR-0018](adr/0018-maven-artifacts-in-standalone-mode.md)). The standalone build (`ingot build`,
-`test`, `run`, ING-16) uses it; nothing in bridge mode changes.
+`test`, `run`, `package`, [standalone.md](standalone.md)) uses it; nothing in bridge mode changes.
 
 The module is separate from the core: `ingot-core` stays JDK-only and never depends on it
 ([ADR-0009](adr/0009-usage-modes.md) rule 3, [ADR-0013](adr/0013-module-boundaries.md)). The core
@@ -18,6 +18,10 @@ of the lock.
    [ADR-0003](adr/0003-minimal-version-selection.md)).
 2. The module collects the `maven:` dependencies of the root manifest (main and dev) and of every
    selected package, and reconciles them into one request per coordinate ([mediation](#mediation)).
+   In a workspace ([ADR-0016](adr/0016-subdirectory-packages-and-workspaces.md)) the root manifest
+   is the resolution root, which holds every member's dependencies, so members' `maven:`
+   dependencies are requests of the root: one graph and one lock for the whole workspace, with
+   the root's `[maven-repositories]`.
 3. Coordinates that a selected package `provides` are dropped and excluded everywhere
    ([`provides`](#provides)).
 4. Maven Resolver resolves one graph whose direct dependencies are those requests, with Maven 3's
@@ -232,8 +236,9 @@ List<Path> runtime = maven.classpath(MavenScope.RUNTIME);
 List<Path> test = maven.classpath(MavenScope.TEST);
 ```
 
-`resolve(resolution, lockfile, options)` does the same without writing `ingot.lock`. The CLI does
-not include the module yet, so the native image is unchanged (ING-17).
+`resolve(resolution, lockfile, options)` does the same without writing `ingot.lock`. `ingot-build`
+does exactly this, and the JVM distribution of the CLI carries both modules. The native image does not:
+it hands the standalone commands to a JVM ([native image](native-image.md#what-runs-native-what-runs-on-a-jvm)).
 
 ## Limits
 

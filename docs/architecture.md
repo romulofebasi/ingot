@@ -85,6 +85,8 @@ flowchart LR
     maven[ingot-maven-extension] --> core
     lspmod[ingot-lsp<br/>v0.4.0] --> core
     mvnres[ingot-maven-resolver<br/>Maven Resolver] --> core
+    buildmod[ingot-build<br/>standalone build] --> mvnres
+    cli -.->|JVM distribution only| buildmod
 
     manifest --> version
     resolve --> source
@@ -101,11 +103,12 @@ flowchart LR
 | Module | Responsibility | Depends on |
 | :-- | :-- | :-- |
 | `ingot-core` | Manifest, versions, resolution, git source, lockfile, content hash, model, store, compiled outputs | JDK 25 only |
-| `ingot-cli` | Command-line entry point and output formatting | `ingot-core` |
+| `ingot-cli` | Command-line entry point and output formatting; the JVM distribution also carries `ingot-build`, which the native image hands to a JVM | `ingot-core` (and `ingot-build` on the JVM) |
 | `ingot-gradle-plugin` | Settings plugin that consumes packages as compiled jars (binary mode) or source projects | `ingot-core`, Gradle API |
 | `ingot-maven-extension` | Core extension that adds packages as reactor modules, with a workspace reader | `ingot-core` (bundled in its jar), Maven API (provided) |
 | `ingot-lsp` | Language server for `ingot.toml` (`ingot lsp`), with JSON-RPC on the JDK | `ingot-core` |
-| `ingot-maven-resolver` | Resolves `maven:` coordinates for standalone mode, pins them by SHA-256 in `ingot.lock` ([maven-artifacts.md](maven-artifacts.md)); not bundled in the CLI until ING-16 | `ingot-core`, Maven Resolver 2.0 with the Maven 3 model builder |
+| `ingot-maven-resolver` | Resolves `maven:` coordinates for standalone mode, pins them by SHA-256 in `ingot.lock` ([maven-artifacts.md](maven-artifacts.md)) | `ingot-core`, Maven Resolver 2.0 with the Maven 3 model builder |
+| `ingot-build` | Standalone build: `ingot build`, `test`, `run`, `package` with `javax.tools` in process, the JUnit Platform console launcher in a forked JVM, reproducible jars ([standalone.md](standalone.md)) | `ingot-core`, `ingot-maven-resolver` |
 | `ingot-bench` | JMH microbenchmarks and git graph scenarios ([benchmarks.md](benchmarks.md)) | `ingot-core`, JMH |
 
 `ingot-core` has **no third-party dependencies** ([ADR-0005](adr/0005-jdk-only-core-and-system-git.md)).
@@ -475,6 +478,7 @@ ingot/
 ├── ingot-gradle-plugin/  the Gradle settings plugin (bridge mode)
 ├── ingot-maven-extension/  the Maven core extension (bridge mode)
 ├── ingot-maven-resolver/   Maven artifacts for standalone mode (Maven Resolver)
+├── ingot-build/     the standalone build: compile, test, run, package (docs/standalone.md)
 ├── ingot-bench/     benchmarks (scripts/bench.sh)
 ├── schemas/         JSON Schemas: ingot.toml, ingot.model/1
 ├── docs/            this documentation and the ADRs

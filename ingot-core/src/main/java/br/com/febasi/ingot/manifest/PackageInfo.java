@@ -10,9 +10,11 @@ import java.util.List;
  * @param transport where a project may read its locked sources from besides git: {@value #GIT}
  *     (the default), {@value #VENDOR} or {@value #IMPORT} (docs/manifest.md). Only the root manifest's value is
  *     used. It is an explicit opt-in so that a change of transport shows in the manifest diff.
+ * @param main the fully qualified main class that {@code ingot run} starts and the standalone
+ *     jar names in its manifest (ING-16, docs/standalone.md), or {@code null}
  */
 public record PackageInfo(String name, String module, String java, String description, String license, List<String> provides,
-        String transport) {
+        String transport, String main) {
     public static final String DEFAULT_JAVA = "25";
     public static final String GIT = "git";
     public static final String VENDOR = "vendor";
@@ -21,6 +23,12 @@ public record PackageInfo(String name, String module, String java, String descri
     public PackageInfo {
         provides = List.copyOf(provides);
         transport = transport == null ? GIT : transport;
+    }
+
+    /** A package without a main class. */
+    public PackageInfo(String name, String module, String java, String description, String license, List<String> provides,
+            String transport) {
+        this(name, module, java, description, license, provides, transport, null);
     }
 
     /** A package with the default transport, {@value #GIT}. */

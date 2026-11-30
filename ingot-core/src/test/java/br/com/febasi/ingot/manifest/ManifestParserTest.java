@@ -25,6 +25,7 @@ class ManifestParserTest {
             java = "21"
             description = "Billing."
             license = "Apache-2.0"
+            main = "com.acme.billing.Main"
             provides = ["maven:com.acme:billing"]
 
             [dependencies]
@@ -48,9 +49,19 @@ class ManifestParserTest {
     }
 
     @Test
+    void mainIsAQualifiedClassName() {
+        assertNull(ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST).pkg().main());
+        TomlException e = assertThrows(TomlException.class,
+                () -> ManifestParser.parse("ingot.toml", "[package]\nname = \"x\"\nmain = \"Main\"\n"));
+        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("main must be a fully qualified class name"), e.getMessage());
+        assertThrows(TomlException.class, () -> ManifestParser.parse("ingot.toml", "[package]\nname = \"x\"\nmain = \"com.acme.\"\n"));
+    }
+
+    @Test
     void parsesAFullManifest() {
         Manifest m = ManifestParser.parse("ingot.toml", FULL_MANIFEST);
-        assertEquals(new PackageInfo("billing", "com.acme.billing", "21", "Billing.", "Apache-2.0", List.of("com.acme:billing")), m.pkg());
+        assertEquals(new PackageInfo("billing", "com.acme.billing", "21", "Billing.", "Apache-2.0", List.of("com.acme:billing"),
+                PackageInfo.GIT, "com.acme.billing.Main"), m.pkg());
         assertEquals(List.of(
                 new GitDependency("github.com/acme/money-java", new Requirement.Minimum(Version.parse("1.4.0")), null),
                 new GitDependency("github.com/acme/sdk", new Requirement.Minimum(Version.parse("2.1.0")), "git@github.com:acme/sdk.git"),
@@ -144,7 +155,7 @@ class ManifestParserTest {
             missing package   | [dependencies]                                     | ingot.toml:1:1: missing [package] table
             missing name      | [package]\\njava = "25"                            | ingot.toml:1:1: [package] needs a name, for example name = "money-java"
             unknown top key   | name = "x"                                         | ingot.toml:1:1: unknown key "name" (expected [package], [dependencies], [dev-dependencies], [workspace] or [maven-repositories])
-            unknown pkg key   | [package]\\nname = "x"\\nversoin = "1"             | ingot.toml:3:1: unknown key "versoin" in [package] (expected one of description, java, license, module, name, provides, transport)
+            unknown pkg key   | [package]\\nname = "x"\\nversoin = "1"             | ingot.toml:3:1: unknown key "versoin" in [package] (expected one of description, java, license, main, module, name, provides, transport)
             bad name          | [package]\\nname = "Money"                         | ingot.toml:2:8: name must be lowercase letters, digits and '-', starting with a letter
             bad java          | [package]\\nname = "x"\\njava = "25.0"             | ingot.toml:3:8: java must be a release number such as "25"
             array as dep      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = ["1"] | ingot.toml:4:20: expected a string, an inline table or a version, found an array

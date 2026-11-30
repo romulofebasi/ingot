@@ -77,7 +77,7 @@ flowchart LR
     MD --> GP[Gradle plugin]
     MD --> MX[Maven extension]
     MD --> IDE[IDEs: sync, LSP]
-    MD --> CLI["ingot build (planned)"]
+    C --> CLI["ingot build (standalone)"]
 ```
 
 1. **Identity is the repository path.** `github.com/acme/money-java` is both the name
@@ -203,8 +203,8 @@ at its root. The standard `src/main/java` layout is the Ingot layout.
 Three modes, chosen per project ([ADR-0009](docs/adr/0009-usage-modes.md)): **bridge**
 (Gradle or Maven compile git packages as source projects; the Maven default), **hybrid**
 (they consume jars Ingot compiled once per machine; the Gradle default) and
-**standalone**, a planned opt-in `ingot build` with no plugins and no build scripts for
-projects that can drop Gradle or Maven.
+**standalone**, an opt-in `ingot build` with no plugins and no build scripts for
+projects that can drop Gradle or Maven ([standalone mode](docs/standalone.md)).
 
 ## IDE support
 
@@ -230,6 +230,10 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 | `ingot model` | Emit `ingot.model/1` JSON for bridges and tools |
 | `ingot outdated` | Compare every locked package with its host: newer compatible and major releases, and moved or deleted tags. Read-only; `--format json` for tools ([freshness](docs/freshness.md)) |
 | `ingot update <path> [<version>]` | Raise one direct dependency (default: its newest compatible release) and write `ingot.lock` |
+| `ingot build` | Compile the package and workspace members with javac into `build/libs`, against the locked git packages and Maven artifacts; skipped when nothing changed ([standalone mode](docs/standalone.md)) |
+| `ingot test` | Build, then run the tests with the JUnit Platform console launcher; `--tests <pattern>`, `--tag <expr>` |
+| `ingot run [-- <args>]` | Build, then run `[package] main` with the runtime class path |
+| `ingot package` | Build, then write `build/dist/<name>.jar` with its `lib/`, or one runnable jar with `--fat` |
 | `ingot lsp` | Serve the `ingot.toml` language server on stdin and stdout, for editors |
 | `ingot ide sync` | Write Eclipse (jdt.ls) and IntelliJ project files from the model, for projects without Gradle or Maven |
 | `ingot store status` | Show the content-addressed store, the cached source trees and the registered projects |
@@ -299,6 +303,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [CI recipes](docs/ci.md): locked builds, the moved-tag watch and update pull requests
 - [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
 - [Maven core extension](docs/maven-extension.md): setup, coordinates, locked mode, IDE check
+- [Standalone mode](docs/standalone.md): `ingot build`, `test`, `run` and `package` without Gradle or Maven
 - [Maven artifacts in standalone mode](docs/maven-artifacts.md): `ingot-maven-resolver`, mediation, `provides`, repositories, credentials, the `[[maven]]` lock section
 - [IDE integration](docs/ide-integration.md)
 - [Native image](docs/native-image.md): building the native CLI and its reachability metadata

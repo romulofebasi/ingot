@@ -65,7 +65,7 @@ public final class CompareRunner {
               --runs <n>          Measured runs per cell (default 5)
               --warmup <n>        Discarded runs per cell before measuring (default 1)
               --latencies <list>  Added round-trip latency in ms (default 0,50)
-              --variants <list>   maven-3.9,maven-4,gradle,gradle-composite,ingot-cli,ingot-gradle,
+              --variants <list>   maven-3.9,maven-4,gradle,gradle-composite,ingot-cli,ingot-build,ingot-gradle,
                                   ingot-maven-3.9,ingot-maven-4 (default all)
               --scenarios <list>  cold,warm,no-op,add-one (default all)
               --daemons <list>    Gradle daemon states: cold,warm (default both)
@@ -300,7 +300,7 @@ public final class CompareRunner {
                 }
                 cmd.add("compileJava");
             }
-            case INGOT -> cmd.addAll(List.of(o.ingot().toString(), "lock"));
+            case INGOT -> cmd.addAll(List.of(o.ingot().toString(), v == Variant.INGOT_BUILD ? "build" : "lock"));
         }
         return cmd;
     }
@@ -309,7 +309,7 @@ public final class CompareRunner {
         return switch (v.tool) {
             case MAVEN -> "mvn -B -q compile";
             case GRADLE -> "gradle -q compileJava";
-            case INGOT -> "ingot lock";
+            case INGOT -> v == Variant.INGOT_BUILD ? "ingot build" : "ingot lock";
         };
     }
 

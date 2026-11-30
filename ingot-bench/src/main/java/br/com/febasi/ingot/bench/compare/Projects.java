@@ -96,6 +96,7 @@ final class Projects {
                 f.remove("src/main/java/com/example/app/Main.java");
                 f.put("ingot.toml", manifest(extra));
             }
+            case INGOT_BUILD -> f.put("ingot.toml", manifest(extra));
         }
         return f;
     }

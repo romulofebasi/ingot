@@ -203,9 +203,9 @@ class MainTest {
     @Test
     void usageErrorsExitWithTwo() {
         assertEquals(2, run(app).code());
-        Run unknown = run(app, "build");
+        Run unknown = run(app, "deploy");
         assertEquals(2, unknown.code());
-        assertEquals("ingot: unknown command \"build\"\nRun `ingot --help` for usage.\n", unknown.err());
+        assertEquals("ingot: unknown command \"deploy\"\nRun `ingot --help` for usage.\n", unknown.err());
         assertEquals(2, run(app, "lock", "--force").code());
     }
 

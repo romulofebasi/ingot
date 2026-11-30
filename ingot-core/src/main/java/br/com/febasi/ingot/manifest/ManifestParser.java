@@ -25,7 +25,7 @@ public final class ManifestParser {
 
     private static final Set<String> TOP_LEVEL = Set.of("package", "dependencies", "dev-dependencies", "workspace", "maven-repositories");
     private static final Set<String> WORKSPACE_KEYS = Set.of("repository", "members");
-    private static final Set<String> PACKAGE_KEYS = Set.of("name", "module", "java", "description", "license", "provides", "transport");
+    private static final Set<String> PACKAGE_KEYS = Set.of("name", "module", "java", "description", "license", "provides", "transport", "main");
     private static final Set<String> TRANSPORTS = Set.of(PackageInfo.GIT, PackageInfo.VENDOR, PackageInfo.IMPORT);
     private static final Set<String> GIT_KEYS = Set.of("version", "tag", "rev", "git", "path", "kind", "optional");
     private static final Set<String> MAVEN_KEYS = Set.of("version", "kind", "optional");
@@ -259,8 +259,13 @@ public final class ManifestParser {
         if (transport != null) {
             check(pkg, "transport", TRANSPORTS.contains(transport), "transport must be \"git\", \"vendor\" or \"import\" (docs/manifest.md)");
         }
+        String main = string(pkg, "main");
+        if (main != null) {
+            check(pkg, "main", MODULE.matcher(main).matches() && main.indexOf('.') > 0,
+                    "main must be a fully qualified class name such as com.acme.Main");
+        }
         return new PackageInfo(name, module, java == null ? PackageInfo.DEFAULT_JAVA : java,
-                string(pkg, "description"), string(pkg, "license"), provides, transport);
+                string(pkg, "description"), string(pkg, "license"), provides, transport, main);
     }
 
     private static void check(TomlTable t, String key, boolean ok, String message) {

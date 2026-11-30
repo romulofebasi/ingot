@@ -195,6 +195,11 @@ public final class OutputCache {
         return entry(o).resolve(REPOSITORY);
     }
 
+    /** The jar of {@code o}'s entry, for a class path; it exists once {@code o} is {@link #present}. */
+    public Path jar(Output o) {
+        return entry(o).resolve(o.jar());
+    }
+
     /** Whether {@code o} was compiled: one {@code stat}. */
     public boolean present(Output o) {
         return Files.isDirectory(entry(o), LinkOption.NOFOLLOW_LINKS);

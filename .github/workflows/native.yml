@@ -77,6 +77,8 @@ jobs:
           name="ingot-$version-$OS-$ARCH"
           mkdir -p "dist/$name"
           cp ingot-cli/build/native/nativeCompile/ingot "dist/$name/ingot"
+          # The JVM jars the binary hands `ingot build`, `test`, `run` and `package` to (ING-16).
+          cp -R ingot-cli/build/native/nativeCompile/lib "dist/$name/lib"
           cp README.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           echo "archive=dist/$name.tar.gz" >> "$GITHUB_OUTPUT"

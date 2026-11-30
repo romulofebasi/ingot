@@ -42,6 +42,7 @@ setup.
 | `description` | no | One sentence. |
 | `license` | no | SPDX expression. |
 | `transport` | no | Where this project may read its locked sources from besides git: `git` (default), `vendor` ([vendoring](vendor.md)) or `import` ([trusted export](trusted-export.md)). An explicit opt-in, so switching a project to vendored sources is a visible manifest change. Read from the root manifest only. |
+| `main` | no | Fully qualified main class, for example `com.acme.Main`. `ingot run` starts it and `ingot build` writes it as `Main-Class` in the jar ([standalone mode](standalone.md)). Bridges ignore it. |
 | `provides` | no | Maven coordinates (`maven:group:artifact`) this package replaces in a consumer's graph. Use it for a fork or for the source of a published artifact. See [Forks and `provides`](#forks-and-provides). |
 
 Unknown keys are errors, so a typo never becomes a silently ignored setting.
@@ -275,7 +276,8 @@ members = ["lib", "app"]
 - `ingot update <path>` raises the requirement in every manifest of the workspace that has it.
 
 The [Gradle plugin](gradle-plugin.md#workspaces) and the
-[Maven extension](maven-extension.md#workspaces) build members as projects of the build.
+[Maven extension](maven-extension.md#workspaces) build members as projects of the build;
+[standalone mode](standalone.md) builds each member into its own `build/`, in parallel.
 
 ## The TOML subset
 
