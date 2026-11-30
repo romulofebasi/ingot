@@ -155,7 +155,8 @@ class ParallelResolutionTest {
             Files.move(tmp.resolve("repos").resolve(gone), tmp.resolve("repos").resolve(gone + ".away"));
         }
         Run sequential = run(app, home, new GitRunner(), 1, true);
-        assertEquals(10, sequential.warnings().size(), String.join("\n", sequential.warnings()));
+        // One warning per host: an unreachable host is not asked again for the cached commits (ING-29).
+        assertEquals(5, sequential.warnings().size(), String.join("\n", sequential.warnings()));
         TracingGit slow = TracingGit.create(tmp.resolve("bin"), 40);
         for (int i = 0; i < RUNS; i++) {
             assertEquals(sequential.warnings(), run(app, home, slow.runner(), 16, true).warnings(), "run " + i);
@@ -296,6 +297,10 @@ class ParallelResolutionTest {
             locks = files.filter(f -> f.getFileName().toString().endsWith(".lock")).map(Path::toString).sorted().toList();
         }
         assertEquals(repos.size(), locks.size(), "one lock file per mirror");
+        // Without their mirrors, fetch --refresh must create every one of them under its lock.
+        for (String lock : locks) {
+            delete(Path.of(lock.substring(0, lock.length() - ".lock".length())));
+        }
 
         List<String> args = new ArrayList<>(List.of(HoldLocksMain.class.getName()));
         args.addAll(locks);
@@ -303,7 +308,7 @@ class ParallelResolutionTest {
         try {
             BufferedReader ready = new BufferedReader(new InputStreamReader(holder.getInputStream(), StandardCharsets.UTF_8));
             assertEquals("locked", ready.readLine());
-            // fetch --refresh fetches every locked repository into its mirror.
+            // fetch --refresh creates every missing mirror, which needs its lock.
             Workspace w = new Workspace(app, new GitSource(home, new GitRunner(), m -> {}), Parallel.jobs(4));
             CompletableFuture<Integer> refresh = CompletableFuture.supplyAsync(() -> w.fetch(true).size(), THREADS);
             assertThrows(TimeoutException.class, () -> refresh.get(1500, TimeUnit.MILLISECONDS),

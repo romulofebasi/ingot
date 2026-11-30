@@ -116,10 +116,10 @@ sequenceDiagram
     U->>R: resolve(root manifest)
     loop each (package, minimum) not yet visited
         R->>S: versions(package)
-        S->>G: git ls-remote --tags url
+        S->>G: git ls-remote --tags url (or, without a mirror, the fetch that creates it)
         G-->>S: refs/tags/v1.4.0 a91f3c0 ...
         R->>S: manifest(package, 1.4.0)
-        S->>G: git fetch (mirror) + git show a91f3c0:ingot.toml
+        S->>G: git fetch --depth=1 a91f3c0 (only if missing) + git cat-file a91f3c0:ingot.toml
         G-->>S: manifest text
         S-->>R: dependencies of package@1.4.0
     end
@@ -144,11 +144,12 @@ new upstream release can never change a build by itself.
 
 The traversal is breadth first and runs one level of the requirement graph at a time. For
 each level, the manifests of the newly reached versions are read in parallel, then the tags
-of every package those manifests require are listed in parallel (one `ls-remote` per URL),
-and the next level follows. After resolution, trees are materialized and hashed in
-parallel, and `fetch`, the lock fast path and `--verify` do the same per locked package. A
-cold resolution therefore costs about one round of tag listings and one of fetches per level
-of the graph and per `INGOT_JOBS` packages within a level, not one per package.
+of every package those manifests require are listed in parallel (one `ls-remote`, or one
+fetch for a repository without a mirror, per URL), and the next level follows. After
+resolution, trees are materialized and hashed in parallel, and `fetch`, the lock fast path
+and `--verify` do the same per locked package. A cold resolution therefore costs about one
+git connection per repository and per level of the graph and per `INGOT_JOBS` packages
+within a level, not one per package ([minimal fetch](#minimal-fetch)).
 
 Parallel work goes through `Parallel` in the core: one virtual thread per repository URL,
 and a semaphore per host that admits at most `INGOT_JOBS` items at once (default 8). Each
@@ -161,8 +162,8 @@ everything sequentially.
 Nothing observable depends on the scheduling:
 
 - Work for one URL runs in order on one thread, so a `PackageSource` never sees two calls
-  for the same repository at once, and the first caller of a URL does the `ls-remote` and
-  the fetch.
+  for the same repository at once, and the first caller of a URL lists its tags and does
+  any fetch.
 - Results are consumed in the order a sequential traversal produces them. The build list,
   the requirement paths in a conflict, `ingot.lock` and `ingot.model/1` are the same at any
   `INGOT_JOBS`.
@@ -192,7 +193,7 @@ copy and an exported bundle produce the same value. See [lockfile.md](lockfile.m
 ```
 $INGOT_HOME (default ~/.ingot)
 ├── git/
-│   ├── <sha256(url)[0:16]>.git      bare mirror, one per repository URL
+│   ├── <sha256(url)[0:16]>.git      bare, shallow mirror, one per repository URL
 │   └── <sha256(url)[0:16]>.git.lock lock file of that mirror (never deleted)
 ├── src/
 │   └── <path>@<version>-<commit[0:12]>/   read-only source tree, extracted from the mirror
@@ -201,14 +202,13 @@ $INGOT_HOME (default ~/.ingot)
 └── build/                           compiled outputs, content-addressed (v0.7.0)
 ```
 
-Mirrors make repeated resolution offline-capable: `ls-remote` is attempted first and a
-network failure falls back to the mirror's tags with a warning. Once `ls-remote` has
-answered for a repository, its mirror is fetched only when it lacks a commit those tags
-name: a commit names its content for good, so a cached one needs no second round trip, and
-moved tags are noticed by `ls-remote` itself. A repository read without listing its tags (a
-`rev` requirement, `ingot fetch --refresh`) is still fetched, so every repository a command
-reads online is asked once. The mirror's own tags, used only for the offline fallback, are
-as fresh as its last fetch. When `ingot.lock` matches
+Mirrors make repeated resolution offline-capable: with a mirror in place, `ls-remote` is
+attempted first and a network failure falls back to the mirror's tags with a warning. Every
+repository a command reads online is asked for its tags once, also for a `rev` requirement
+and `ingot fetch --refresh`, and that is where moved tags are noticed. Its mirror is then
+fetched only when it lacks a commit those tags name: a commit names its content for good, so
+a cached one needs no second round trip. The mirror's own tags, used only for the offline
+fallback, are as fresh as the fetches that wrote them. When `ingot.lock` matches
 the manifest and the mirrors hold every locked commit, commands skip the network
 entirely ([lock fast path](lockfile.md#the-fast-path)). A tree is hashed once when it is
 written or checked and the result is recorded under `verified/`; later commands trust the
@@ -233,6 +233,55 @@ because nothing is ever written in place:
 - Source trees and verification records are written to temporary names and renamed. When
   two processes write the same tree, the second rename fails, the first tree stays, and
   its content is verified on next use.
+
+### Minimal fetch
+
+A mirror holds the snapshots Ingot reads, not the history between them (ING-29). Network
+cost is counted in round trips per repository, since resolution waits on them level by
+level, and in objects transferred:
+
+| Situation | git commands that reach the host | What is transferred |
+| :-- | :-- | :-- |
+| No mirror yet | One `git fetch --depth=1 url +refs/tags/*:refs/tags/*` into a new mirror; the tags are read from it, with no `ls-remote` | Every tag and the commit and tree it names, no history and no branches |
+| Mirror holds every commit the tags name | One `git ls-remote --tags` | The tag list |
+| A tagged commit is missing (a new release) | `ls-remote`, then `git fetch --depth=1 url +<commit>:refs/tags/<tag>` | That commit and its tree only, with objects the mirror already has left out |
+| A `rev` commit | `ls-remote`, then, unless a branch or tag in the mirror already reaches it, every branch and tag with full history (`--unshallow`), as Ingot 0.2 fetched | The history of the repository's branches and tags |
+
+- Fetching by commit id skips the request that lists refs, so it costs one round trip less
+  than fetching by name. Protocol v2, the default since git 2.26, serves any commit the host
+  has; protocol v0 (`protocol.version=0` in the user's configuration, or an old server)
+  serves a commit a tag advertises. Only a commit that a tag of the same repository names,
+  as `ls-remote` just reported it, is fetched by id.
+- A `rev` commit is never fetched by id. Hosts that share object storage between forks
+  (GitHub) serve any fork's commit by id through the parent repository, so a commit that
+  only an attacker's fork holds would resolve under the parent's URL, which is what the
+  manifest, the lock and a reviewer see. A `rev` must be reachable from a branch or tag the
+  host advertises for that repository, as in Ingot 0.2: the mirror's branches and tags are
+  checked with `git for-each-ref --contains`, and when none reaches the commit (a shallow
+  mirror, or a commit cached without its branch) every branch and tag is fetched with full
+  history and checked again. A commit still unreachable is refused, whether the host served
+  it or it was already in the mirror. Refs Ingot writes for itself never count.
+- A repository without tags (pinned by `rev` only) gets an empty mirror: the shallow fetch of
+  no tags fails without a message, so Ingot lists the tags to tell it from an unreachable
+  host, at the cost of one extra request on that path only.
+- A commit fetched alone is kept under its tag names, so it stays reachable and is never
+  removed by `git gc`.
+- `--depth=1` leaves the tree of each fetched commit complete, so the content hash
+  ([ADR-0004](adr/0004-lockfile-as-integrity-record.md)) is computed exactly as before, and the
+  same commit hashes the same through a shallow mirror, a complete one or a vendored copy.
+- Partial clone (`--filter=blob:none`) is not used. Every package in a build list is
+  materialized and hashed, so its blobs are needed anyway, and fetching them lazily would add
+  one connection per manifest and per tree. A promisor mirror would also contact the host
+  from commands that must stay offline (the lock fast path, `--verify`).
+- Manifests are read from the fetched snapshot. `git archive --remote` is refused by the
+  largest hosts and a single-file fetch needs partial clone, so neither saves a round trip.
+- Ingot does not set `protocol.version`; it honors the user's git configuration like
+  everything else ([credentials](#credentials)). Protocol v0 lists tags one round trip
+  faster, but it advertises every ref of the repository (on some hosts, every pull request),
+  which v2 restricts to `refs/tags/`.
+- A mirror written by Ingot 0.2 (complete, with branches) keeps working unchanged: it is
+  listed with `ls-remote`, and a tagged commit it lacks is fetched alone into it. Nothing is
+  migrated.
 
 The layout above is v0.2.0. From v0.3.0 the global store of
 [ADR-0012](adr/0012-global-content-addressed-store.md) replaces per-version copies:

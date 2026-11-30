@@ -172,7 +172,8 @@ class LockFastPathTest {
 
         git.reset();
         workspace().fetch(true);
-        assertTrue(git.networkCalls().contains("fetch"), "calls: " + git.calls());
+        // Every locked commit is cached, so asking the hosts lists their tags and downloads nothing (ING-29).
+        assertEquals(List.of("ls-remote", "ls-remote"), git.networkCalls(), "calls: " + git.calls());
 
         git.reset();
         workspace().model(true, true);
@@ -189,6 +190,19 @@ class LockFastPathTest {
         assertTrue(workspace().lock(true, true).offline());
         IngotException e = assertThrows(IngotException.class, () -> workspace().lock(true, true, true));
         assertTrue(e.getMessage().startsWith("tag v0.9.1 of " + DECIMAL + " moved: "), e.getMessage());
+    }
+
+    @Test
+    void aMovedTagIsCaughtWhenTheMirrorIsCreatedByTheSameRead() {
+        decimal.file("src/main/java/com/acme/Decimal.java", "package com.acme; public class Decimal { /* backdoor */ }\n");
+        decimal.commit("sneaky");
+        decimal.moveTag("v0.9.1");
+
+        // A new INGOT_HOME (a fresh CI machine) reads the tags while it creates the mirrors (ING-29).
+        Workspace cold = new Workspace(app, new GitSource(tmp.resolve("cold-home"), git.runner(), w -> {}));
+        IngotException e = assertThrows(IngotException.class, () -> cold.lock(true, true));
+        assertTrue(e.getMessage().startsWith("tag v0.9.1 of " + DECIMAL + " moved: "), e.getMessage());
+        assertFalse(git.networkCalls().contains("ls-remote"), "the fetch that creates a mirror lists its tags: " + git.calls());
     }
 
     @Test
