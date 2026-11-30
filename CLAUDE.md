@@ -25,4 +25,9 @@ sh scripts/check-versions.sh       # Java pin consistency
 ./gradlew :ingot-cli:installDist   # build/install/ingot/bin/ingot
 sh scripts/bench.sh --quick        # benchmarks, never part of check (docs/benchmarks.md)
 sh scripts/compare.sh              # comparison with Maven and Gradle, speed and setup cost
+./gradlew :ingot-cli:nativeSmokeTest  # native image + smoke test (GraalVM, not part of check)
 ```
+
+A new resource, reflective call or proxy reachable from the CLI needs an entry in
+`ingot-cli/src/main/resources/META-INF/native-image/.../reachability-metadata.json`
+(docs/native-image.md).

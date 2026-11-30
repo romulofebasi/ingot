@@ -1,0 +1,121 @@
+# Native image
+
+The `ingot` CLI ships as a GraalVM native image ([ADR-0010](adr/0010-implementation-language.md),
+ING-17), so commands, git hooks and the language server start without a JVM. The same
+code runs on the JVM (`./gradlew :ingot-cli:installDist`); the native image changes start-up
+time, not behavior.
+
+## Build it locally
+
+```console
+$ ./gradlew :ingot-cli:nativeCompile      # ingot-cli/build/native/nativeCompile/ingot
+$ ./gradlew :ingot-cli:nativeSmokeTest    # builds, then runs scripts/native-smoke.sh on it
+```
+
+Neither task is part of `./gradlew check`, so contributors without GraalVM are not affected.
+
+The GraalVM JDK comes from one of two places:
+
+1. `GRAALVM_HOME`, when it is set: any native-image capable GraalVM for Java 25 (GraalVM
+   Community or Oracle GraalVM). The release workflow uses this path through
+   `graalvm/setup-graalvm`.
+2. Otherwise a Gradle toolchain: vendor GraalVM, Java `ingot.javaRelease`, native-image
+   capable. If none is installed, the foojay resolver in `settings.gradle.kts` downloads one
+   into `~/.gradle/jdks` on the first native build (about 300 MB).
+
+A build takes one to two minutes on an Apple M3 Pro and needs a few GB of memory.
+
+Extra `native-image` flags go through a Gradle property, for example:
+
+```console
+$ ./gradlew :ingot-cli:nativeCompile -PingotNativeArgs="-march=compatibility"
+```
+
+Release builds pass `-march=compatibility`, so a binary runs on older CPUs of its
+architecture.
+
+## What runs native, what runs on a JVM
+
+Every `ingot` command runs in the native image: `init`, `resolve`, `lock`, `fetch` (with
+`--export` and `--import`), `vendor`, `tree`, `model`, `outdated`, `update`, `lsp`,
+`ide sync`, `store status` and `store prune`. None of them needs a JVM at run time.
+
+Compiling Java is not a CLI command. Binary mode (ING-32) compiles packages with
+`javax.tools` into the output cache, and only the Gradle settings plugin and the Maven core
+extension do that, inside the build tool's own JVM, which is always a full JDK. The native
+CLI only reads and removes compiled packages (`store status`, `store prune`), which needs no
+compiler. `javax.tools` inside a native image has no system compiler, so a future CLI command
+that compiles must stay on a JVM or call one; the compile code already fails with a clear
+"run the build on a JDK" error in that case instead of crashing.
+
+## Reachability metadata
+
+Native image needs to know ahead of time which resources and reflective accesses the
+program uses. Ingot keeps that list in
+`ingot-cli/src/main/resources/META-INF/native-image/br.com.febasi.ingot/ingot-cli/reachability-metadata.json`.
+It is recorded by the GraalVM tracing agent, not written by hand, and holds:
+
+- the `version.properties` resource that `ingot --version` reads;
+- the JDK security providers behind `MessageDigest` SHA-256 (content hashes, record keys)
+  and the `SecureRandom` that names temporary files (with the SHA-1 it mixes in);
+- the CLDR locale data the JDK loads for number and date formatting;
+- one JNI entry the JDK itself needs.
+
+The core and the language server use no reflection, no `ServiceLoader` and no JSON or TOML
+library (ADR-0005), so nothing from Ingot's own classes appears. The shared GraalVM metadata
+repository is disabled because Ingot has no third-party runtime dependency.
+
+### Recording it again
+
+After a change that may add a resource, a reflective call, a proxy or a new JDK service,
+run the JVM distribution through the smoke tour with the tracing agent of a GraalVM JDK and
+replace the file with the result:
+
+```console
+$ ./gradlew :ingot-cli:installDist
+$ JAVA_HOME="$GRAALVM_HOME" \
+  JAVA_OPTS="-agentlib:native-image-agent=config-merge-dir=build/native-agent" \
+  sh scripts/native-smoke.sh ingot-cli/build/install/ingot/bin/ingot
+$ cp build/native-agent/reachability-metadata.json \
+  ingot-cli/src/main/resources/META-INF/native-image/br.com.febasi.ingot/ingot-cli/
+```
+
+Review the diff: an entry for an Ingot class means new reflection, which ADR-0005 discourages.
+
+`nativeSmokeTest` exists to catch an omission: it runs the binary through every command
+(`--version`, `--help`, a usage error, `init`, `lock` with `--locked` and `--refresh`,
+`resolve` and `resolve --json`, `tree`, `fetch` with `--verify`, `--refresh`, `--export` and
+`--import`, `model` and `model --no-fetch`, `vendor` and `vendor --verify`, `ide sync`, the
+three store link modes, `store status`, `store prune`, `outdated` in text, JSON and
+`--exit-code`, `update`, and an `lsp` session with `didOpen`, completion and hover) against
+git repositories it builds in a temporary directory. A new command belongs in that script.
+
+## Start-up budget
+
+ADR-0011 sets 50 ms for `ingot --version` and 100 ms for a warm no-op `ingot lock --locked`
+over 50 packages, both native. Measured for ING-17 on an Apple M3 Pro, GraalVM Community
+25.0.5, release 0.5.0:
+
+| Measurement | Native | JVM launcher | Budget |
+| :-- | --: | --: | --: |
+| `ingot --version`, median of 100 | 6 ms | 71 ms | 50 ms native |
+| No-op, 50 packages, 0 ms latency, median (p95) of 20 | 13 ms (15 ms) | 107 ms (123 ms) | 100 ms native, 400 ms JVM |
+| Peak RSS of the no-op | 16.5 MiB | 68.6 MiB | |
+| Binary size (gzip) | 15.5 MB (6.2 MB) | | |
+
+The no-op comes from the benchmark harness pointed at the native binary:
+
+```console
+$ ./gradlew :ingot-bench:installDist
+$ ingot-bench/build/install/ingot-bench/bin/ingot-bench --ingot ingot-cli/build/native/nativeCompile/ingot \
+    --out build/bench/native.json --scenarios no-op --sizes 50 --latencies 0,50 --runs 20
+```
+
+The continuous benchmarks are ING-24 and ING-26.
+
+## Platforms
+
+Release archives are built for macOS arm64 and x64 and Linux x64 and arm64 on GitHub-hosted
+runners (`.github/workflows/native.yml`). Linux builds run on Ubuntu 22.04 and need glibc
+2.35 or newer. Windows is not built yet. Every platform needs `git` on `PATH` at run time,
+as the JVM distribution does.

@@ -1,0 +1,41 @@
+# Homebrew formula for the native ingot CLI, rendered for each release by
+# scripts/render-homebrew-formula.sh. Do not edit a rendered copy by hand.
+class Ingot < Formula
+  desc "Git-native dependencies for the JVM"
+  homepage "https://github.com/@REPO@"
+  version "@VERSION@"
+
+  on_macos do
+    on_arm do
+      url "@BASE_URL@/ingot-@VERSION@-macos-arm64.tar.gz"
+      sha256 "@SHA256_MACOS_ARM64@"
+    end
+    on_intel do
+      url "@BASE_URL@/ingot-@VERSION@-macos-x64.tar.gz"
+      sha256 "@SHA256_MACOS_X64@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "@BASE_URL@/ingot-@VERSION@-linux-arm64.tar.gz"
+      sha256 "@SHA256_LINUX_ARM64@"
+    end
+    on_intel do
+      url "@BASE_URL@/ingot-@VERSION@-linux-x64.tar.gz"
+      sha256 "@SHA256_LINUX_X64@"
+    end
+  end
+
+  depends_on "git"
+
+  def install
+    bin.install "ingot"
+  end
+
+  test do
+    assert_equal "ingot #{version}", shell_output("#{bin}/ingot --version").strip
+    system bin/"ingot", "init"
+    assert_path_exists testpath/"ingot.toml"
+  end
+end

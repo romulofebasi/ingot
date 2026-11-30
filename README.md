@@ -108,6 +108,34 @@ package in `ingot.lock` carries the same kind of stamp.
 
 See [docs/lockfile.md](docs/lockfile.md) for the exact rules.
 
+## Install
+
+Every release from v0.7.0 on attaches a native `ingot` binary (GraalVM native image, no JVM
+needed) for macOS arm64 and x64 and Linux x64 and arm64, as
+`ingot-<version>-<os>-<arch>.tar.gz`, with a `SHA256SUMS` file. `git` must be on `PATH`.
+
+While the repository is private, download with an authenticated
+[GitHub CLI](https://cli.github.com) and check the archive before installing it:
+
+```console
+$ v=0.7.0; a=ingot-$v-macos-arm64.tar.gz
+$ gh release download v$v -R romulofebasi/ingot -p "$a" -p SHA256SUMS
+$ grep " $a\$" SHA256SUMS | shasum -a 256 -c -
+$ tar -xzf "$a" && install -m 0755 "ingot-$v-macos-arm64/ingot" ~/.local/bin/ingot
+```
+
+`scripts/install.sh [version]` does the same for the current machine: it picks the archive
+for its OS and architecture, verifies it against `SHA256SUMS`, and installs to
+`~/.local/bin` (or `INGOT_INSTALL_DIR`). It uses `gh` when it is authenticated and plain
+`curl` otherwise.
+
+A Homebrew formula is rendered for every release (`ingot.rb` among the assets). The
+`brew install` tap is published when the repository moves to the public Febasi
+organization ([ING-18](https://github.com/romulofebasi/ingot/issues/18)); Homebrew cannot
+download private release assets.
+
+Without a release, build the JVM distribution or the native image from source (below).
+
 ## Use it with your build
 
 Ingot does not ask you to leave Gradle or Maven. It adds git dependencies to them.
@@ -270,6 +298,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
 - [Maven core extension](docs/maven-extension.md): setup, coordinates, locked mode, IDE check
 - [IDE integration](docs/ide-integration.md)
+- [Native image](docs/native-image.md): building the native CLI and its reachability metadata
 - [Security model](docs/security.md)
 - [Comparison with existing tools](docs/comparison.md)
 - [Benchmarks](docs/benchmarks.md): method, how to run, the v0.2.0 baseline
@@ -284,6 +313,13 @@ Requires JDK 25 or newer and git.
 $ ./gradlew check          # compile and run every test
 $ ./gradlew :ingot-cli:installDist
 $ ingot-cli/build/install/ingot/bin/ingot --help
+```
+
+The native binary needs GraalVM for Java 25, from `GRAALVM_HOME` or downloaded by Gradle
+on first use; see [docs/native-image.md](docs/native-image.md):
+
+```console
+$ ./gradlew :ingot-cli:nativeSmokeTest   # ingot-cli/build/native/nativeCompile/ingot
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and conventions. Found a bug or have
