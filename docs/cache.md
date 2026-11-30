@@ -20,7 +20,7 @@ $ ./gradlew build -Pingot.locked=true      # no git host is asked, no package is
 ```
 
 With the cache directory of the previous run, a clean run of a generated 30-package graph in binary
-mode took 1.0 s (import 0.8 s, build 0.2 s) against 7.3 s cold
+mode took 2.0 s (import 1.8 s, most of it the default check, build 0.2 s) against 6.8 s cold
 ([measurements](benchmarks.md#cache-directories-ing-33)).
 
 ## What it holds
@@ -45,8 +45,10 @@ ingot-cache/
   key: the SHA-256 of the recipe, the JDK, the options, and the commit and content hash of the
   package and of everything it compiles against. The record names the JDK identity that entered
   the key (`compiler`, written since this version), so the importer can compute the key again.
-- Nothing else may be in the directory: an unknown file, a link, or an entry whose name is not a
-  hex SHA-256 is an error.
+- Nothing else belongs in the directory. `store export` refuses to write into a directory with
+  anything else in it; `store import` skips a stray file or a misnamed entry with a warning, since
+  no lock reads it and one bad entry of a shared cache must not stop every project. An entry that
+  the importing lock uses is always checked, and any fault in it is an error.
 
 ### One format with trusted export
 
@@ -73,7 +75,7 @@ projects as for any other, since their keys are the same commits and content has
 
 ## Commands
 
-`ingot store export <dir> [--prune]`
+`ingot store export <dir> [--prune] [--include-imported]`
 
 1. Checks `ingot.lock` against the manifest, as `ingot lock --locked` (fast path, no git when
    the home already answers).
@@ -83,6 +85,12 @@ projects as for any other, since their keys are the same commits and content has
 3. Copies every compiled output of this home whose key, computed again for this lock with the
    JDK its record names, is its own name. Outputs compiled by Ingot before this version have no
    JDK in their record and are not exported; the next build that compiles them writes it.
+   An output that this home **imported** from a cache directory (its record says
+   `origin cache`) is not written into `<dir>` unless `--include-imported` is given: it was
+   trusted on the word of that cache's writer, and passing it on would extend that trust to
+   whoever reads `<dir>` ([trust](#outputs-trusted-only-from-a-trusted-writer)). One that is
+   already in `<dir>` and verifies is kept, so exporting back into the directory it came from,
+   as the CI example does, needs no flag.
 4. With `--prune`, removes every entry the current lock does not use, so the directory holds
    one lock. Without it, entries of earlier locks stay: a team cache shared by many projects.
 
@@ -91,8 +99,8 @@ written in a temporary directory next to `<dir>` and renamed into place.
 
 `ingot store import <dir> [--trust-outputs [--check-outputs <n>]]`
 
-1. Checks the layout: the marker with its exact content, only `sources/` and `outputs/`, entries
-   that are real directories named by a hex SHA-256, no symbolic link anywhere.
+1. Checks the layout: the marker with its exact content, and `sources/` and `outputs/` as real
+   directories. Stray files and misnamed entries are skipped with a warning.
 2. For every locked package whose tree this home has not verified yet, takes the entry named by
    the digest of its lock entry, if any, and checks it with every rule of
    [bundle verification](bundle.md#verification) against that entry of the checkout's
@@ -101,11 +109,15 @@ written in a temporary directory next to `<dir>` and renamed into place.
    store and hashed again from the bytes being written; they must add up to the locked hash.
    Entries for other lock entries are not read.
 3. With `--trust-outputs`, fetches from git the locked packages the cache did not have (and only
-   those), then imports the [compiled outputs](#outputs-trusted-only-from-a-trusted-writer) this lock needs and this home lacks.
+   those), then imports the [compiled outputs](#outputs-trusted-only-from-a-trusted-writer) this
+   lock needs and this home lacks. An output is imported only when every package it compiles
+   against is imported with it or already compiled in this home; otherwise it is skipped with a
+   warning and the build compiles it.
 
-A package missing from the cache is not an error: the build fetches it as usual. An entry that
-fails a check is an error and stops the import; trees already written by it were verified one by
-one, and no output is written unless every relevant output passed.
+A package missing from the cache is not an error: the build fetches it as usual. An entry this
+lock uses that fails a check is an error and stops the import; trees already written by it were
+verified one by one, and no output is written unless every output this lock uses passed. A
+malformed entry of another lock is skipped with a warning.
 
 Imported trees get a [verification record](lockfile.md#verify-once) marked as imported, so the lock
 fast path, `ingot fetch` and the Gradle plugin use them without a git mirror. `--verify` on such a
@@ -208,14 +220,30 @@ attacker compiled. Ingot cannot tell who wrote a directory, so the defense has t
    The POM, the module metadata and the record written into `$INGOT_HOME/build` are generated
    locally; only the two jars come from the cache, and each must have the SHA-256 the record
    names. So a cache cannot place an output under another package, version or dependency set.
-3. **A reproducibility check.** Binary mode's recipe gives the same bytes for the same inputs on
-   the same JDK (sorted entries, fixed times). `--check-outputs <n>` (default 1) compiles `n`
-   outputs again, chosen at random among those this JDK can compile without Maven artifacts, and
-   compares both jars byte for byte; any difference refuses every output of the cache with a
-   message saying the writer may not be trusted. It is a cheap tripwire, not a proof: a writer
-   that poisons one output of a hundred passes a check of one 99 times out of 100. Raise `n` (up
-   to the number of outputs, which compiles everything and saves only the fetch) where that
-   matters, and keep the writer trusted.
+3. **Closures complete.** An output is imported only when every package it compiles against is
+   imported with it or already compiled in this home. A writer cannot leave a dependency out to
+   keep a poisoned dependent away from the check: that dependent is skipped and compiled here.
+4. **A reproducibility check.** Binary mode's recipe gives the same bytes for the same inputs on
+   the same JDK (sorted entries, fixed times). `--check-outputs <n>` (default 1) draws `n` outputs
+   at random among **all** the outputs to import that this JDK can compile without Maven
+   artifacts, and compiles each again from the verified sources. Every imported package it
+   compiles against is compiled here too, first, and compared as well: no compile of the check
+   reads a jar from the cache, so a poisoned dependency cannot make a poisoned dependent compile
+   to the same bytes. Any difference refuses every output of the cache with a message saying the
+   writer may not be trusted.
+
+   What it guarantees, against a writer who knows these rules: among the `N` outputs this JDK can
+   check, a writer that poisons one output escapes with probability at most `(N - n) / N` per
+   import, and less when the poisoned output is a dependency, since checking any package that
+   compiles against it compiles it too. The best target for such a writer is a package nothing
+   else in the lock depends on. Outputs this JDK cannot compile (they need Maven artifacts, or
+   their key names another JDK, for example when the CLI runs on another JDK than the build) are
+   never checked; the import says how many. So it is a tripwire against a careless or a
+   one-time poisoning, not a proof. Raise `n` up to `N` (which compiles everything and saves only
+   the fetch) where that matters, run the CLI on the build's JDK, and keep the writer trusted.
+5. **No onward trust.** Outputs written into a home by an import are marked as imported and are
+   not exported to another cache directory without `--include-imported`, so a poisoned output
+   that slipped past the check does not spread from one cache to the next by itself.
 
 The writer is trusted when only reviewed code runs in the jobs that save the cache: in the
 example below, pushes to the protected default branch.
@@ -279,7 +307,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "25"

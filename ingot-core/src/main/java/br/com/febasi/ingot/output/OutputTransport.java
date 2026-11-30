@@ -49,17 +49,23 @@ import java.util.stream.Stream;
  *       does not give is ignored; a record whose key is not its directory's name is refused.
  *   <li>The entry holds exactly the record, the jar, the sources jar, the POM and the module
  *       metadata, as regular files, and each jar has the SHA-256 the record names.
- *   <li>Up to {@code checks} outputs, chosen at random among those this JDK can compile alone, are
- *       compiled again from the verified sources and compared byte for byte (the recipe is
- *       reproducible). A difference refuses every output of the cache.
+ *   <li>An output is imported only when every package it compiles against is imported with it or
+ *       already compiled in this home.
+ *   <li>{@code checks} outputs, chosen at random among all those this JDK can compile without Maven
+ *       artifacts, are compiled again from the verified sources, with the imported packages they
+ *       compile against compiled here as well, never against a jar from the cache, and compared
+ *       byte for byte (the recipe is reproducible). A difference refuses every output of the cache.
  * </ul>
  *
  * <p>The record, the POM and the module metadata are then written from the locally computed
  * {@link Output}, not copied, so the only bytes taken from the cache are the two jars.
  */
 public final class OutputTransport {
-    /** What {@link #export} did: entries written, entries already valid, and the keys of this lock's outputs in the cache. */
-    public record Exported(int written, int kept, Set<String> keys) {}
+    /**
+     * What {@link #export} did: entries written, entries already valid, the keys of this lock's
+     * outputs in the cache, and outputs left out because this home imported them from a cache.
+     */
+    public record Exported(int written, int kept, Set<String> keys, int importedLeftOut) {}
 
     /** What {@link #importFrom} did: outputs written, outputs the home already had, outputs compiled again and compared. */
     public record Imported(int imported, int present, int checked) {}
@@ -95,18 +101,24 @@ public final class OutputTransport {
      * build list {@code resolution}: the key computed for the package with the JDK its record
      * names is the entry's own name. An entry already in {@code outputs} that passes the import
      * checks is kept; an entry of this home whose jars do not match its record is skipped with a
-     * warning. Temporary directories go to {@code scratch}, on the file system of {@code outputs}.
+     * warning. An entry this home imported from a cache directory is written only with
+     * {@code includeImported}. Temporary directories go to {@code scratch}, on the file system of
+     * {@code outputs}.
      */
-    public Exported export(Resolution resolution, Map<String, Materialized> sources, Path outputs, Path scratch) {
+    public Exported export(Resolution resolution, Map<String, Materialized> sources, Path outputs, Path scratch,
+            boolean includeImported) {
         Path build = home.resolve(OutputCache.DIRECTORY);
         int written = 0;
         int kept = 0;
+        int leftOut = 0;
         Set<String> keys = new TreeSet<>();
         for (Path local : entries(build)) {
             String key = local.getFileName().toString();
+            String text;
             Output record;
             try {
-                record = Output.decode(readRegular(local.resolve(OutputCache.RECORD), MAX_RECORD));
+                text = readRegular(local.resolve(OutputCache.RECORD), MAX_RECORD);
+                record = Output.decode(text);
             } catch (IngotException e) {
                 continue;
             }
@@ -120,45 +132,87 @@ public final class OutputTransport {
                         + " is not exported: " + damaged.get());
                 continue;
             }
-            keys.add(key);
             Path target = outputs.resolve(key);
             if (exists(target)) {
                 try {
-                    validate(target, key, resolution, sources);
-                    kept++;
-                    continue;
+                    if (validate(target, key, resolution, sources).isPresent()) {
+                        keys.add(key);
+                        kept++;
+                        continue;
+                    }
                 } catch (IngotException stale) {
-                    // Written again below.
+                    // Written again below, if this home compiled it.
                 }
             }
+            if (!includeImported && text.lines().anyMatch(OutputCache.IMPORTED::equals)) {
+                leftOut++;
+                continue;
+            }
+            keys.add(key);
             copy(local, expected, target, scratch);
             written++;
         }
-        return new Exported(written, kept, keys);
+        return new Exported(written, kept, keys, leftOut);
     }
 
     /**
      * Imports from {@code outputs} the entries whose keys this build list gives and this home does
-     * not have yet, after the checks above, then compiles up to {@code checks} of them again and
-     * compares the bytes. Nothing is written unless every relevant entry passes.
+     * not have yet, after the checks above, then compiles {@code checks} of them again, with the
+     * imported packages they compile against, and compares the bytes. Nothing is written unless
+     * every entry this lock uses passes. An entry this lock does not use is never imported; if it
+     * is malformed it is skipped with a warning, so one bad entry of a shared cache does not stop
+     * every project that reads it.
      *
      * @throws IngotException naming the entry and the check it failed
      */
     public Imported importFrom(Path outputs, Resolution resolution, Map<String, Materialized> sources, int checks) {
         OutputCache cache = new OutputCache(home, localCompiler, warnings);
-        Map<String, Valid> found = new LinkedHashMap<>();
-        int present = 0;
+        Map<Path, Output> records = new LinkedHashMap<>();
+        Map<Path, String> malformed = new LinkedHashMap<>();
         for (Path entry : entries(outputs)) {
-            Optional<Valid> v = validate(entry, entry.getFileName().toString(), resolution, sources);
-            if (v.isEmpty()) {
-                continue;
-            }
-            if (cache.present(v.get().output())) {
-                present++;
-            } else {
-                found.put(v.get().output().path(), v.get());
+            try {
+                records.put(entry, record(entry));
+            } catch (IngotException e) {
+                malformed.put(entry, e.getMessage());
             }
         }
+        // The keys this lock can use: its plan with this JDK and with every JDK a record names.
+        Set<String> used = new HashSet<>();
+        plan(localCompiler, resolution, sources).values().forEach(o -> used.add(o.key()));
+        for (Output r : records.values()) {
+            if (!r.compiler().isEmpty()) {
+                plan(r.compiler(), resolution, sources).values().forEach(o -> used.add(o.key()));
+            }
+        }
+        malformed.forEach((entry, problem) -> skipOrFail(entry, used.contains(name(entry)), problem));
+        Map<String, Valid> found = new LinkedHashMap<>();
+        int present = 0;
+        for (Map.Entry<Path, Output> e : records.entrySet()) {
+            Path entry = e.getKey();
+            Output record = e.getValue();
+            String name = name(entry);
+            if (!record.key().equals(name)) {
+                skipOrFail(entry, used.contains(name) || used.contains(record.key()), entry + " holds the record of key "
+                        + record.key() + " under the name " + name + "; an output is stored under its own key");
+                continue;
+            }
+            if (record.compiler().isEmpty()) {
+                skipOrFail(entry, used.contains(name), entry + "/" + OutputCache.RECORD
+                        + " names no JDK, so its key cannot be computed again");
+                continue;
+            }
+            Output expected = expected(record, resolution, sources);
+            if (expected == null || !expected.key().equals(name)) {
+                continue;
+            }
+            Valid v = files(entry, expected);
+            if (cache.present(expected)) {
+                present++;
+            } else {
+                found.put(expected.path(), v);
+            }
+        }
+        dropIncompleteClosures(found, cache);
         int checked = check(found, cache, checks);
         for (Valid v : found.values()) {
             byte[] jar = read(v.entry().resolve(v.output().jar()));
@@ -166,52 +220,116 @@ public final class OutputTransport {
             if (!OutputCache.sha256(jar).equals(v.jar()) || !OutputCache.sha256(src).equals(v.sources())) {
                 throw new IngotException(v.entry() + " changed while it was imported");
             }
-            cache.publish(v.output(), new JavaCompilation.Jars(jar, src));
+            cache.publish(v.output(), new JavaCompilation.Jars(jar, src), true);
         }
         return new Imported(found.size(), present, checked);
     }
 
+    /** Fails for an entry this lock uses, warns for any other: it would not be imported anyway. */
+    private void skipOrFail(Path entry, boolean used, String problem) {
+        if (used) {
+            throw new IngotException(problem);
+        }
+        warnings.accept("skipped " + entry + ", which this lock does not use: " + problem);
+    }
+
     /**
-     * Compiles up to {@code n} of the outputs in {@code found} again, chosen at random among those
-     * this JDK compiles alone and whose closure is in the cache or the home, and compares both jars.
+     * Removes from {@code found} every output whose closure has a package that is neither imported
+     * now nor compiled in this home, until none is left. Such an output would be consumed next to
+     * a dependency this machine compiles, and it could not be checked against a dependency built
+     * here: a writer could otherwise leave a dependency out to keep a poisoned package from being
+     * checked.
+     */
+    private void dropIncompleteClosures(Map<String, Valid> found, OutputCache cache) {
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (Valid v : List.copyOf(found.values())) {
+                Output o = v.output();
+                Optional<String> missing = o.closure().stream()
+                        .filter(c -> !found.containsKey(c) && !cache.present(plans.get(o.compiler()).get(c)))
+                        .findFirst();
+                if (missing.isPresent()) {
+                    found.remove(o.path());
+                    changed = true;
+                    warnings.accept("the compiled output of " + o.path() + " " + o.version() + " in the cache is not imported:"
+                            + " it compiles against " + missing.get() + ", whose output is neither in the cache nor in this home,"
+                            + " so it is compiled here by the build");
+                }
+            }
+        }
+    }
+
+    /**
+     * Compiles {@code n} of the outputs in {@code found} again, chosen at random among every one
+     * this JDK compiles without Maven artifacts, and compares both jars. The class path of each
+     * compile holds only jars of this home or jars compiled here: every imported package of the
+     * sample's closure is compiled here too, in dependency order, and compared as well. Returns
+     * the number of outputs compiled and compared.
      */
     private int check(Map<String, Valid> found, OutputCache cache, int n) {
         if (n <= 0 || found.isEmpty()) {
             return 0;
         }
-        List<Valid> candidates = new ArrayList<>();
-        for (Valid v : found.values()) {
-            Output o = v.output();
-            if (o.selfContained() && o.compiler().equals(localCompiler)
-                    && o.closure().stream().allMatch(c -> found.containsKey(c) || cache.present(plans.get(o.compiler()).get(c)))) {
-                candidates.add(v);
-            }
+        List<Valid> candidates = new ArrayList<>(found.values().stream()
+                .filter(v -> v.output().selfContained() && v.output().compiler().equals(localCompiler))
+                .sorted(Comparator.comparing(v -> v.output().path()))
+                .toList());
+        if (candidates.size() < found.size()) {
+            warnings.accept((found.size() - candidates.size()) + " of " + found.size() + " compiled outputs to import cannot be"
+                    + " compiled again here to check them: they need Maven artifacts, or were compiled by another JDK than this"
+                    + " one (" + localCompiler + "). They are imported on the trust in the job that wrote the cache");
         }
         if (candidates.isEmpty()) {
-            warnings.accept("no compiled output of the cache could be compiled again here to check it (they were compiled by another"
-                    + " JDK, or need Maven artifacts); they are imported on the trust in the job that wrote the cache");
             return 0;
         }
         Collections.shuffle(candidates, random);
-        List<Valid> sample = candidates.subList(0, Math.min(n, candidates.size()));
-        for (Valid v : sample) {
-            Output o = v.output();
-            List<Path> classpath = new ArrayList<>();
-            for (String c : o.closure()) {
-                Valid d = found.get(c);
-                Output dependency = d != null ? d.output() : plans.get(o.compiler()).get(c);
-                classpath.add((d != null ? d.entry() : cache.entry(dependency)).resolve(dependency.jar()));
+        Path scratch = home.resolve(OutputCache.DIRECTORY).resolve("tmp")
+                .resolve("check-" + Long.toHexString(ProcessHandle.current().pid()) + "-" + Long.toHexString(random.nextLong()));
+        Map<String, Path> compiled = new HashMap<>();
+        try {
+            Files.createDirectories(scratch);
+            for (Valid v : candidates.subList(0, Math.min(n, candidates.size()))) {
+                compileAndCompare(v.output(), found, cache, compiled, scratch);
             }
-            JavaCompilation.Jars again = JavaCompilation.compile(o, classpath);
-            if (!OutputCache.sha256(again.jar()).equals(v.jar()) || !OutputCache.sha256(again.sources()).equals(v.sources())) {
-                throw new IngotException("the compiled output of " + o.path() + " " + o.version() + " in " + v.entry()
-                        + " differs from compiling its sources on this machine (jar sha256 " + v.jar() + ", compiled "
-                        + OutputCache.sha256(again.jar()) + "). The cache may have been written by a job that is not trusted;"
-                        + " no compiled package was imported. Import it without --trust-outputs and let the build compile"
-                        + " (docs/cache.md#trust).");
+        } catch (IOException e) {
+            throw new IngotException("cannot check the compiled outputs in " + scratch + ": " + e.getMessage(), e);
+        } finally {
+            delete(scratch);
+        }
+        return compiled.size();
+    }
+
+    /** Compiles the imported output {@code o} here, after the imported packages it compiles against, and compares it; returns its jar. */
+    private Path compileAndCompare(Output o, Map<String, Valid> found, OutputCache cache, Map<String, Path> compiled, Path scratch)
+            throws IOException {
+        Path done = compiled.get(o.path());
+        if (done != null) {
+            return done;
+        }
+        List<Path> classpath = new ArrayList<>();
+        for (String c : o.closure()) {
+            Valid d = found.get(c);
+            if (d != null) {
+                classpath.add(compileAndCompare(d.output(), found, cache, compiled, scratch));
+            } else {
+                Output local = plans.get(o.compiler()).get(c);
+                classpath.add(cache.entry(local).resolve(local.jar()));
             }
         }
-        return sample.size();
+        Valid v = found.get(o.path());
+        JavaCompilation.Jars again = JavaCompilation.compile(o, classpath);
+        if (!OutputCache.sha256(again.jar()).equals(v.jar()) || !OutputCache.sha256(again.sources()).equals(v.sources())) {
+            throw new IngotException("the compiled output of " + o.path() + " " + o.version() + " in " + v.entry()
+                    + " differs from compiling its sources on this machine (jar sha256 " + v.jar() + ", compiled "
+                    + OutputCache.sha256(again.jar()) + "). The cache may have been written by a job that is not trusted;"
+                    + " no compiled package was imported. Import it without --trust-outputs and let the build compile"
+                    + " (docs/cache.md#trust).");
+        }
+        Path jar = scratch.resolve(compiled.size() + ".jar");
+        Files.write(jar, again.jar());
+        compiled.put(o.path(), jar);
+        return jar;
     }
 
     /**
@@ -231,23 +349,33 @@ public final class OutputTransport {
         return plans.computeIfAbsent(compiler, c -> new OutputCache(home, c, warnings).plan(resolution, sources));
     }
 
+    private static String name(Path entry) {
+        return entry.getFileName().toString();
+    }
+
+    /** The record of the entry {@code dir}, which must be a real directory. */
+    private static Output record(Path dir) {
+        BasicFileAttributes a = attributes(dir);
+        if (a == null || a.isSymbolicLink() || !a.isDirectory()) {
+            throw new IngotException(dir + " is not a compiled output: it must be a real directory named by a hex SHA-256"
+                    + (a != null && a.isSymbolicLink() ? " (it is a symbolic link)" : ""));
+        }
+        try {
+            return Output.decode(readRegular(dir.resolve(OutputCache.RECORD), MAX_RECORD));
+        } catch (IngotException e) {
+            throw new IngotException(dir + "/" + OutputCache.RECORD + " cannot be read: " + e.getMessage(), e);
+        }
+    }
+
     /**
-     * Checks the entry {@code dir} named {@code name}: empty when it is a well-formed output of
-     * another build list, the locally computed output when it belongs to this one.
+     * Checks the entry {@code dir} named {@code name}, as import does: empty when it is a
+     * well-formed output of another build list, the locally computed output when it belongs to
+     * this one.
      *
      * @throws IngotException when it is not well formed
      */
     private Optional<Valid> validate(Path dir, String name, Resolution resolution, Map<String, Materialized> sources) {
-        BasicFileAttributes a = attributes(dir);
-        if (a == null || a.isSymbolicLink() || !a.isDirectory() || !KEY.matcher(name).matches()) {
-            throw new IngotException(dir + " is not a compiled output: it must be a real directory named by a hex SHA-256");
-        }
-        Output record;
-        try {
-            record = Output.decode(readRegular(dir.resolve(OutputCache.RECORD), MAX_RECORD));
-        } catch (IngotException e) {
-            throw new IngotException(dir + "/" + OutputCache.RECORD + " cannot be read: " + e.getMessage(), e);
-        }
+        Output record = record(dir);
         if (!record.key().equals(name)) {
             throw new IngotException(dir + " holds the record of key " + record.key() + " under the name " + name
                     + "; an output is stored under its own key");
@@ -259,6 +387,11 @@ public final class OutputTransport {
         if (expected == null || !expected.key().equals(name)) {
             return Optional.empty();
         }
+        return Optional.of(files(dir, expected));
+    }
+
+    /** The layout and the jar digests of the entry {@code dir} of {@code expected}. */
+    private static Valid files(Path dir, Output expected) {
         layout(dir, expected);
         Map<String, String> digests = digests(dir);
         String jar = digests.get(expected.jar());
@@ -273,7 +406,7 @@ public final class OutputTransport {
                         + ", the file has " + found + ")");
             }
         }
-        return Optional.of(new Valid(expected, dir, jar, src));
+        return new Valid(expected, dir, jar, src);
     }
 
     /** Exactly the record and the four repository files of {@code o}, regular files in real directories. */

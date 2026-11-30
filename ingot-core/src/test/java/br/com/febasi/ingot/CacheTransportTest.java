@@ -520,13 +520,13 @@ class CacheTransportTest {
         checkout(true);
         writable(cache);
 
-        Files.writeString(cache.resolve("extra.txt"), "x\n");
-        assertTrue(importFails(false, 0).getMessage().contains("extra.txt"));
-        Files.delete(cache.resolve("extra.txt"));
-
-        Files.createDirectories(cache.resolve("sources").resolve("not-a-digest"));
-        assertTrue(importFails(false, 0).getMessage().contains("not-a-digest"));
-        Files.delete(cache.resolve("sources").resolve("not-a-digest"));
+        Path sources = cache.resolve("sources");
+        Path aside = tmp.resolve("sources-real");
+        Files.move(sources, aside);
+        Files.createSymbolicLink(sources, aside);
+        assertTrue(importFails(false, 0).getMessage().contains("symbolic link"));
+        Files.delete(sources);
+        Files.move(aside, sources);
 
         Files.writeString(cache.resolve(CacheTransport.MARKER), "ingot.cache/9\n");
         assertTrue(importFails(false, 0).getMessage().contains("ingot.cache/1"));
@@ -588,6 +588,77 @@ class CacheTransportTest {
 
         assertEquals(2, i.outputs(), "the trust in outputs is the trust in whoever wrote the cache (docs/cache.md)");
         assertEquals(0, i.checked());
+    }
+
+    @Test
+    void aPoisonedOutputWhoseDependencyTheWriterLeftOutIsNotImported() throws Exception {
+        export(worker, tmp.resolve("worker-home"), false);
+        Map<String, Output> plan = plan(worker, tmp.resolve("worker-home"));
+        checkout(true);
+        poison(plan);
+        Path decimalOutput = outputEntry(plan, DECIMAL);
+        try (Stream<Path> s = Files.walk(decimalOutput)) {
+            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(p);
+            }
+        }
+
+        CacheTransport.Imported i = importInto(ci, true, ALL);
+
+        assertEquals(0, i.outputs(), "money's dependency is neither imported nor in the home, so money is compiled here");
+        nothingCompiledImported();
+        assertTrue(warnings.stream().anyMatch(w -> w.contains(MONEY) && w.contains(DECIMAL) && w.contains("compiled here")),
+                warnings.toString());
+    }
+
+    @Test
+    void anOutputImportedFromACacheIsWrittenToAnotherCacheOnlyWhenAsked() throws Exception {
+        export(worker, tmp.resolve("worker-home"), false);
+        checkout(true);
+        importInto(ci, true, 0);
+        Path other = tmp.resolve("other-cache");
+
+        CacheTransport.Exported e = new CacheTransport(workspace(ci, ciHome()), warnings::add).export(other, "t", false, false);
+        assertEquals(2, e.sources(), "sources are verified against the lock on every import, so they travel on");
+        assertEquals(0, e.outputs());
+        assertEquals(2, e.importedLeftOut());
+        assertEquals(List.of(), names(other.resolve("outputs")));
+
+        CacheTransport.Exported asked = new CacheTransport(workspace(ci, ciHome()), warnings::add).export(other, "t", false, true);
+        assertEquals(2, asked.outputs());
+    }
+
+    @Test
+    void reExportingIntoTheCacheAnOutputCameFromKeepsIt() throws Exception {
+        export(worker, tmp.resolve("worker-home"), false);
+        checkout(true);
+        importInto(ci, true, 0);
+
+        CacheTransport.Exported e = new CacheTransport(workspace(ci, ciHome()), warnings::add).export(cache, "t", true, false);
+
+        assertEquals(0, e.outputs());
+        assertEquals(0, e.removed(), "an entry already in this cache is not written anew, so it is kept");
+        assertEquals(2, names(cache.resolve("outputs")).size());
+    }
+
+    @Test
+    void malformedEntriesOfOtherLocksAreSkippedWithAWarning() throws Exception {
+        export(worker, tmp.resolve("worker-home"), false);
+        checkout(true);
+        writable(cache);
+        Files.writeString(cache.resolve("README"), "team cache\n");
+        Files.createDirectories(cache.resolve("sources").resolve("not-a-digest"));
+        Path junk = cache.resolve("outputs").resolve("f".repeat(64));
+        Files.createDirectories(junk);
+        Files.writeString(junk.resolve("ingot-output"), "garbage\n");
+
+        CacheTransport.Imported i = importInto(ci, true, ALL);
+
+        assertEquals(2, i.sources());
+        assertEquals(2, i.outputs());
+        for (String name : List.of("README", "not-a-digest", "f".repeat(64))) {
+            assertTrue(warnings.stream().anyMatch(w -> w.contains(name)), name + " " + warnings);
+        }
     }
 
     @Test

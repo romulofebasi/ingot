@@ -85,6 +85,22 @@ class CacheCommandTest {
     }
 
     @Test
+    void compiledPackagesImportedFromACacheArePassedOnOnlyWhenAsked() {
+        assertEquals(0, run(app, "home", new GitRunner(), "store", "export", "../cache").code());
+        assertEquals(0, run(ci, "ci-home", new GitRunner(), "store", "import", "../cache", "--trust-outputs").code());
+
+        Run e = run(ci, "ci-home", new GitRunner(), "store", "export", "../team");
+        assertEquals(0, e.code(), e.err());
+        assertTrue(e.out().startsWith("exported 1 source tree and 0 compiled packages"), e.out());
+        assertTrue(e.out().contains("left out 1 compiled package that this home imported from a cache: pass --include-imported"),
+                e.out());
+
+        Run asked = run(ci, "ci-home", new GitRunner(), "store", "export", "../team", "--include-imported");
+        assertEquals(0, asked.code(), asked.err());
+        assertTrue(asked.out().startsWith("exported 0 source trees and 1 compiled package"), asked.out());
+    }
+
+    @Test
     void withoutTheOptInTheCompiledPackagesAreNamedButNotRead() {
         assertEquals(0, run(app, "home", new GitRunner(), "store", "export", "../cache", "--prune").code());
 

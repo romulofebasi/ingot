@@ -57,8 +57,11 @@ import java.util.stream.Stream;
  * the cache.
  */
 public final class CacheTransport {
-    /** What {@link #export} did: entries written, entries already there and valid, entries removed with {@code prune}. */
-    public record Exported(int sources, int outputs, int kept, int removed) {}
+    /**
+     * What {@link #export} did: entries written, entries already there and valid, entries removed
+     * with {@code prune}, and compiled outputs left out because they came from a cache directory.
+     */
+    public record Exported(int sources, int outputs, int kept, int removed, int importedLeftOut) {}
 
     /**
      * What {@link #importFrom} did.
@@ -105,6 +108,16 @@ public final class CacheTransport {
      * @param tool the Ingot writing the records, for example {@code ingot 0.6.0}
      */
     public Exported export(Path dir, String tool, boolean prune) {
+        return export(dir, tool, prune, false);
+    }
+
+    /**
+     * {@link #export(Path, String, boolean)}. A compiled output that this home imported from a
+     * cache directory is not written into {@code dir} unless {@code includeImported}: it was trusted
+     * on the word of that cache's writer, and passing it on would extend that trust to another
+     * cache. One already in {@code dir} is kept.
+     */
+    public Exported export(Path dir, String tool, boolean prune, boolean includeImported) {
         Lockfile lock = requireLock();
         Path root = prepare(dir);
         Path scratch = root.getParent();
@@ -133,10 +146,10 @@ public final class CacheTransport {
             }
         }
         OutputTransport.Exported out = new OutputTransport(home(), warnings).export(r.resolution(), r.sources(), root.resolve(OUTPUTS),
-                scratch);
+                scratch, includeImported);
         out.keys().forEach(k -> keep.add(OUTPUTS + "/" + k));
         int removed = prune ? prune(root, keep) : 0;
-        return new Exported(written, out.written(), kept + out.kept(), removed);
+        return new Exported(written, out.written(), kept + out.kept(), removed, out.importedLeftOut());
     }
 
     /**
@@ -240,7 +253,7 @@ public final class CacheTransport {
                 }
                 Files.writeString(root.resolve(MARKER), FORMAT, StandardCharsets.UTF_8);
             }
-            checkLayout(root);
+            checkLayout(root, null);
             Files.createDirectories(root.resolve(SOURCES));
             Files.createDirectories(root.resolve(OUTPUTS));
             return root;
@@ -249,8 +262,12 @@ public final class CacheTransport {
         }
     }
 
-    /** The cache directory {@code dir} for reading, after the checks of {@link #checkLayout}. */
-    private static Path open(Path dir) {
+    /**
+     * The cache directory {@code dir} for reading, after the checks of {@link #checkLayout}. A
+     * stray file or a misnamed entry is skipped with a warning: no lock would read it, and in a
+     * shared cache it must not stop every project. Entries a lock uses are checked when they are read.
+     */
+    private Path open(Path dir) {
         Path root = dir.toAbsolutePath().normalize();
         BasicFileAttributes a = attributes(root);
         if (a == null) {
@@ -262,16 +279,18 @@ public final class CacheTransport {
         if (!a.isDirectory()) {
             throw new IngotException(root + " is not a directory");
         }
-        checkLayout(root);
+        checkLayout(root, warnings);
         return root;
     }
 
     /**
      * A cache directory holds its marker with the expected content and, optionally, the real
      * directories {@code sources} and {@code outputs}, whose children are real directories named by
-     * a hex SHA-256. Anything else is an error, so a file cannot hide among entries.
+     * a hex SHA-256. A wrong or missing marker, or {@code sources} or {@code outputs} that is not a
+     * real directory, is always an error. Anything else is an error when {@code stray} is
+     * {@code null} (export, which writes there) and otherwise reported to it and never read.
      */
-    private static void checkLayout(Path root) {
+    private static void checkLayout(Path root, Consumer<String> stray) {
         BasicFileAttributes m = attributes(root.resolve(MARKER));
         if (m == null || !m.isRegularFile()) {
             throw new IngotException(root + " is not a cache directory: it has no " + MARKER + " file"
@@ -287,18 +306,27 @@ public final class CacheTransport {
                 continue;
             }
             if (!n.equals(SOURCES) && !n.equals(OUTPUTS)) {
-                throw new IngotException(root + "/" + n + " is not part of a cache directory (only " + MARKER + ", " + SOURCES
-                        + "/ and " + OUTPUTS + "/ are)");
+                stray(stray, root + "/" + n + " is not part of a cache directory (only " + MARKER + ", " + SOURCES + "/ and "
+                        + OUTPUTS + "/ are)");
+                continue;
             }
             requireDirectory(p, root + "/" + n);
             for (Path c : children(p)) {
                 String name = c.getFileName().toString();
                 if (!NAME.matcher(name).matches()) {
-                    throw new IngotException(root + "/" + n + "/" + name + " is not a cache entry: entries are named by a hex SHA-256");
+                    stray(stray, root + "/" + n + "/" + name + " is not a cache entry: entries are named by a hex SHA-256");
+                } else if (stray == null) {
+                    requireDirectory(c, root + "/" + n + "/" + name);
                 }
-                requireDirectory(c, root + "/" + n + "/" + name);
             }
         }
+    }
+
+    private static void stray(Consumer<String> stray, String problem) {
+        if (stray == null) {
+            throw new IngotException(problem);
+        }
+        stray.accept("skipped: " + problem);
     }
 
     private static void requireDirectory(Path p, String label) {

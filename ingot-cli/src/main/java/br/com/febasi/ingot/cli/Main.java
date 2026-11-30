@@ -82,7 +82,8 @@ public final class Main {
                          this machine uses
               store export <dir>
                          Add the locked sources and their compiled packages to a cache
-                         directory for CI or a team (--prune: keep only this lock's)
+                         directory for CI or a team (--prune: keep only this lock's;
+                         --include-imported: also packages imported from a cache)
               store import <dir>
                          Take the locked sources from a cache directory, verified against
                          ingot.lock; --trust-outputs also takes its compiled packages
@@ -385,14 +386,19 @@ public final class Main {
         Path target = dir.resolve(positional.getFirst()).normalize();
         CacheTransport transport = new CacheTransport(workspace(dir), w -> err.println("warning: " + w));
         if (sub.equals("export")) {
-            allow(options, "store export", "--prune");
+            allow(options, "store export", "--prune", "--include-imported");
             if (at >= 0) {
                 throw new UsageException("--check-outputs is an option of store import");
             }
-            CacheTransport.Exported e = transport.export(target, "ingot " + version(), options.contains("--prune"));
+            CacheTransport.Exported e = transport.export(target, "ingot " + version(), options.contains("--prune"),
+                    options.contains("--include-imported"));
             out.println("exported " + e.sources() + " source " + plural(e.sources(), "tree") + " and " + e.outputs() + " compiled "
                     + plural(e.outputs(), "package") + " to " + target + " (" + e.kept() + " already there"
                     + (options.contains("--prune") ? ", " + e.removed() + " removed" : "") + ")");
+            if (e.importedLeftOut() > 0) {
+                out.println("left out " + e.importedLeftOut() + " compiled " + plural(e.importedLeftOut(), "package")
+                        + " that this home imported from a cache: pass --include-imported to pass them on (docs/cache.md#trust)");
+            }
             return OK;
         }
         allow(options, "store import", "--trust-outputs");

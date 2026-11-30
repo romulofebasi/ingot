@@ -252,6 +252,8 @@ Files are read-only.
 (`compiler`, since ING-33), so `ingot store export` and `import` can compute an entry's key
 again from a lock ([cache directories](cache.md#outputs-trusted-only-from-a-trusted-writer)).
 Records written before have no `compiler`; their entries are used as before but not exported.
+An entry written by `ingot store import` has the line `origin cache`: export leaves it out unless
+asked ([cache directories](cache.md#commands)).
 
 **Integrity.** The record holds the SHA-256 of both jars. The Gradle plugin trusts an output
 that exists, as warm commands trust a tree's verification record; with

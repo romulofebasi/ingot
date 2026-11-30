@@ -101,9 +101,14 @@ machines ([cache.md](cache.md)). The cache directory is untrusted input; the imp
 | A jar changed in transit | Its SHA-256 differs from the record; no output is imported |
 | An output stored under another key | The record must name its directory's key |
 | An output of another package, version, dependency set or recipe | Its key, computed again here from the lock and the verified sources, is not its name: ignored |
+| A malformed entry of another lock in a shared cache, to stop every import | Skipped with a warning; only entries this lock uses fail the import |
+| A writer leaves a dependency's output out, so the poisoned dependent cannot be checked | An output is imported only with its whole closure imported or already compiled here; otherwise it is compiled here |
+| A poisoned dependency that makes its dependent recompile to the cached bytes | The check compiles every imported package of a sample's closure here and compares it; it never compiles against a jar from the cache |
+| An imported poisoned output passed on to another cache by `store export` | Imported outputs are marked and left out of exports unless `--include-imported` |
 | A forged POM or module metadata | Never copied: written from the locally computed output |
 | A jar compiled by an attacker, with a matching record, in a cache an untrusted job wrote | Outputs are read only with `--trust-outputs`; `--check-outputs` (default 1) compiles a random sample again and refuses every output on a difference; the CI example lets only pushes to `main` save, and GitHub never restores a pull request's cache in a run on `main` ([scopes](cache.md#github-actions-cache-scopes)) |
-| The same, sampled out by the check | Not defended: the trust in compiled outputs is the trust in the cache's writer. Raise `--check-outputs` or leave out `--trust-outputs` where the writer is not trusted |
+| The same, sampled out by the check | Not defended: a writer who poisons one of `N` checkable outputs escapes a check of `n` with probability up to `(N - n) / N`, and outputs this JDK cannot compile are never checked. The trust in compiled outputs is the trust in the cache's writer. Raise `--check-outputs` or leave out `--trust-outputs` where the writer is not trusted |
+| A tree imported for a lock with a forged hash, on a home that projects share | Denial of service only: the tree is written under the directory of its commit, so a later project whose lock has the true hash finds a tree that does not match and fails, naming the directory, until it is deleted. It never builds the wrong content. Give untrusted jobs their own `INGOT_HOME`, as for the other caches above |
 | A pull request reads private sources or jars from `main`'s cache | Not defended: pull requests, including those from forks, can restore the base branch's cache. Do not cache private dependencies in public repositories |
 | A cache switches a project to another transport | It cannot: it writes only `$INGOT_HOME`, and projects with `transport = "vendor"` or `"import"` take no sources from it |
 
