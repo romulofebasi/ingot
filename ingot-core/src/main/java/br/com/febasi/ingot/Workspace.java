@@ -111,9 +111,13 @@ public final class Workspace {
         return Lockfile.read(dir);
     }
 
-    /** Resolves without touching the lock or materializing sources. */
+    /**
+     * Resolves without touching the lock or materializing sources. It always asks the git
+     * hosts, like {@code --refresh}: no package, revision pins included, is answered by a
+     * vendored tree.
+     */
     public Resolution resolve() {
-        return new Resolver(sourceFor(lockfile(), false), parallel).resolve(manifest());
+        return new Resolver(commandSource(lockfile(), false, true), parallel).resolve(manifest());
     }
 
     /** Same as {@link #lock(boolean, boolean, boolean)} with the fast path allowed. */
@@ -356,7 +360,7 @@ public final class Workspace {
      */
     private PackageSource commandSource(Optional<Lockfile> lock, boolean strict, boolean refresh) {
         if (refresh) {
-            bundleFor(lock, strict).ifPresent(b -> b.verify(lock.orElseThrow()));
+            bundleFor(lock, strict, false).ifPresent(b -> b.verify(lock.orElseThrow()));
             return source;
         }
         return sourceFor(lock, strict);
@@ -370,17 +374,21 @@ public final class Workspace {
      * move the lock forward before {@code ingot vendor} runs again.
      */
     private PackageSource sourceFor(Optional<Lockfile> lock, boolean strict) {
-        return bundleFor(lock, strict).<PackageSource>map(b -> new BundleSource(b, source)).orElse(source);
+        return bundleFor(lock, strict, true).<PackageSource>map(b -> new BundleSource(b, source)).orElse(source);
     }
 
     /**
      * The vendored tree when it exists, the manifest opts in to it, and it copies {@code lock};
-     * see {@link #sourceFor}. A vendored tree without the opt-in is an error, so a pull request
+     * see {@link #sourceFor}. With {@code expected}, an opt-in whose directory is missing fails
+     * with {@code strict} and warns otherwise; refresh reads git and does not need it. A vendored tree without the opt-in is an error, so a pull request
      * cannot switch a project to it without a visible manifest change.
      */
-    private Optional<Bundle> bundleFor(Optional<Lockfile> lock, boolean strict) {
+    private Optional<Bundle> bundleFor(Optional<Lockfile> lock, boolean strict, boolean expected) {
         if (!Files.exists(dir.resolve(VENDOR_DIRECTORY), LinkOption.NOFOLLOW_LINKS)
                 && !Files.isSymbolicLink(dir.resolve("vendor"))) {
+            if (expected && manifest().pkg().transport().equals(PackageInfo.VENDOR)) {
+                missing(PackageInfo.VENDOR, VENDOR_DIRECTORY, "Run `ingot vendor` and commit the result", strict);
+            }
             return Optional.empty();
         }
         Path vendored = inProject(VENDOR_DIRECTORY);
@@ -397,6 +405,19 @@ public final class Workspace {
         }
         warnings.accept(message + " Until then it is not used.");
         return Optional.empty();
+    }
+
+    /**
+     * The manifest opts in to a bundle transport but its directory does not exist. Builds would
+     * silently read git instead, so it fails with {@code strict} and warns otherwise.
+     */
+    private void missing(String transport, String directory, String hint, boolean strict) {
+        String message = ManifestParser.FILE_NAME + " says transport = \"" + transport + "\" but " + directory
+                + " does not exist. " + hint + ", or remove the transport line.";
+        if (strict) {
+            throw new IngotException(message);
+        }
+        warnings.accept(message + " Until then the packages come from git.");
     }
 
     /** Fails unless the root manifest sets {@code transport = "<transport>"} under {@code [package]}. */

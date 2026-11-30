@@ -70,8 +70,10 @@ class VendorSecurityTest {
                 + "\"" + MONEY + "\" = { " + requirement + ", git = \"" + money.url() + "\" }\n");
     }
 
+    private final List<String> warnings = new java.util.ArrayList<>();
+
     private Workspace workspace() {
-        return new Workspace(app, new GitSource(home, git.runner(), w -> {}), Parallel.jobs(4));
+        return new Workspace(app, new GitSource(home, git.runner(), w -> {}), Parallel.jobs(4), warnings::add);
     }
 
     private Path vendored(String pkg, String version) {
@@ -143,6 +145,50 @@ class VendorSecurityTest {
 
         IngotException e = assertThrows(IngotException.class, () -> workspace().lock(true, false, true));
         assertTrue(e.getMessage().contains(DECIMAL + "@0.9.1/" + NESTED + " was modified"), e.getMessage());
+    }
+
+    @Test
+    void anOptInWithoutTheVendoredTreeFailsLockedBuildsAndWarnsOtherwise() throws Exception {
+        workspace().lock(false, true);
+        warnings.clear();
+
+        for (Runnable command : List.<Runnable>of(() -> workspace().lock(true, false), () -> workspace().fetch(),
+                () -> workspace().model(true))) {
+            IngotException e = assertThrows(IngotException.class, command::run);
+            assertTrue(e.getMessage().startsWith("ingot.toml says transport = \"vendor\" but vendor/ingot does not exist"),
+                    e.getMessage());
+        }
+        workspace().lock(false, true);
+        assertTrue(warnings.stream().anyMatch(w -> w.startsWith("ingot.toml says transport = \"vendor\" but vendor/ingot")),
+                warnings.toString());
+        assertEquals(2, workspace().lock(true, false, true).sources().size(), "refresh reads git and needs no vendored tree");
+    }
+
+    @Test
+    void everyRefreshPathAsksTheHostEvenForARevisionInTheVendoredTree() throws Exception {
+        money.file("NOTES.md", "unreleased\n");
+        String unreleased = money.commit("unreleased");
+        manifest("transport = \"vendor\"\n", "rev = \"" + unreleased + "\"");
+        workspace().vendor("ingot test");
+        // The commit disappears from the host: no branch or tag reaches it any more.
+        money.git("reset", "--hard", "-q", "HEAD~1");
+        delete(home);
+
+        workspace().lock(true, false);
+        for (Runnable refresh : List.<Runnable>of(() -> workspace().resolve(), () -> workspace().model(false, true),
+                () -> workspace().lock(true, false, true))) {
+            IngotException e = assertThrows(IngotException.class, refresh::run);
+            assertTrue(e.getMessage().contains(unreleased), e.getMessage());
+        }
+    }
+
+    private static void delete(Path root) throws IOException {
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path p : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                p.toFile().setWritable(true);
+                Files.delete(p);
+            }
+        }
     }
 
     @Test

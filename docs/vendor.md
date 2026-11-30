@@ -32,8 +32,8 @@ verified 2 vendored packages in vendor/ingot
    vendored tree is not read: the sources come from the git hosts or the verified cache,
    so a vendored tree that was edited is replaced, never copied.
 2. Writes every locked package to `vendor/ingot/<package path>@<version>/`, plus
-   `ingot.provenance` and `.gitattributes`, in a temporary directory under `.ingot/tmp/`
-   (generated, keep `.ingot/` out of version control).
+   `ingot.provenance` and `.gitattributes`, in a temporary directory under `.ingot/tmp/`.
+   `.ingot/` holds generated files only: add `/.ingot/` to `.gitignore` and never commit it.
 3. Verifies the new tree against the lock, then swaps it in. If the new tree cannot be
    moved in, the previous one is moved back, so `vendor/ingot` is never left missing.
 
@@ -50,7 +50,9 @@ The format and every check are in [bundles and `ingot.provenance`](bundle.md).
 
 When `vendor/ingot/` exists and the manifest says `transport = "vendor"`, the CLI, the
 [Gradle plugin](gradle-plugin.md) and the [Maven extension](maven-extension.md) build from
-it. A `vendor/ingot/` without that opt-in is an error, never silently used. Nothing else
+it. A `vendor/ingot/` without that opt-in is an error, never silently used. The opt-in
+without `vendor/ingot/` is an error under `--locked` and in `ingot fetch` and
+`ingot model`, and a warning otherwise, so a missing tree never falls back to git unnoticed. Nothing else
 has to be configured: each one runs the core, and the core serves a locked package from the
 vendored tree when the tree
 matches `ingot.lock`.
@@ -90,7 +92,8 @@ scheduled job), run:
 $ ingot lock --locked --refresh
 ```
 
-With `--refresh` no package is read from the vendored tree: every locked commit is fetched
+With `--refresh` (and in `ingot resolve`, which always asks the hosts) no package is read
+from the vendored tree: every locked commit is fetched
 from its host, its tree is hashed and compared with the hash in `ingot.lock`, and the
 vendored tree is still checked against the lock. A forged hash, a commit the host does not
 have and a moved tag all fail there. `ingot fetch --refresh` does the same without
