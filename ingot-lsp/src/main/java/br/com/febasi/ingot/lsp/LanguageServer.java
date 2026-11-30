@@ -8,6 +8,7 @@ import static br.com.febasi.ingot.lsp.Protocol.range;
 
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.Workspace;
+import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.ManifestParser;
@@ -41,8 +42,9 @@ import java.util.concurrent.TimeUnit;
  * <p>The reader thread only decodes messages and records document text; every request and
  * every diagnostics pass runs on its own virtual thread, so a slow {@code git ls-remote}
  * never holds up the editor. Opening, editing, hovering and code actions read the buffer,
- * {@code ingot.lock} and the git cache only. The git host is contacted for two things the
- * user asks for: version completion (tag listing) and the {@code ingot.lock} command.
+ * {@code ingot.lock}, the git cache and the freshness records only. The git host is contacted
+ * for two things the user asks for: version completion (tag listing) and the {@code ingot.lock}
+ * command; both keep what they read as freshness records, which the diagnostics then show.
  */
 public final class LanguageServer {
     /** The command behind the "Run ingot lock" code action. */
@@ -210,7 +212,7 @@ public final class LanguageServer {
         work.execute(() -> {
             List<Map<String, Object>> diagnostics;
             try {
-                diagnostics = Diagnostics.of(d.text(), directory(d.uri()), this::offline);
+                diagnostics = Diagnostics.of(d.text(), directory(d.uri()), this::offline, new FreshnessRecords(home));
             } catch (RuntimeException e) {
                 log(1, "cannot compute diagnostics for " + d.uri() + ": " + e.getMessage());
                 return;
@@ -340,7 +342,10 @@ public final class LanguageServer {
         return actions;
     }
 
-    /** "Update to the latest compatible tag", from tags already known: a recent listing or the cache. */
+    /**
+     * "Update to the latest compatible tag", from tags already known: a recent listing, the
+     * freshness record of the last host read (ING-41), or the tags in the mirror.
+     */
     private Optional<Map<String, Object>> update(String uri, ManifestText.Dependency dep) {
         if (dep.isMaven() || PackagePath.problem(dep.key()) != null) {
             return Optional.empty();
@@ -356,13 +361,15 @@ public final class LanguageServer {
             return Optional.empty();
         }
         PackageRef ref = new PackageRef(dep.key(), dep.url());
-        List<TaggedVersion> known = tags.known(ref.url()).orElseGet(() -> offline().map(cache -> {
-            try {
-                return cache.versions(ref);
-            } catch (IngotException e) {
-                return List.<TaggedVersion>of();
-            }
-        }).orElse(List.of()));
+        List<TaggedVersion> known = tags.known(ref.url())
+                .or(() -> new FreshnessRecords(home).read(ref.url()).map(FreshnessRecords.Entry::tags))
+                .orElseGet(() -> offline().map(cache -> {
+                    try {
+                        return cache.versions(ref);
+                    } catch (IngotException e) {
+                        return List.<TaggedVersion>of();
+                    }
+                }).orElse(List.of()));
         Version now = current.get();
         Optional<TaggedVersion> latest = known.stream()
                 .filter(v -> v.version().major() == now.major() && !v.version().isPreRelease() && v.version().compareTo(now) > 0)

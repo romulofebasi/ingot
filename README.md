@@ -198,6 +198,8 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 | `ingot vendor` | Copy the locked sources into `vendor/ingot` with a provenance record; `--verify` checks them offline |
 | `ingot tree` | Show the dependency graph with resolved versions and commits |
 | `ingot model` | Emit `ingot.model/1` JSON for bridges and tools |
+| `ingot outdated` | Compare every locked package with its host: newer compatible and major releases, and moved or deleted tags. Read-only; `--format json` for tools ([freshness](docs/freshness.md)) |
+| `ingot update <path> [<version>]` | Raise one direct dependency (default: its newest compatible release) and write `ingot.lock` |
 | `ingot lsp` | Serve the `ingot.toml` language server on stdin and stdout, for editors |
 | `ingot ide sync` | Write Eclipse (jdt.ls) and IntelliJ project files from the model, for projects without Gradle or Maven |
 | `ingot store status` | Show the content-addressed store, the cached source trees and the registered projects |
@@ -214,6 +216,11 @@ result never depends on it ([parallel resolution](docs/architecture.md#parallel-
 Source files are kept once per content in `$INGOT_HOME/store` and cloned into each tree where
 the file system can clone (APFS); `INGOT_STORE_LINK` chooses `clone`, `hardlink` or `copy`
 ([the store](docs/store.md)).
+Warm commands never read a host just to look for updates. What online commands already read is
+kept in `$INGOT_HOME/freshness`, and at a terminal (never in CI) Ingot prints at most one line a
+day when it shows newer releases or a moved tag; `INGOT_NO_UPDATE_HINTS=1` turns it off. Nothing
+leaves your machine beyond the git reads you already make. Scheduled CI templates watch for
+moved tags and open update pull requests ([freshness](docs/freshness.md), [CI](docs/ci.md)).
 
 ## Badges for your repository
 

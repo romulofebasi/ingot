@@ -3,6 +3,7 @@ package br.com.febasi.ingot.cli;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.StoreMaintenance;
 import br.com.febasi.ingot.Workspace;
+import br.com.febasi.ingot.freshness.Freshness;
 import br.com.febasi.ingot.json.Json;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.ManifestParser;
@@ -21,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -38,6 +40,14 @@ public final class Main {
     static final int OK = 0;
     static final int FAILED = 1;
     static final int USAGE = 2;
+    /** {@code ingot outdated --exit-code}: the report is complete and a direct dependency has a newer release. */
+    static final int UPDATES = 3;
+
+    /**
+     * Commands after which the update hint may be shown: they print for a person, never the
+     * model or JSON, and {@code outdated} and {@code update} already say everything.
+     */
+    private static final Set<String> HINTED = Set.of("lock", "fetch", "vendor", "tree", "resolve");
 
     private static final String SCHEMA_URL =
             "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.toml.schema.json";
@@ -57,6 +67,11 @@ public final class Main {
               vendor     Copy the locked sources into vendor/ingot with a provenance record
               tree       Show the dependency graph with versions and commits
               model      Print ingot.model/1 JSON for bridges and tools
+              outdated   Compare every locked package with its host: newer releases
+                         and moved or deleted tags. Read-only; never writes ingot.lock
+              update <path> [<version>]
+                         Raise the requirement of a direct dependency (default: the
+                         newest compatible release) and write ingot.lock
               lsp        Serve the ingot.toml language server on stdin and stdout
               ide sync   Write Eclipse (jdt.ls) and IntelliJ project files from the model
               store status
@@ -74,6 +89,10 @@ public final class Main {
                              instead of trusting its verification record
                              (vendor) Check vendor/ingot against ingot.lock, offline
               --json         (resolve) Print ingot.model/1 without fetching sources
+                             (outdated) Same as --format json
+              --format <f>   (outdated) text (default) or json (ingot.outdated/1)
+              --exit-code    (outdated) Exit with 3 when a direct dependency has a newer
+                             release; moved or deleted tags and unreadable hosts exit with 1
               --no-fetch     (model) Do not materialize sources; directories are null
                              (ide sync) Download nothing; use the trees already cached
               --eclipse      (ide sync) Only .project, .classpath and .settings/
@@ -90,6 +109,9 @@ public final class Main {
               INGOT_MAVEN_REPO
                              Local Maven repository ide sync reads passthrough artifacts
                              from (default ~/.m2/repository)
+              INGOT_NO_UPDATE_HINTS
+                             Set to 1 to never print the one-line update hint; it is
+                             already off in CI and when no terminal is attached
 
             Documentation: https://github.com/romulofebasi/ingot#readme
             """;
@@ -99,23 +121,38 @@ public final class Main {
     private final Map<String, String> env;
     private final Path cwd;
     private final GitRunner git;
+    private final boolean terminal;
+    private final Clock clock;
 
     Main(PrintStream out, PrintStream err, Map<String, String> env, Path cwd) {
         this(out, err, env, cwd, new GitRunner());
     }
 
     Main(PrintStream out, PrintStream err, Map<String, String> env, Path cwd, GitRunner git) {
+        this(out, err, env, cwd, git, false, Clock.systemUTC());
+    }
+
+    /**
+     * @param terminal a person is at a terminal, so the update hint may be shown (docs/freshness.md)
+     * @param clock the time the hint's rate limit and the freshness threshold are measured with
+     */
+    Main(PrintStream out, PrintStream err, Map<String, String> env, Path cwd, GitRunner git, boolean terminal, Clock clock) {
         this.out = out;
         this.err = err;
         this.env = env;
         this.cwd = cwd;
         this.git = git;
+        this.terminal = terminal;
+        this.clock = clock;
     }
 
     public static void main(String[] args) {
         PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
         PrintStream err = new PrintStream(System.err, true, StandardCharsets.UTF_8);
-        int code = new Main(out, err, System.getenv(), Path.of("").toAbsolutePath()).run(args);
+        java.io.Console console = System.console();
+        boolean terminal = console != null && console.isTerminal();
+        int code = new Main(out, err, System.getenv(), Path.of("").toAbsolutePath(), new GitRunner(), terminal, Clock.systemUTC())
+                .run(args);
         System.exit(code);
     }
 
@@ -145,7 +182,7 @@ public final class Main {
             }
             String command = args.getFirst();
             Set<String> options = new HashSet<>(args.subList(1, args.size()));
-            return switch (command) {
+            int code = switch (command) {
                 case "init" -> init(dir, options);
                 case "resolve" -> resolve(dir, options);
                 case "lock" -> lock(dir, options);
@@ -153,11 +190,17 @@ public final class Main {
                 case "vendor" -> vendor(dir, options);
                 case "tree" -> tree(dir, options);
                 case "model" -> model(dir, options);
+                case "outdated" -> outdated(dir, args.subList(1, args.size()));
+                case "update" -> update(dir, args.subList(1, args.size()));
                 case "lsp" -> lsp(options);
                 case "store" -> store(args.subList(1, args.size()));
                 case "ide" -> new br.com.febasi.ingot.cli.ide.IdeCommand(out, err, env, git).run(dir, args.subList(1, args.size()));
                 default -> throw new UsageException("unknown command \"" + command + "\"");
             };
+            if (code == OK && HINTED.contains(command) && !options.contains("--json")) {
+                new UpdateHints(err, env, home(), terminal, clock).after(dir);
+            }
+            return code;
         } catch (UsageException e) {
             err.println("ingot: " + e.getMessage());
             err.println("Run `ingot --help` for usage.");
@@ -189,11 +232,83 @@ public final class Main {
 
     /** The git source of {@code INGOT_HOME}, with the store link {@code INGOT_STORE_LINK} chooses. */
     private GitSource source() {
-        String configured = env.get("INGOT_HOME");
-        Path home = (configured != null && !configured.isBlank() ? Path.of(configured)
-                : Path.of(System.getProperty("user.home"), ".ingot")).toAbsolutePath();
+        Path home = home();
         java.util.function.Consumer<String> warn = w -> err.println("warning: " + w);
         return new GitSource(home, git, warn, Store.forHome(home, env, warn));
+    }
+
+    /** {@code INGOT_HOME}, or {@code ~/.ingot}. */
+    private Path home() {
+        String configured = env.get("INGOT_HOME");
+        return (configured != null && !configured.isBlank() ? Path.of(configured)
+                : Path.of(System.getProperty("user.home"), ".ingot")).toAbsolutePath();
+    }
+
+    private int outdated(Path dir, List<String> args) {
+        List<String> rest = new ArrayList<>(args);
+        String format = valueOption(rest, "--format");
+        Set<String> options = new HashSet<>(rest);
+        allow(options, "outdated", "--json", "--exit-code");
+        if (options.contains("--json")) {
+            if (format != null && !format.equals("json")) {
+                throw new UsageException("--json and --format " + format + " cannot be combined");
+            }
+            format = "json";
+        }
+        if (format == null) {
+            format = "text";
+        }
+        if (!format.equals("text") && !format.equals("json")) {
+            throw new UsageException("--format must be text or json");
+        }
+        long start = System.nanoTime();
+        List<Freshness.Report> reports = workspace(dir).outdated();
+        OutdatedReport report = new OutdatedReport(reports, clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+        if (format.equals("json")) {
+            out.print(Json.write(report.json()));
+        } else {
+            report.text(out, (System.nanoTime() - start) / 1e9);
+        }
+        if (report.failed()) {
+            return FAILED;
+        }
+        return options.contains("--exit-code") && report.updates() > 0 ? UPDATES : OK;
+    }
+
+    private int update(Path dir, List<String> args) {
+        List<String> positional = args.stream().filter(a -> !a.startsWith("-")).toList();
+        Set<String> options = new HashSet<>(args);
+        options.removeAll(positional);
+        allow(options, "update");
+        if (positional.isEmpty() || positional.size() > 2) {
+            throw new UsageException("update needs a package path and optionally a version: ingot update <path> [<version>]");
+        }
+        Workspace.UpdateResult r = workspace(dir).update(positional.get(0), positional.size() == 2 ? positional.get(1) : null);
+        if (r.changed()) {
+            out.println("updated " + r.path() + " from " + r.from() + " to " + r.to() + " in " + ManifestParser.FILE_NAME);
+        } else {
+            out.println(r.path() + " already requires " + r.to() + (positional.size() == 2 ? "" : ", the newest compatible release"));
+        }
+        out.println(r.lock().changed() ? "wrote " + Lockfile.FILE_NAME : Lockfile.FILE_NAME + " is up to date");
+        return OK;
+    }
+
+    /** Removes {@code flag} and its value from {@code args}; {@code null} when the flag is absent. */
+    private static String valueOption(List<String> args, String flag) {
+        int i = args.indexOf(flag);
+        if (i < 0) {
+            return null;
+        }
+        if (i + 1 >= args.size() || args.get(i + 1).startsWith("-")) {
+            throw new UsageException(flag + " needs a value");
+        }
+        String value = args.get(i + 1);
+        args.remove(i + 1);
+        args.remove(i);
+        if (args.contains(flag)) {
+            throw new UsageException(flag + " is given twice");
+        }
+        return value;
     }
 
     private int store(List<String> args) {
@@ -410,10 +525,7 @@ public final class Main {
     /** The language server (docs/ide-integration.md, Tier 3). It owns stdin and stdout until the client exits. */
     private int lsp(Set<String> options) {
         allow(options, "lsp", "--stdio");
-        String configured = env.get("INGOT_HOME");
-        Path home = configured != null && !configured.isBlank() ? Path.of(configured)
-                : Path.of(System.getProperty("user.home"), ".ingot");
-        return new br.com.febasi.ingot.lsp.LanguageServer(System.in, out, home, git, version()).run();
+        return new br.com.febasi.ingot.lsp.LanguageServer(System.in, out, home(), git, version()).run();
     }
 
     static String version() {

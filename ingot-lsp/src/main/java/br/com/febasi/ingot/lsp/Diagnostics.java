@@ -7,6 +7,8 @@ import static br.com.febasi.ingot.lsp.Protocol.diagnostic;
 import static br.com.febasi.ingot.lsp.Protocol.range;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.freshness.Freshness;
+import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.GitDependency;
@@ -16,6 +18,7 @@ import br.com.febasi.ingot.manifest.PackagePath;
 import br.com.febasi.ingot.resolve.MajorConflictException;
 import br.com.febasi.ingot.resolve.Resolver;
 import br.com.febasi.ingot.source.PackageSource;
+import br.com.febasi.ingot.source.TaggedVersion;
 import br.com.febasi.ingot.toml.Position;
 import br.com.febasi.ingot.toml.TomlException;
 import br.com.febasi.ingot.toml.TomlParser;
@@ -23,6 +26,8 @@ import br.com.febasi.ingot.toml.TomlTable;
 import br.com.febasi.ingot.version.Requirement;
 import br.com.febasi.ingot.version.Version;
 import java.nio.file.Path;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -46,6 +51,10 @@ final class Diagnostics {
     static final String LOCK_MISSING_ENTRY = "lock-missing-entry";
     static final String LOCK_STALE = "lock-stale";
     static final String TWO_MAJORS = "two-majors";
+    static final String UPDATE_AVAILABLE = "update-available";
+    static final String TAG_MOVED = "tag-moved";
+
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
 
     /** Codes that {@code ingot lock} fixes; the server offers the lock action for them. */
     static final Set<String> LOCK_CODES = Set.of(LOCK_MISSING, LOCK_MISSING_ENTRY, LOCK_STALE);
@@ -56,6 +65,8 @@ final class Diagnostics {
     private final List<Map<String, Object>> out = new ArrayList<>();
     /** Where each dependency key of the buffer starts, for diagnostics about that dependency. */
     private final Map<String, Position> keys = new HashMap<>();
+    /** Where the requirement string of each git dependency starts ({@code "1.4.0"} or {@code tag = "v1.4.0"}). */
+    private final Map<String, Position> requirements = new HashMap<>();
     private Position dependencies = new Position(SOURCE, 1, 1);
 
     private Diagnostics(String text) {
@@ -65,12 +76,14 @@ final class Diagnostics {
     /**
      * @param dir the directory of the manifest, for {@code ingot.lock}; {@code null} for a buffer that is not a file
      * @param offline the cache-only view of the git source, used to find two majors in the graph
+     * @param records what the hosts had at their last read, for newer releases and moved tags (ING-41)
      */
-    static List<Map<String, Object>> of(String text, Path dir, Supplier<Optional<PackageSource>> offline) {
+    static List<Map<String, Object>> of(String text, Path dir, Supplier<Optional<PackageSource>> offline, FreshnessRecords records) {
         Diagnostics d = new Diagnostics(text);
         Optional<Manifest> manifest = d.manifest(text);
         if (manifest.isPresent() && dir != null) {
             d.lock(manifest.get(), dir, offline);
+            d.freshness(manifest.get(), dir, records);
         }
         return d.out;
     }
@@ -95,6 +108,7 @@ final class Diagnostics {
             for (String key : t.keys()) {
                 Position at = t.entry(key).keyPosition();
                 keys.putIfAbsent(key, at);
+                requirementAt(key, t.entry(key));
                 String problem = key.startsWith("maven:") ? null : PackagePath.problem(key);
                 if (problem != null) {
                     paths.add(at);
@@ -111,6 +125,86 @@ final class Diagnostics {
             }
             return Optional.empty();
         }
+    }
+
+    private void requirementAt(String key, TomlTable.Entry e) {
+        if (e.value() instanceof String) {
+            requirements.putIfAbsent(key, e.valuePosition());
+        } else if (e.value() instanceof TomlTable t) {
+            for (String field : List.of("version", "tag")) {
+                if (t.entry(field) != null && t.get(field) instanceof String) {
+                    requirements.putIfAbsent(key, t.entry(field).valuePosition());
+                    return;
+                }
+            }
+        }
+    }
+
+    /**
+     * Newer releases and moved tags, from the freshness records alone (docs/freshness.md). A
+     * newer release is information on the requirement string; a locked tag that named another
+     * commit at the last host read is a warning on its dependency, or on {@code [dependencies]}
+     * for an indirect package. Nothing is fetched: what the editor shows is as fresh as the
+     * last host read of any command, completion included.
+     */
+    private void freshness(Manifest manifest, Path dir, FreshnessRecords records) {
+        Optional<Lockfile> read;
+        try {
+            read = Lockfile.read(dir);
+        } catch (IngotException e) {
+            read = Optional.empty();
+        }
+        Optional<Lockfile> lock = read;
+        List<GitDependency> roots = new ArrayList<>(manifest.gitDependencies());
+        roots.addAll(manifest.gitDevDependencies());
+        for (GitDependency d : roots) {
+            if (!(d.requirement() instanceof Requirement.Minimum min)) {
+                continue;
+            }
+            Optional<FreshnessRecords.Entry> record = records.read(d.url());
+            if (record.isEmpty()) {
+                continue;
+            }
+            // Compare with what the build uses: the locked version when it is current for this requirement.
+            Version base = lock.flatMap(l -> l.find(d.path())).filter(e -> e.source().equals(d.url()))
+                    .flatMap(e -> Version.tryParse(e.version()))
+                    .filter(v -> v.major() == min.version().major() && v.compareTo(min.version()) > 0)
+                    .orElse(min.version());
+            List<TaggedVersion> tags = record.get().tags();
+            Optional<TaggedVersion> compatible = Freshness.compatible(base.toString(), tags);
+            Optional<TaggedVersion> latest = Freshness.latest(base.toString(), tags);
+            if (compatible.isEmpty() && latest.isEmpty()) {
+                continue;
+            }
+            List<String> parts = new ArrayList<>();
+            compatible.ifPresent(t -> parts.add(t.version().toString()));
+            latest.ifPresent(t -> parts.add(t.version() + " (new major)"));
+            String message = String.join(" and ", parts) + (parts.size() == 1 ? " is" : " are") + " available; "
+                    + Lockfile.FILE_NAME + " has " + base + ". The host was read on " + DAY.format(record.get().read())
+                    + "; run `ingot outdated` to read it again.";
+            Position at = requirements.getOrDefault(d.path(), keys.getOrDefault(d.path(), dependencies));
+            out.add(diagnostic(range(lines, at), INFORMATION, UPDATE_AVAILABLE, message));
+        }
+        if (lock.isEmpty()) {
+            return;
+        }
+        for (LockEntry e : lock.get().entries()) {
+            Optional<FreshnessRecords.Entry> record = records.read(e.source());
+            if (record.isEmpty() || Freshness.drift(e, record.get().tags()).filter(k -> k == Freshness.Drift.MOVED).isEmpty()) {
+                continue;
+            }
+            String host = record.get().tag(e.tag()).map(TaggedVersion::commit).orElseThrow();
+            Position at = keys.getOrDefault(e.path(), dependencies);
+            out.add(diagnostic(range(lines, at), WARNING, TAG_MOVED, "tag " + e.tag() + " of " + e.path() + " named commit "
+                    + abbreviate(host) + " when its host was read on " + DAY.format(record.get().read()) + "; " + Lockfile.FILE_NAME
+                    + " has " + abbreviate(e.commit()) + ". Builds keep the locked, verified commit. Run `ingot outdated` to"
+                    + " check the host; if the move is legitimate, delete the entry from " + Lockfile.FILE_NAME
+                    + " and run `ingot lock`."));
+        }
+    }
+
+    private static String abbreviate(String commit) {
+        return commit.substring(0, Math.min(12, commit.length()));
     }
 
     private void report(TomlException e, String code) {

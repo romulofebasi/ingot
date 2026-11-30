@@ -225,6 +225,9 @@ $INGOT_HOME (default ~/.ingot)
 │   └── <key>                        verification record of one tree (path, commit, hash)
 ├── projects/
 │   └── <key>                        a project that uses this home, for `ingot store prune`
+├── freshness/
+│   ├── <sha256(url)[0:16]>          the tags a host had at its last read, and when (docs/freshness.md)
+│   └── hinted/<key>                 when the update hint was last shown for a project
 └── build/
     ├── <sha256 of the compile inputs>/   one compiled package: jar, sources jar, POM, module metadata
     └── tmp/                         outputs being written

@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.outdated-1.schema.json",
+  "title": "ingot.outdated/1",
+  "description": "The report of `ingot outdated --format json`: every package of ingot.lock compared with the tags its git host has now (docs/freshness.md). Fields are only added within /1; consumers ignore unknown fields.",
+  "type": "object",
+  "required": ["schema", "checked", "packages", "summary"],
+  "properties": {
+    "schema": { "const": "ingot.outdated/1" },
+    "checked": { "$ref": "#/$defs/instant", "description": "When the hosts were read." },
+    "packages": {
+      "type": "array",
+      "description": "In ingot.lock order (sorted by path).",
+      "items": {
+        "type": "object",
+        "required": ["path", "source", "direct", "requirement", "locked", "compatible", "latest", "drift", "error"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "source": { "type": "string", "minLength": 1, "description": "The git URL ingot.lock records." },
+          "direct": { "type": "boolean", "description": "The root manifest requires it (dependencies or dev-dependencies)." },
+          "requirement": {
+            "type": ["string", "null"],
+            "description": "The root requirement as written: a version such as 1.4.0, or rev <commit>. null for an indirect package."
+          },
+          "locked": {
+            "type": "object",
+            "required": ["version", "tag", "commit", "date"],
+            "properties": {
+              "version": { "type": "string", "description": "A semantic version, or rev for a root rev requirement." },
+              "tag": { "type": ["string", "null"], "description": "null for a rev." },
+              "commit": { "$ref": "#/$defs/commit" },
+              "date": { "$ref": "#/$defs/optionalInstant" }
+            }
+          },
+          "compatible": {
+            "$ref": "#/$defs/optionalRelease",
+            "description": "The newest release above the locked version within its major (pre-releases only for a locked pre-release)."
+          },
+          "latest": {
+            "$ref": "#/$defs/optionalRelease",
+            "description": "The newest release of a higher major; for a rev, the newest release of any major."
+          },
+          "drift": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "required": ["kind", "tag", "locked", "host"],
+                "properties": {
+                  "kind": { "enum": ["moved", "deleted"] },
+                  "tag": { "type": "string" },
+                  "locked": { "$ref": "#/$defs/commit" },
+                  "host": {
+                    "oneOf": [{ "$ref": "#/$defs/commit" }, { "type": "null" }],
+                    "description": "The commit the host's tag names now; null for a deleted tag."
+                  }
+                }
+              }
+            ]
+          },
+          "error": {
+            "type": ["string", "null"],
+            "description": "Why the host could not be read. compatible, latest and drift are then null."
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["packages", "updates", "compatible", "major", "moved", "deleted", "errors"],
+      "properties": {
+        "packages": { "$ref": "#/$defs/count" },
+        "updates": { "$ref": "#/$defs/count", "description": "Direct dependencies with a compatible or a major update." },
+        "compatible": { "$ref": "#/$defs/count", "description": "Direct dependencies with a compatible update." },
+        "major": { "$ref": "#/$defs/count", "description": "Direct dependencies with a release of a higher major." },
+        "moved": { "$ref": "#/$defs/count" },
+        "deleted": { "$ref": "#/$defs/count" },
+        "errors": { "$ref": "#/$defs/count" }
+      }
+    }
+  },
+  "$defs": {
+    "commit": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" },
+    "instant": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$" },
+    "optionalInstant": { "oneOf": [{ "$ref": "#/$defs/instant" }, { "type": "null" }] },
+    "count": { "type": "integer", "minimum": 0 },
+    "optionalRelease": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["version", "tag", "commit", "date"],
+          "properties": {
+            "version": { "type": "string" },
+            "tag": { "type": "string" },
+            "commit": { "$ref": "#/$defs/commit" },
+            "date": { "$ref": "#/$defs/optionalInstant", "description": "Known only when the mirror already holds the tag." }
+          }
+        }
+      ]
+    }
+  }
+}

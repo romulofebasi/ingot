@@ -289,5 +289,10 @@ left to `--verify` rather than paid for on every command.
         - uses: actions/checkout@v4
         - run: ingot lock --locked --refresh
   ```
+
+  [docs/ci.md](ci.md) has a complete template that opens an issue when it fails, and one that
+  opens update pull requests. To check by hand without changing anything, run
+  `ingot outdated` ([freshness](freshness.md)): it reports moved and deleted tags and newer
+  releases, and never writes the lock.
 - On a developer machine the records are trusted. Run `ingot fetch --verify` after anything
   unusual has touched `$INGOT_HOME`.

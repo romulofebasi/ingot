@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.source.git;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.hash.ContentHash;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestParser;
@@ -80,6 +81,7 @@ public final class GitSource implements PackageSource {
     private final boolean offline;
     private final boolean trustRecords;
     private final TreeRecords records;
+    private final FreshnessRecords freshness;
     private final Store store;
 
     /** A source whose store link comes from {@code INGOT_STORE_LINK} in the process environment. */
@@ -98,6 +100,7 @@ public final class GitSource implements PackageSource {
         this.offline = offline;
         this.trustRecords = trustRecords;
         this.records = new TreeRecords(home);
+        this.freshness = new FreshnessRecords(home);
         this.store = store;
     }
 
@@ -123,6 +126,54 @@ public final class GitSource implements PackageSource {
     private List<TaggedVersion> versions(PackageRef ref, String action) {
         return versions.computeIfAbsent(ref.url(), url -> new Once<>())
                 .get(() -> offline ? toVersions(mirrorTags(cachedMirror(ref))) : listTags(ref, action));
+    }
+
+    /**
+     * The tags of the host now, from one {@code git ls-remote}: no mirror is created and none is
+     * fetched into. The listing is kept as the freshness record of the URL.
+     */
+    @Override
+    public List<TaggedVersion> hostVersions(PackageRef ref) {
+        if (offline) {
+            throw new IngotException("cannot list the tags of " + ref.path() + " (" + ref.url() + ") without the network");
+        }
+        GitRunner.Result r = git.run(null, List.of("ls-remote", "--tags", ref.url()));
+        if (r.exitCode() != 0) {
+            throw failure(ref, "list the tags of", r.stderr());
+        }
+        List<TaggedVersion> tags = toVersions(parseLsRemote(r.out()));
+        recordFreshness(ref, tags);
+        return tags;
+    }
+
+    /** The creation dates of the tags in the mirror, from one local {@code git for-each-ref}. */
+    @Override
+    public Map<String, Instant> tagDates(PackageRef ref) {
+        Path mirror = mirror(ref);
+        if (!Files.isDirectory(mirror)) {
+            return Map.of();
+        }
+        GitRunner.Result r = git.run(mirror, List.of("for-each-ref", "--format=%(refname:strip=2) %(creatordate:unix)", "refs/tags"));
+        if (r.exitCode() != 0) {
+            return Map.of();
+        }
+        Map<String, Instant> dates = new HashMap<>();
+        for (String line : r.out().split("\n")) {
+            String[] f = line.strip().split(" ");
+            if (f.length == 2) {
+                try {
+                    dates.put(f[0], Instant.ofEpochSecond(Long.parseLong(f[1])));
+                } catch (NumberFormatException e) {
+                    // A tag without a date (a tag of a tree or blob) has none to report.
+                }
+            }
+        }
+        return dates;
+    }
+
+    /** Keeps what the host had for {@code ref} as its freshness record (docs/freshness.md). */
+    private void recordFreshness(PackageRef ref, List<TaggedVersion> tags) {
+        freshness.write(ref.url(), tags, Instant.now());
     }
 
     @Override
@@ -220,13 +271,18 @@ public final class GitSource implements PackageSource {
         Optional<Map<String, String>> created = createMirror(ref, action);
         if (created.isPresent()) {
             listed.add(ref.url());
-            return toVersions(created.get());
+            List<TaggedVersion> tags = toVersions(created.get());
+            recordFreshness(ref, tags);
+            return tags;
         }
         GitRunner.Result r = git.run(null, List.of("ls-remote", "--tags", ref.url()));
         Map<String, String> tags;
         if (r.exitCode() == 0) {
             tags = parseLsRemote(r.out());
             listed.add(ref.url());
+            List<TaggedVersion> listing = toVersions(tags);
+            recordFreshness(ref, listing);
+            return listing;
         } else {
             Path mirror = mirror(ref);
             if (!Files.isDirectory(mirror)) {
