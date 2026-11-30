@@ -609,6 +609,41 @@ What the numbers say:
 - These numbers come from small generated sources on one machine, with the noise described
   below; they show the shape, not what a real graph gains.
 
+## Cache directories (ING-33)
+
+A clean CI run in binary mode, with an empty Ingot home, cold and with the
+[cache directory](cache.md) of an earlier run, measured by `CacheTransportMeasurement` in
+`ingot-gradle-plugin` on the graph of [binary mode](#binary-mode-ing-32), skipped unless
+`INGOT_MEASURE=1`:
+
+```console
+$ INGOT_MEASURE=1 INGOT_MEASURE_PACKAGES=30 INGOT_MEASURE_CLASSES=40 \
+    ./gradlew :ingot-gradle-plugin:test --tests '*CacheTransportMeasurement' --rerun --no-configuration-cache -i
+```
+
+| Scenario | What runs |
+| :-- | :-- |
+| cold | `compileJava -Pingot.locked=true` in a fresh checkout with an empty home: every package is fetched from its repository and compiled |
+| warm cache directory | `store import --trust-outputs` of a cache directory exported (with `--prune`) by an earlier run, one output compiled again as the default check, then the same build with the repositories moved away, so nothing can be fetched |
+
+The import runs in the test JVM through the core API, so the CLI's JVM start (about 0.2 s) is
+not included. Laptop (Apple M3 Pro), 2026-11-30, warm Gradle daemon, median of 3 runs,
+milliseconds:
+
+| Graph | Cache directory | cold | warm: import | warm: build | warm: total |
+| :-- | --: | --: | --: | --: | --: |
+| 12 packages, 20 classes each | 726 KiB | 2512 | 244 | 146 | 390 |
+| 30 packages, 40 classes each | 3455 KiB | 7340 | 783 | 194 | 977 |
+
+- **The acceptance holds**: with the warm cache directory the build asks no git host (the
+  repositories are gone) and compiles no package. The functional test
+  `CacheTransportBuildTest` checks the same with the jars' inodes and times.
+- **Import is hashing.** Every source file is hashed when its entry is verified and again as it
+  is written into the store; the rest is the one compile of the default check. The build is the
+  configuration and the consumer's own compile.
+- Exporting took 143 ms and 348 ms. The compression of the archive is the CI cache's; Ingot's
+  choice not to compress is measured in [cache.md](cache.md#compression).
+
 ## Settled packages (ING-40)
 
 Before is `main` at `487b21a`; after is the same plus ING-40

@@ -27,9 +27,12 @@ import java.util.Map;
  * @param maven the Maven artifacts ({@code group:artifact:version}) of the package and its
  *     closure that no package provides, sorted: an output with any is compiled by the host
  *     build, which resolves them ({@link OutputCache#store})
+ * @param compiler the JDK identity that entered the key ({@code JavaCompilation.compilerId}),
+ *     so the key can be computed again from the record (ING-33); empty in records written
+ *     before Ingot 0.6
  */
 public record Output(String key, String path, String version, String commit, String group, String name, String release,
-        Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven) {
+        Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven, String compiler) {
     public Output {
         dependencies = List.copyOf(dependencies);
         closure = List.copyOf(closure);
@@ -80,6 +83,9 @@ public record Output(String key, String path, String version, String commit, Str
         fields.put("name", name);
         fields.put("release", release);
         fields.put("sources", sources.toString());
+        if (!compiler.isEmpty()) {
+            fields.put("compiler", compiler);
+        }
         fields.forEach((f, v) -> line(sb, f, v));
         dependencies.forEach(v -> line(sb, "dependency", v));
         closure.forEach(v -> line(sb, "closure", v));
@@ -120,7 +126,7 @@ public record Output(String key, String path, String version, String commit, Str
         }
         return new Output(field(single, "key"), field(single, "path"), field(single, "version"), field(single, "commit"),
                 field(single, "group"), field(single, "name"), field(single, "release"), Path.of(field(single, "sources")),
-                lists.get("dependency"), lists.get("closure"), lists.get("tree"), lists.get("maven"));
+                lists.get("dependency"), lists.get("closure"), lists.get("tree"), lists.get("maven"), single.getOrDefault("compiler", ""));
     }
 
     private static String field(Map<String, String> fields, String name) {

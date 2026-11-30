@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.cli;
 
+import br.com.febasi.ingot.CacheTransport;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.StoreMaintenance;
 import br.com.febasi.ingot.Workspace;
@@ -79,6 +80,13 @@ public final class Main {
               store prune
                          Remove trees, store entries and compiled packages no lock on
                          this machine uses
+              store export <dir>
+                         Add the locked sources and their compiled packages to a cache
+                         directory for CI or a team (--prune: keep only this lock's)
+              store import <dir>
+                         Take the locked sources from a cache directory, verified against
+                         ingot.lock; --trust-outputs also takes its compiled packages
+                         (--check-outputs <n>: compile n again first, default 1)
 
             Options:
               -C <dir>       Run as if started in <dir>
@@ -193,7 +201,7 @@ public final class Main {
                 case "outdated" -> outdated(dir, args.subList(1, args.size()));
                 case "update" -> update(dir, args.subList(1, args.size()));
                 case "lsp" -> lsp(options);
-                case "store" -> store(args.subList(1, args.size()));
+                case "store" -> store(dir, args.subList(1, args.size()));
                 case "ide" -> new br.com.febasi.ingot.cli.ide.IdeCommand(out, err, env, git).run(dir, args.subList(1, args.size()));
                 default -> throw new UsageException("unknown command \"" + command + "\"");
             };
@@ -311,9 +319,12 @@ public final class Main {
         return value;
     }
 
-    private int store(List<String> args) {
+    private int store(Path dir, List<String> args) {
+        if (!args.isEmpty() && (args.getFirst().equals("export") || args.getFirst().equals("import"))) {
+            return cache(dir, args);
+        }
         if (args.size() != 1) {
-            throw new UsageException("store needs one subcommand: status or prune");
+            throw new UsageException("store needs one subcommand: status, prune, export or import");
         }
         GitSource source = source();
         switch (args.getFirst()) {
@@ -339,7 +350,66 @@ public final class Main {
                         + plural(p.temporary(), "file") + " and " + p.projects() + " stale project "
                         + plural(p.projects(), "registration"));
             }
-            default -> throw new UsageException("unknown store subcommand \"" + args.getFirst() + "\"; use status or prune");
+            default -> throw new UsageException("unknown store subcommand \"" + args.getFirst()
+                    + "\"; use status, prune, export or import");
+        }
+        return OK;
+    }
+
+    /** {@code ingot store export <dir>} and {@code ingot store import <dir>} (docs/cache.md). */
+    private int cache(Path dir, List<String> args) {
+        String sub = args.getFirst();
+        List<String> rest = new ArrayList<>(args.subList(1, args.size()));
+        int checks = CacheTransport.DEFAULT_CHECKS;
+        int at = rest.indexOf("--check-outputs");
+        if (at >= 0) {
+            if (at + 1 >= rest.size()) {
+                throw new UsageException("--check-outputs needs a number");
+            }
+            try {
+                checks = Integer.parseInt(rest.get(at + 1));
+            } catch (NumberFormatException e) {
+                checks = -1;
+            }
+            if (checks < 0) {
+                throw new UsageException("--check-outputs needs a number of 0 or more, not \"" + rest.get(at + 1) + "\"");
+            }
+            rest.remove(at + 1);
+            rest.remove(at);
+        }
+        List<String> positional = rest.stream().filter(a -> !a.startsWith("-")).toList();
+        Set<String> options = new HashSet<>(rest.stream().filter(a -> a.startsWith("-")).toList());
+        if (positional.size() != 1) {
+            throw new UsageException("store " + sub + " needs one cache directory");
+        }
+        Path target = dir.resolve(positional.getFirst()).normalize();
+        CacheTransport transport = new CacheTransport(workspace(dir), w -> err.println("warning: " + w));
+        if (sub.equals("export")) {
+            allow(options, "store export", "--prune");
+            if (at >= 0) {
+                throw new UsageException("--check-outputs is an option of store import");
+            }
+            CacheTransport.Exported e = transport.export(target, "ingot " + version(), options.contains("--prune"));
+            out.println("exported " + e.sources() + " source " + plural(e.sources(), "tree") + " and " + e.outputs() + " compiled "
+                    + plural(e.outputs(), "package") + " to " + target + " (" + e.kept() + " already there"
+                    + (options.contains("--prune") ? ", " + e.removed() + " removed" : "") + ")");
+            return OK;
+        }
+        allow(options, "store import", "--trust-outputs");
+        if (at >= 0 && !options.contains("--trust-outputs")) {
+            throw new UsageException("--check-outputs applies to compiled packages, which only --trust-outputs imports");
+        }
+        CacheTransport.Imported i = transport.importFrom(target, options.contains("--trust-outputs"), checks);
+        out.println("imported " + i.sources() + " source " + plural(i.sources(), "tree") + " (" + i.present() + " already here) and "
+                + i.outputs() + " compiled " + plural(i.outputs(), "package") + " (" + i.presentOutputs() + " already here) from "
+                + target);
+        if (i.checked() > 0) {
+            out.println("checked " + i.checked() + " compiled " + plural(i.checked(), "package")
+                    + " by compiling again: identical");
+        }
+        if (i.outputsOffered()) {
+            out.println("compiled packages in the cache were not read: pass --trust-outputs when only trusted jobs write it"
+                    + " (docs/cache.md#trust)");
         }
         return OK;
     }

@@ -749,8 +749,13 @@ public final class Workspace {
      * Records this project in the home's registry before any tree is materialized, so
      * {@code ingot store prune} keeps the trees its lock references (docs/store.md).
      */
-    private void register() {
+    void register() {
         source.home().ifPresent(home -> Projects.register(home, dir));
+    }
+
+    /** The source this workspace was made with, without a bundle over it. */
+    PackageSource source() {
+        return source;
     }
 
     private static Optional<VerifiedTree> recorded(PackageSource from, LockEntry e) {

@@ -33,9 +33,16 @@ import java.util.stream.Stream;
  * with the request and the directory's attributes. Anything that does not match, cannot be
  * read or fails its checksum is ignored, so the caller hashes the tree again. Records are
  * written to a temporary file and renamed into place.
+ *
+ * <p>A tree written by {@code ingot store import} from a cache directory (ING-33) has no
+ * mirror: its record is written in format 2, which adds {@code origin cache}, and only such a
+ * record is trusted without the mirror (docs/cache.md).
  */
 final class TreeRecords {
     private static final String FORMAT = "ingot.verified/1";
+    /** Format 1 plus an {@code origin} line: the tree came from a cache directory, not from a mirror. */
+    private static final String IMPORTED = "ingot.verified/2";
+    private static final String ORIGIN = "origin cache";
     private static final List<String> FIELDS = List.of("path", "commit", "hash", "directory", "identity", "modified", "manifest");
 
     private final Path home;
@@ -46,8 +53,12 @@ final class TreeRecords {
         this.dir = home.resolve("verified");
     }
 
-    /** The recorded tree, when the record matches every field and the directory is the same one. */
-    Optional<VerifiedTree> read(PackageRef ref, String commit, String hash, Path tree) {
+    /**
+     * The recorded tree, when the record matches every field and the directory is the same one.
+     * Without {@code mirror} (the package has no mirror in this home), only a record of a tree
+     * imported from a cache directory is trusted.
+     */
+    Optional<VerifiedTree> read(PackageRef ref, String commit, String hash, Path tree, boolean mirror) {
         Path file = file(ref, commit, hash);
         String text;
         try {
@@ -60,7 +71,10 @@ final class TreeRecords {
             return Optional.empty();
         }
         String[] lines = text.substring(0, check).split("\n", -1);
-        if (lines.length != FIELDS.size() + 2 || !lines[0].equals(FORMAT) || !lines[lines.length - 1].isEmpty()) {
+        boolean imported = lines[0].equals(IMPORTED);
+        int size = FIELDS.size() + (imported ? 3 : 2);
+        if (lines.length != size || !(imported || lines[0].equals(FORMAT)) || !lines[lines.length - 1].isEmpty()
+                || (imported && !lines[lines.length - 2].equals(ORIGIN)) || !(mirror || imported)) {
             return Optional.empty();
         }
         String[] values = new String[FIELDS.size()];
@@ -90,11 +104,16 @@ final class TreeRecords {
      * that cannot be written only costs a hash on the next run, so failures are ignored.
      */
     void write(PackageRef ref, String commit, String hash, Path tree, byte[] manifest) {
+        write(ref, commit, hash, tree, manifest, false);
+    }
+
+    /** {@link #write(PackageRef, String, String, Path, byte[])}; {@code imported} marks a tree from a cache directory. */
+    void write(PackageRef ref, String commit, String hash, Path tree, byte[] manifest, boolean imported) {
         Optional<String[]> id = identity(tree);
         if (id.isEmpty()) {
             return;
         }
-        StringBuilder body = new StringBuilder(FORMAT).append('\n');
+        StringBuilder body = new StringBuilder(imported ? IMPORTED : FORMAT).append('\n');
         String[] values = {ref.path(), commit, hash, relative(tree), id.get()[0], id.get()[1],
                 Base64.getEncoder().encodeToString(manifest)};
         for (int i = 0; i < FIELDS.size(); i++) {
@@ -102,6 +121,9 @@ final class TreeRecords {
                 return;
             }
             body.append(FIELDS.get(i)).append(' ').append(values[i]).append('\n');
+        }
+        if (imported) {
+            body.append(ORIGIN).append('\n');
         }
         String text = body + "check " + sha256(body.toString()) + "\n";
         Path tmp = null;

@@ -6,7 +6,9 @@ writes one with `ingot fetch --export <dir>`, and a credentialless job checks it
 it into `.ingot/import/` with `ingot fetch --import <dir>` ([trusted export](trusted-export.md)).
 Both transports of
 [ADR-0008](adr/0008-private-libraries-vendor-and-export.md) use this one format, so the
-same code writes it and the same rules verify it.
+same code writes it and the same rules verify it. So do the source entries of a
+[cache directory](cache.md) (ING-33): each is a bundle of one package, `kind = "cache"`, whose
+`lock` is the digest of a lock of that package alone.
 
 A bundle is never trusted. The trust anchor is `ingot.lock`, which is reviewed in pull
 requests: every package of a bundle is checked against its lock entry (commit and SHA-256
@@ -64,7 +66,7 @@ files = [
 | Field | Meaning |
 | :-- | :-- |
 | `provenance-version` | Format version. This Ingot reads `1` and refuses anything else |
-| `kind` | `vendor` or `export`: the command that wrote the bundle |
+| `kind` | `vendor`, `export` or `cache`: the command that wrote the bundle (`cache` is one package of a [cache directory](cache.md)) |
 | `ingot` | The Ingot version that wrote it |
 | `created` | When it was written, an ISO-8601 instant in UTC |
 | `lock` | Digest of the `[[package]]` entries of the `ingot.lock` it was written for |

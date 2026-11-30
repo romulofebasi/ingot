@@ -228,7 +228,10 @@ renamed into place. A record is used only when all of these hold:
 2. Its checksum matches. A truncated or corrupted record is ignored, the tree is hashed
    again, and a fresh record replaces it.
 3. The mirror of the package and the tree directory both exist, and the directory is not a
-   link and has the recorded identity and modification time.
+   link and has the recorded identity and modification time. A tree written by
+   `ingot store import` from a [cache directory](cache.md) has no mirror; its record says so,
+   and only such a record is trusted without one. Every file of it was checked against
+   `ingot.lock` when it was imported.
 
 Anything else falls back to the full check: the tree is read from the mirror, hashed, and
 the directory on disk is hashed and compared, as before. A missing tree is written again.

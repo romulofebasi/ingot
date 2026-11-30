@@ -70,6 +70,11 @@ On self-hosted runners that run both pull-request and protected-branch jobs, pul
 code can write `~/.ingot` (verification records, import records, mirrors) and poison later
 jobs: give each kind of job its own `INGOT_HOME`, or use ephemeral runners.
 
+A [cache directory](cache.md) restored from a CI cache is untrusted for sources: `ingot store
+import` checks every file against `ingot.lock`. Compiled jars cannot be checked against the lock,
+so they are imported only with `--trust-outputs`, and only from a cache that trusted jobs alone
+write; see [the threat model below](#cache-directories).
+
 A vendored tree is in the repository, so a pull request can change it. It is verified
 against `ingot.lock` file by file on every build, and a changed, added or missing file, a
 symbolic link or a record for another lock fails the build
@@ -78,6 +83,29 @@ symbolic link or a record for another lock fails the build
 On macOS, Ingot refuses FAT and exFAT volumes for `INGOT_HOME` and for bundles: the OS writes
 an AppleDouble file `._<name>` beside every file there, and verification never skips a file it
 does not expect ([store.md](store.md#volumes-without-extended-attributes)).
+
+## Cache directories
+
+`ingot store export` and `ingot store import` carry source trees and compiled jars between
+machines ([cache.md](cache.md)). The cache directory is untrusted input; the importing checkout's
+`ingot.lock` is the anchor for sources, and the writer is the anchor for jars.
+
+| Threat | Defense |
+| :-- | :-- |
+| A cache file of a source tree is changed | Bundle verification names the file; nothing of that package is written |
+| A source file and its digest in the record are changed together | The digests no longer add up to the locked content hash |
+| A source entry of another package or version is stored under this one's name | The record must copy this checkout's lock entry, and its `lock` must be the digest of that entry alone |
+| A path that escapes the tree (`../`, absolute, backslash) | Refused when the record is parsed, and again when the file is written |
+| A symbolic link: the cache directory, an entry, a file, a jar | Refused before anything is read through it |
+| An unknown file or directory in the cache, or an entry not named by a hex SHA-256 | Refused |
+| A jar changed in transit | Its SHA-256 differs from the record; no output is imported |
+| An output stored under another key | The record must name its directory's key |
+| An output of another package, version, dependency set or recipe | Its key, computed again here from the lock and the verified sources, is not its name: ignored |
+| A forged POM or module metadata | Never copied: written from the locally computed output |
+| A jar compiled by an attacker, with a matching record, in a cache an untrusted job wrote | Outputs are read only with `--trust-outputs`; `--check-outputs` (default 1) compiles a random sample again and refuses every output on a difference; the CI example lets only pushes to `main` save, and GitHub never restores a pull request's cache in a run on `main` ([scopes](cache.md#github-actions-cache-scopes)) |
+| The same, sampled out by the check | Not defended: the trust in compiled outputs is the trust in the cache's writer. Raise `--check-outputs` or leave out `--trust-outputs` where the writer is not trusted |
+| A pull request reads private sources or jars from `main`'s cache | Not defended: pull requests, including those from forks, can restore the base branch's cache. Do not cache private dependencies in public repositories |
+| A cache switches a project to another transport | It cannot: it writes only `$INGOT_HOME`, and projects with `transport = "vendor"` or `"import"` take no sources from it |
 
 ## Reporting a vulnerability
 

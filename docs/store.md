@@ -248,6 +248,11 @@ same bytes (jars have sorted entries and a fixed time); the second rename fails 
 directory exists, and that process removes its copy and uses the first one. No lock is taken.
 Files are read-only.
 
+**Record.** Besides the key's inputs it names the JDK identity that entered the key
+(`compiler`, since ING-33), so `ingot store export` and `import` can compute an entry's key
+again from a lock ([cache directories](cache.md#outputs-trusted-only-from-a-trusted-writer)).
+Records written before have no `compiler`; their entries are used as before but not exported.
+
 **Integrity.** The record holds the SHA-256 of both jars. The Gradle plugin trusts an output
 that exists, as warm commands trust a tree's verification record; with
 `-Pingot.verify=true` it checks the jars, and an output that differs is removed with a
@@ -321,8 +326,23 @@ extracted again.
 
 ## CI caches
 
-A cache action that archives `$INGOT_HOME` with tar keeps hard links as links and turns
-clones into copies when it restores them, so a restored cache can be larger than the
-original on APFS. On ephemeral runners, where the disk of one job does not matter,
-`INGOT_STORE_LINK=copy` writes each file once and is the fastest choice. As before, CI that
-restores a cache runs `ingot fetch --verify` ([verify once](lockfile.md#verify-once)).
+Cache a [cache directory](cache.md), not `$INGOT_HOME`. `ingot store export` writes the locked
+source trees and their compiled outputs into one, and `ingot store import` checks every source file
+against `ingot.lock` before it writes it into this home's store and `src/`, and imports compiled
+outputs only with `--trust-outputs`, under keys it computes again. A restored `$INGOT_HOME`, by
+contrast, is trusted through its verification records, so CI that restores one must run
+`ingot fetch --verify` ([verify once](lockfile.md#verify-once)).
+
+If you do cache `$INGOT_HOME`: a cache action that archives it with tar keeps hard links as
+links and turns clones into copies when it restores them, so a restored cache can be larger than
+the original on APFS. On ephemeral runners, where the disk of one job does not matter,
+`INGOT_STORE_LINK=copy` writes each file once and is the fastest choice.
+
+### Imported trees
+
+A tree written by `ingot store import` is made from the store like any other tree, from bytes
+hashed as they are written, with files read-only and never executable (a cache entry carries no
+modes). Its verification record is marked as imported (`ingot.verified/2`, `origin cache`), and
+only such a record is trusted when the package has no mirror in `git/`: a tree written from git
+still needs its mirror ([verify once](lockfile.md#verify-once)). Prune treats imported trees and
+their outputs like any other.

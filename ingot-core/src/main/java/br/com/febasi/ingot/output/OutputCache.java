@@ -148,7 +148,7 @@ public final class OutputCache {
             out.put(p.path(), new Output(sha256(String.join("\n", key) + "\n"), p.path(), p.version(), p.commit(),
                     coordinate.substring(0, colon), coordinate.substring(colon + 1), release(p),
                     sources.get(p.path()).directory().toAbsolutePath().normalize(), dependencies, List.copyOf(closure), trees,
-                    List.copyOf(artifacts)));
+                    List.copyOf(artifacts), compiler));
         }
         return out;
     }

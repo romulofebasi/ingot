@@ -239,14 +239,89 @@ public final class GitSource implements PackageSource {
 
     /**
      * Answers from the verification record of the tree when the mirror and the tree directory
-     * are still there; see {@link TreeRecords} for what is compared.
+     * are still there, or when the tree was imported from a cache directory and has no mirror
+     * (ING-33); see {@link TreeRecords} for what is compared.
      */
     @Override
     public Optional<VerifiedTree> verifiedTree(PackageRef ref, String label, String commit, String hash) {
-        if (!trustRecords || !Files.isDirectory(mirror(ref))) {
+        if (!trustRecords) {
             return Optional.empty();
         }
-        return records.read(ref, commit, hash, treeDirectory(ref, label, commit));
+        return records.read(ref, commit, hash, treeDirectory(ref, label, commit), Files.isDirectory(mirror(ref)));
+    }
+
+    /**
+     * Writes a tree that a cache directory supplied ({@code ingot store import}, ING-33) into
+     * {@code src/} from the store, as {@link #materialize} writes one from a mirror, and records
+     * it. The bytes are hashed here and must add up to {@code hash}, the locked content hash; a
+     * tree already on disk is hashed and must match too. Files are written read-only and never
+     * executable: a cache entry, like a vendored tree, does not carry modes.
+     *
+     * @param files every file of the tree by its path relative to the tree, as the cache entry lists them
+     * @throws IngotException when the files do not add up to {@code hash}
+     */
+    @Override
+    public Optional<Materialized> install(PackageRef ref, String label, String commit, String hash, Map<String, byte[]> files) {
+        ContentHash h = new ContentHash();
+        Map<String, String> digests = new HashMap<>();
+        files.entrySet().stream()
+                .sorted((a, b) -> java.util.Arrays.compareUnsigned(a.getKey().getBytes(StandardCharsets.UTF_8),
+                        b.getKey().getBytes(StandardCharsets.UTF_8)))
+                .forEach(f -> {
+                    String digest = ContentHash.fileDigest(f.getValue());
+                    digests.put(f.getKey(), digest);
+                    h.addDigest(f.getKey(), digest);
+                });
+        if (!h.value().equals(hash)) {
+            throw new IngotException("the cached sources of " + ref.path() + " at commit " + abbreviate(commit)
+                    + " do not match " + hash + " (they add up to " + h.value() + ")");
+        }
+        Path dir = treeDirectory(ref, label, commit);
+        byte[] manifest = files.get(ManifestParser.FILE_NAME);
+        if (Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            String onDisk = ContentHash.ofDirectory(dir);
+            if (!onDisk.equals(hash)) {
+                throw new IngotException("the cached sources in " + dir + " do not match commit " + abbreviate(commit)
+                        + " of " + ref.path() + ". Delete that directory and run the command again.");
+            }
+        } else {
+            Path tmp = null;
+            try {
+                Files.createDirectories(dir.getParent());
+                tmp = Files.createTempDirectory(dir.getParent(), ".tmp-");
+                for (Map.Entry<String, byte[]> f : files.entrySet()) {
+                    Path target = tmp.resolve(f.getKey()).normalize();
+                    if (!target.startsWith(tmp) || target.equals(tmp) || f.getKey().indexOf('\\') >= 0) {
+                        throw new IngotException("the cached sources of " + ref.path() + " name the unsafe path " + f.getKey());
+                    }
+                    Files.createDirectories(target.getParent());
+                    store.place(f.getValue(), digests.get(f.getKey()), target, false);
+                }
+                try {
+                    Files.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(tmp, dir);
+                }
+                tmp = null;
+            } catch (IOException e) {
+                if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IngotException("cannot write sources to " + dir + ": " + e.getMessage(), e);
+                }
+                // Another process wrote the same tree first: check it like any tree on disk.
+                if (!ContentHash.ofDirectory(dir).equals(hash)) {
+                    throw new IngotException("the cached sources in " + dir + " do not match commit " + abbreviate(commit)
+                            + " of " + ref.path() + ". Delete that directory and run the command again.", e);
+                }
+            } finally {
+                if (tmp != null) {
+                    deleteQuietly(tmp);
+                }
+            }
+        }
+        if (manifest != null) {
+            records.write(ref, commit, hash, dir, manifest, true);
+        }
+        return Optional.of(new Materialized(dir, hash));
     }
 
     private Path treeDirectory(PackageRef ref, String label, String commit) {

@@ -215,7 +215,9 @@ operations per host at once; set `INGOT_JOBS` to change that, or to 1 to run seq
 result never depends on it ([parallel resolution](docs/architecture.md#parallel-resolution)).
 Source files are kept once per content in `$INGOT_HOME/store` and cloned into each tree where
 the file system can clone (APFS); `INGOT_STORE_LINK` chooses `clone`, `hardlink` or `copy`
-([the store](docs/store.md)).
+([the store](docs/store.md)). A clean CI machine can start from the sources and compiled
+packages of an earlier run with `ingot store import`, checked against `ingot.lock`
+([cache directories](docs/cache.md)).
 Warm commands never read a host just to look for updates. What online commands already read is
 kept in `$INGOT_HOME/freshness`, and at a terminal (never in CI) Ingot prints at most one line a
 day when it shows newer releases or a moved tag; `INGOT_NO_UPDATE_HINTS=1` turns it off. Nothing
@@ -264,6 +266,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [Trusted export](docs/trusted-export.md): private packages in credentialless pull-request CI, with a GitHub Actions example
 - [Bundles and `ingot.provenance`](docs/bundle.md): the format and its verification
 - [The store](docs/store.md): the content-addressed store, link modes and `ingot store prune`
+- [Cache directories](docs/cache.md): `ingot store export` and `import` for CI and team caches, with a GitHub Actions example
 - [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
 - [Maven core extension](docs/maven-extension.md): setup, coordinates, locked mode, IDE check
 - [IDE integration](docs/ide-integration.md)
