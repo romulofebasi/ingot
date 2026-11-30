@@ -352,6 +352,10 @@ Notes:
 
 ## Limits
 
+- On macOS, a cache directory and the home it is imported into must not be on FAT or exFAT,
+  where the OS writes an AppleDouble file `._<name>` beside every file; both commands refuse such
+  volumes before writing anything, as Ingot does for `INGOT_HOME` and bundles
+  ([store.md](store.md#volumes-without-extended-attributes)).
 - Imported trees have no executable bit: a cache entry, like a vendored tree, does not carry
   modes. The content hash does not cover modes, and compiling does not need them.
 - Outputs that need Maven artifacts to compile are imported but never chosen for the

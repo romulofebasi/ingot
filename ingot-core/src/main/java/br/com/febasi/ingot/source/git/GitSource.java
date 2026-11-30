@@ -262,6 +262,10 @@ public final class GitSource implements PackageSource {
      */
     @Override
     public Optional<Materialized> install(PackageRef ref, String label, String commit, String hash, Map<String, byte[]> files) {
+        if (!homeChecked) {
+            Volumes.requireNativeAttributes(home, "the Ingot home (INGOT_HOME)");
+            homeChecked = true;
+        }
         ContentHash h = new ContentHash();
         Map<String, String> digests = new HashMap<>();
         files.entrySet().stream()

@@ -165,6 +165,8 @@ public final class CacheTransport {
     public Imported importFrom(Path dir, boolean trustOutputs, int checks) {
         Lockfile lock = requireLock();
         Path root = open(dir);
+        // Trees and compiled outputs go into the home: refused where macOS would add AppleDouble files (ING-38).
+        Volumes.requireNativeAttributes(home(), "the Ingot home (INGOT_HOME)");
         workspace.register();
         int imported = 0;
         int present = 0;
@@ -235,6 +237,7 @@ public final class CacheTransport {
      */
     private Path prepare(Path dir) {
         Path abs = dir.toAbsolutePath().normalize();
+        Volumes.requireNativeAttributes(abs, "the cache directory");
         BasicFileAttributes a = attributes(abs);
         if (a != null && a.isSymbolicLink()) {
             throw new IngotException(abs + " is a symbolic link; a cache directory must be a real directory");
@@ -269,6 +272,7 @@ public final class CacheTransport {
      */
     private Path open(Path dir) {
         Path root = dir.toAbsolutePath().normalize();
+        Volumes.requireNativeAttributes(root, "the cache directory");
         BasicFileAttributes a = attributes(root);
         if (a == null) {
             throw new IngotException(root + " does not exist");
