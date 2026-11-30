@@ -8,7 +8,7 @@ description = "Maven core extension that adds Ingot git packages to the reactor 
 
 // The Maven version the extension compiles against. The functional tests run on every
 // version of `testedMaven`: the `test` task on the first, one extra task per other version.
-val mavenVersion = "3.9.16"
+val mavenVersion = "3.10.2"
 val testedMaven = listOf(mavenVersion, "4.0.0-rc-5")
 
 // ingot-core is copied into the extension jar, so the extension is one artifact without
