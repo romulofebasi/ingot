@@ -225,8 +225,9 @@ $INGOT_HOME (default ~/.ingot)
 Trees are extracted from the mirror into the content-addressed store
 ([ADR-0012](adr/0012-global-content-addressed-store.md), [store.md](store.md)): each file is
 written once under its SHA-256, the digest the content hash is built from, and the tree file
-is a copy-on-write clone of that entry on APFS. Elsewhere the tree holds a plain copy and no
-entry is kept, unless `INGOT_STORE_LINK` asks for clones or hard links. The store saves disk
+is a copy-on-write clone of that entry on APFS and a hard link to it on Linux file systems.
+Elsewhere the tree holds a plain copy and no entry is kept, unless `INGOT_STORE_LINK` asks for
+clones or hard links. The store saves disk
 across versions of a package (most files do not change between releases) and across
 packages; it does not make extraction faster. `ingot store prune` removes the trees and
 entries no lock on the machine references; the projects that use a home register themselves

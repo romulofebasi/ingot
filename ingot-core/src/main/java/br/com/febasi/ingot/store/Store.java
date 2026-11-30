@@ -72,7 +72,7 @@ public final class Store {
 
     /** The {@value Store#ENVIRONMENT} setting. */
     public enum Mode {
-        /** Clone where the JDK is known to clone (APFS), copy elsewhere. */
+        /** Clone on APFS, hard-link on Linux file systems, copy elsewhere. */
         AUTO,
         /** Clone, and copy if cloning fails; on a file system that cannot clone the JDK copies. */
         CLONE,
@@ -117,6 +117,12 @@ public final class Store {
 
     /** File system types on which {@code Files.copy} with {@code COPY_ATTRIBUTES} was measured to clone. */
     private static final Set<String> CLONING = Set.of("apfs");
+    /**
+     * Linux file system types that support hard links and on which {@code auto} hard-links (ING-39).
+     * Writing through a link is the exception there: tree files are read-only and binary mode serves
+     * IDEs sources jars, not trees (docs/store.md).
+     */
+    private static final Set<String> HARD_LINKING = Set.of("ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "overlay", "tmpfs");
 
     private final Path root;
     private final Mode mode;
@@ -151,7 +157,11 @@ public final class Store {
 
     /** The link {@link Mode#AUTO} prefers on a file system of type {@code fileSystemType}. */
     static Link autoLink(String fileSystemType) {
-        return CLONING.contains(fileSystemType.toLowerCase(Locale.ROOT)) ? Link.CLONE : Link.COPY;
+        String type = fileSystemType.toLowerCase(Locale.ROOT);
+        if (CLONING.contains(type)) {
+            return Link.CLONE;
+        }
+        return HARD_LINKING.contains(type) ? Link.HARDLINK : Link.COPY;
     }
 
     static Ops defaultOps() {

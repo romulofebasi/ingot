@@ -37,6 +37,10 @@ Amended 2026-11-30 (ING-32), with the design in [store.md](../store.md#compiled-
 - Outputs are a separate cache, `$INGOT_HOME/build/<key>/`, not entries of the content store: the unit of sharing is the whole output, and store entries would add a hash per jar and a full prune read for a gain only between byte-identical jars under different keys. They are written in `build/tmp` and renamed into place, like entries, and are read-only.
 - Rule 5 covers them: prune removes an output when a tree it was compiled from is no longer referenced by a lock, after the same grace period.
 
+Amended 2026-11-30 (ING-39), with the reasoning in [store.md](../store.md#hard-links):
+
+- `auto` hard-links on Linux file systems (ext2, ext3, ext4, XFS, Btrfs, ZFS, F2FS, overlay, tmpfs), where nothing can be cloned and a copy shares nothing. The ING-31 amendment kept hard links opt-in everywhere; that took the rule from the exception. A write through a link needs a tool that makes a read-only file writable or a process running as root, binary mode (the Gradle default since ING-32) shows IDEs sources jars instead of store trees, and pnpm has hard-linked by default since 2017 with rare damage. APFS keeps clones; other file systems keep copies. `INGOT_STORE_LINK=copy` remains for setups where the exception is likely.
+
 ## Consequences
 
 ### Positive
@@ -51,7 +55,7 @@ Amended 2026-11-30 (ING-32), with the design in [store.md](../store.md#compiled-
 ### Risks
 
 - Interrupted writes leave partial entries. Mitigation: write to a temporary name and rename atomically.
-- A tree that was hard-linked before a tool wrote through it changes with the entry until `--verify` runs. Mitigation (amendment): hard links are opt-in, and reused entries are checked before they are linked again.
+- A tree that was hard-linked before a tool wrote through it changes with the entry until `--verify` runs. Mitigation (amendments): hard links only where nothing can be cloned (ING-39), read-only files, reused entries checked before they are linked again, and `--verify`.
 
 ## Alternatives Considered
 

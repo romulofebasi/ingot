@@ -359,11 +359,14 @@ class StoreTest {
     }
 
     @Test
-    void autoClonesOnlyWhereTheJdkIsKnownToClone() {
+    void autoClonesOnApfsHardLinksOnLinuxFileSystemsAndCopiesElsewhere() {
         assertEquals(Store.Link.CLONE, Store.autoLink("apfs"));
-        assertEquals(Store.Link.COPY, Store.autoLink("ext4"));
-        assertEquals(Store.Link.COPY, Store.autoLink("overlay"));
-        assertEquals(Store.Link.COPY, Store.autoLink("NTFS"));
+        for (String linux : new String[] {"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "overlay", "tmpfs", "EXT4"}) {
+            assertEquals(Store.Link.HARDLINK, Store.autoLink(linux), linux);
+        }
+        for (String other : new String[] {"NTFS", "msdos", "vfat", "exfat", "hfs", "nfs", "smbfs", "fuse", ""}) {
+            assertEquals(Store.Link.COPY, Store.autoLink(other), other);
+        }
     }
 
     @Test
