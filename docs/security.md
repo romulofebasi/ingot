@@ -53,6 +53,30 @@ flowchart LR
 - **Authenticity of the first resolution.** The first `ingot lock` trusts whatever the
   host serves. Signed tags and release signatures are planned for v1.0.0.
 
+## Maven artifacts in standalone mode
+
+In standalone mode `ingot-maven-resolver` downloads `maven:` artifacts itself
+([maven-artifacts.md](maven-artifacts.md)). Bridges leave this to Gradle or Maven.
+
+- **Pinned bytes.** `ingot.lock` records the SHA-256 of every artifact, computed by Ingot. A
+  locked version whose file differs, from the repository or from the local cache, fails the
+  build and the file is deleted; the repository's SHA-1 only protects the transfer.
+- **Checksums fail closed.** A checksum mismatch or a missing checksum fails the download.
+- **The root chooses repositories.** Only `[maven-repositories]` of the root manifest and Maven
+  Central are used. Repositories of dependency manifests and `<repositories>` in POMs are
+  ignored, so a dependency cannot redirect resolution. A coordinate published in a second
+  repository with other bytes fails against the lock.
+- **HTTPS.** Plain `http` needs `allow-http = true` per repository, and credentials go over
+  `http` only to a loopback address.
+- **Credentials.** Read from `INGOT_MAVEN_<ID>_USERNAME` and `_PASSWORD` or from
+  `$INGOT_HOME/maven/credentials.toml`, which must be private to its owner. Never from or into
+  the manifest, the lock, a URL, a process argument or a message. `~/.m2/settings.xml` is not read.
+- **No snapshots, no system scope.** Neither can be pinned, so both are refused.
+- **Not covered.** The first resolution trusts the repository, as the first `ingot lock` trusts
+  a git host. Anyone who can write `$INGOT_HOME/maven` can change a jar and its verification
+  record together until `verify` hashes every file again; CI that restores the home from a cache
+  should resolve with `verify`.
+
 ## CI and private repositories
 
 A credential in a workflow that a pull request can modify can be read by that pull

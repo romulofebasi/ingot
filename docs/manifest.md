@@ -173,6 +173,12 @@ name = "web-lib"
 - Ingot 0.6 and earlier reject `kind` and `optional`; a package that uses them needs consumers
   on Ingot 0.7 or newer.
 
+In standalone mode there is no host tool: `ingot-maven-resolver` resolves the coordinates with
+Maven's semantics from the repositories of [`[maven-repositories]`](#maven-repositories) and pins
+each artifact in `ingot.lock`. There the version must be exact (no range, no snapshot), and the
+highest version any manifest of the build list requests wins
+([Maven artifacts in standalone mode](maven-artifacts.md)).
+
 ### Forks and `provides`
 
 When a package selected in the build list lists a coordinate in `provides`, every
@@ -190,6 +196,39 @@ A `maven:` dependency on a provided coordinate keeps its [kind](#dependency-kind
 edge to the providing package with that kind. When the same manifest also requires that
 package by its path, the two kinds must be equal, or one must be `compile`, which wins;
 otherwise resolution fails and names both.
+
+In standalone mode the provided artifact is also excluded from every transitive Maven dependency,
+so it is never downloaded ([Maven artifacts](maven-artifacts.md#provides)).
+
+## `[maven-repositories]`
+
+Maven repositories for the [standalone resolution](maven-artifacts.md) of `maven:` dependencies.
+Bridges ignore them: Gradle and Maven use their own repositories.
+
+```toml
+[package]
+name = "billing"
+
+[dependencies]
+"maven:com.acme:ledger" = "3.1.0"
+
+[maven-repositories]
+central = "https://nexus.example.com/repository/maven-central/"
+corp = "https://maven.example.com/releases"
+local-dev = { url = "http://127.0.0.1:8081/releases", allow-http = true }
+```
+
+| Form | Meaning |
+| :-- | :-- |
+| `id = "https://..."` | A repository in the `maven2` layout, tried after Maven Central in declaration order. |
+| `id = { url = "http://...", allow-http = true }` | Accepts plain `http` for this repository. Credentials still go over `http` only to a loopback address. |
+| `central = "..."` | Replaces Maven Central's URL, for a mirror or a proxy. |
+
+The id is letters, digits, `.`, `_` and `-`; it names the repository's
+[credentials](maven-artifacts.md#credentials), which never go in the manifest. A URL with
+credentials, a query or a fragment, or a scheme other than `https` (or `http` with
+`allow-http`), is an error. Only the root manifest's table is used: a dependency cannot add a
+repository to your build.
 
 ## `[workspace]`
 

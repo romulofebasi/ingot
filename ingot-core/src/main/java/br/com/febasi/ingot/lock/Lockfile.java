@@ -28,11 +28,15 @@ import java.util.Set;
  *
  * @param inputs the {@link #inputs(Manifest, List) inputs digest} this lock was written for,
  *     or empty for a lock written by Ingot 0.2.0 or edited by hand without one
+ * @param maven the Maven section written by ingot-maven-resolver for standalone mode (ING-34),
+ *     {@link MavenLock#EMPTY} when there is none. The core keeps it as it is when it rewrites
+ *     the git entries; it is part of neither the inputs digest nor {@link #digest()}.
  */
-public record Lockfile(List<LockEntry> entries, String inputs) {
+public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven) {
     public static final String FILE_NAME = "ingot.lock";
     public static final int FORMAT = 1;
     private static final Set<String> KEYS = Set.of("path", "version", "source", "subdir", "tag", "commit", "hash", "dependencies");
+    private static final Set<String> MAVEN_KEYS = Set.of("artifact", "version", "scope", "hash", "dependencies");
     /** Names what the inputs digest covers; change it whenever resolution reads something new. */
     private static final String INPUTS_DOMAIN = "ingot.lock inputs 1\n";
     /** Names what {@link #digest()} covers. */
@@ -43,6 +47,12 @@ public record Lockfile(List<LockEntry> entries, String inputs) {
         sorted.sort(Comparator.comparing(LockEntry::path));
         entries = List.copyOf(sorted);
         inputs = inputs == null ? "" : inputs;
+        maven = maven == null ? MavenLock.EMPTY : maven;
+    }
+
+    /** A lock without a Maven section. */
+    public Lockfile(List<LockEntry> entries, String inputs) {
+        this(entries, inputs, MavenLock.EMPTY);
     }
 
     /** A lock without an inputs digest. */
@@ -101,7 +111,12 @@ public record Lockfile(List<LockEntry> entries, String inputs) {
 
     /** This lock with its inputs digest recomputed for {@code root}. */
     public Lockfile withInputs(Manifest root) {
-        return new Lockfile(entries, inputs(root, entries));
+        return new Lockfile(entries, inputs(root, entries), maven);
+    }
+
+    /** This lock with {@code section} as its Maven section. */
+    public Lockfile withMaven(MavenLock section) {
+        return new Lockfile(entries, inputs, section);
     }
 
     public Optional<LockEntry> find(String path) {
@@ -115,7 +130,18 @@ public record Lockfile(List<LockEntry> entries, String inputs) {
         if (!inputs.isEmpty()) {
             field(sb, "inputs", inputs);
         }
+        if (!maven.inputs().isEmpty()) {
+            field(sb, "maven-inputs", maven.inputs());
+        }
         sb.append(packages(entries));
+        for (MavenLockEntry m : maven.artifacts()) {
+            sb.append("\n[[maven]]\n");
+            field(sb, "artifact", m.artifact());
+            field(sb, "version", m.version());
+            field(sb, "scope", m.scope());
+            field(sb, "hash", m.hash());
+            list(sb, "dependencies", m.dependencies());
+        }
         return sb.toString();
     }
 
@@ -134,13 +160,17 @@ public record Lockfile(List<LockEntry> entries, String inputs) {
             field(sb, "tag", e.tag());
             field(sb, "commit", e.commit());
             field(sb, "hash", e.hash());
-            sb.append("dependencies = [");
-            for (int i = 0; i < e.dependencies().size(); i++) {
-                sb.append(i == 0 ? "" : ", ").append(quote(e.dependencies().get(i)));
-            }
-            sb.append("]\n");
+            list(sb, "dependencies", e.dependencies());
         }
         return sb.toString();
+    }
+
+    private static void list(StringBuilder sb, String key, List<String> values) {
+        sb.append(key).append(" = [");
+        for (int i = 0; i < values.size(); i++) {
+            sb.append(i == 0 ? "" : ", ").append(quote(values.get(i)));
+        }
+        sb.append("]\n");
     }
 
     private static void field(StringBuilder sb, String key, String value) {
@@ -203,28 +233,22 @@ public record Lockfile(List<LockEntry> entries, String inputs) {
         } else if (packages != null) {
             throw new TomlException(root.entry("package").keyPosition(), "package must be written as [[package]] tables");
         }
-        return new Lockfile(entries, inputs);
+        List<MavenLockEntry> maven = new ArrayList<>();
+        Object artifacts = root.get("maven");
+        if (artifacts instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof TomlTable t) {
+                    maven.add(mavenEntry(t));
+                }
+            }
+        } else if (artifacts != null) {
+            throw new TomlException(root.entry("maven").keyPosition(), "maven must be written as [[maven]] tables");
+        }
+        return new Lockfile(entries, inputs, new MavenLock(optional(root, "maven-inputs"), maven));
     }
 
     private static LockEntry entry(TomlTable t) {
-        for (String k : t.keys()) {
-            if (!KEYS.contains(k)) {
-                throw new TomlException(t.entry(k).keyPosition(), "unknown key \"" + k + "\" in [[package]]");
-            }
-        }
-        List<String> deps = new ArrayList<>();
-        TomlTable.Entry d = t.entry("dependencies");
-        if (d != null) {
-            if (!(d.value() instanceof List<?> list)) {
-                throw new TomlException(d.valuePosition(), "dependencies must be an array of strings");
-            }
-            for (Object o : list) {
-                if (!(o instanceof String s)) {
-                    throw new TomlException(d.valuePosition(), "dependencies must be an array of strings");
-                }
-                deps.add(s);
-            }
-        }
+        keys(t, KEYS, "package");
         String subdir = optional(t, "subdir");
         if (!subdir.isEmpty()) {
             String problem = PackagePath.subdirectoryProblem(subdir);
@@ -232,14 +256,46 @@ public record Lockfile(List<LockEntry> entries, String inputs) {
                 throw new TomlException(t.entry("subdir").valuePosition(), "subdir: " + problem);
             }
         }
-        return new LockEntry(required(t, "path"), required(t, "version"), required(t, "source"), subdir, optional(t, "tag"),
-                required(t, "commit"), required(t, "hash"), deps);
+        return new LockEntry(required(t, "path", "package"), required(t, "version", "package"), required(t, "source", "package"),
+                subdir, optional(t, "tag"), required(t, "commit", "package"), required(t, "hash", "package"),
+                strings(t, "dependencies"));
     }
 
-    private static String required(TomlTable t, String key) {
+    private static MavenLockEntry mavenEntry(TomlTable t) {
+        keys(t, MAVEN_KEYS, "maven");
+        return new MavenLockEntry(required(t, "artifact", "maven"), required(t, "version", "maven"), required(t, "scope", "maven"),
+                required(t, "hash", "maven"), strings(t, "dependencies"));
+    }
+
+    private static void keys(TomlTable t, Set<String> allowed, String table) {
+        for (String k : t.keys()) {
+            if (!allowed.contains(k)) {
+                throw new TomlException(t.entry(k).keyPosition(), "unknown key \"" + k + "\" in [[" + table + "]]");
+            }
+        }
+    }
+
+    private static List<String> strings(TomlTable t, String key) {
+        List<String> out = new ArrayList<>();
+        TomlTable.Entry d = t.entry(key);
+        if (d != null) {
+            if (!(d.value() instanceof List<?> list)) {
+                throw new TomlException(d.valuePosition(), key + " must be an array of strings");
+            }
+            for (Object o : list) {
+                if (!(o instanceof String s)) {
+                    throw new TomlException(d.valuePosition(), key + " must be an array of strings");
+                }
+                out.add(s);
+            }
+        }
+        return out;
+    }
+
+    private static String required(TomlTable t, String key, String table) {
         String v = optional(t, key);
         if (v.isEmpty()) {
-            throw new TomlException(t.position(), "[[package]] is missing " + key);
+            throw new TomlException(t.position(), "[[" + table + "]] is missing " + key);
         }
         return v;
     }

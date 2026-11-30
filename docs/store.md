@@ -317,6 +317,11 @@ Limits:
   them: after a JDK upgrade the outputs of the old JDK stay until their package versions are
   no longer locked. Delete `$INGOT_HOME/build` to drop them all; the next build compiles what
   it needs. An output removed while a build reads its jar is compiled again by the next build.
+- Maven artifacts of standalone mode (`$INGOT_HOME/maven/`, ING-34) are not store entries and
+  prune does not touch them yet ([maven-artifacts.md](maven-artifacts.md#the-local-repository),
+  ADR-0012 amended by ING-34). Each `[[maven]]` entry of a lock names exactly one file there, so
+  a prune by lock reference can follow; until then, delete `$INGOT_HOME/maven/repository` while
+  no build runs, and the next resolution downloads and checks what the locks need.
 
 ## Upgrading from Ingot 0.2
 

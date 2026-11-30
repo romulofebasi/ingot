@@ -9,17 +9,26 @@ import java.util.Optional;
  *
  * @param source where it was read from, for messages (a file path or {@code path@version})
  * @param workspace the {@code [workspace]} table, or {@code null} when there is none
+ * @param mavenRepositories {@code [maven-repositories]} in declaration order; only the root
+ *     manifest's are used, by the standalone Maven resolution (ING-34)
  */
 public record Manifest(String source, PackageInfo pkg, List<Dependency> dependencies, List<Dependency> devDependencies,
-        WorkspaceInfo workspace) {
+        WorkspaceInfo workspace, List<MavenRepository> mavenRepositories) {
     public Manifest {
         dependencies = List.copyOf(dependencies);
         devDependencies = List.copyOf(devDependencies);
+        mavenRepositories = mavenRepositories == null ? List.of() : List.copyOf(mavenRepositories);
     }
 
-    /** A manifest without a {@code [workspace]} table. */
+    /** A manifest without {@code [maven-repositories]}. */
+    public Manifest(String source, PackageInfo pkg, List<Dependency> dependencies, List<Dependency> devDependencies,
+            WorkspaceInfo workspace) {
+        this(source, pkg, dependencies, devDependencies, workspace, List.of());
+    }
+
+    /** A manifest without a {@code [workspace]} table or {@code [maven-repositories]}. */
     public Manifest(String source, PackageInfo pkg, List<Dependency> dependencies, List<Dependency> devDependencies) {
-        this(source, pkg, dependencies, devDependencies, null);
+        this(source, pkg, dependencies, devDependencies, null, List.of());
     }
 
     /** The {@code [workspace]} table, when this manifest has one. */

@@ -97,6 +97,11 @@ class ManifestSchemaTest {
                         "github.com/acme/other/libs/money" = { version = "1.2.0", path = "libs/money" }
                         "github.com/acme/other/app" = { tag = "app/v0.3.0-rc.1", path = "app", git = "git@github.com:acme/other.git" }
                         "github.com/acme/other/x" = { rev = "%s", path = "x" }
+
+                        [maven-repositories]
+                        central = "https://nexus.example.com/repository/maven-central/"
+                        corp = { url = "http://127.0.0.1:8081/releases", allow-http = true }
+                        plain = { url = "https://maven.example.com/releases" }
                         """.formatted(COMMIT_64)));
     }
 
@@ -163,7 +168,13 @@ class ManifestSchemaTest {
             optional runtime  | [package]\\nname = "x"\\n[dependencies]\\n"maven:a:b" = { version = "1", kind = "runtime-only", optional = true } | /dependencies/maven:a:b/optional
             kind in dev       | [package]\\nname = "x"\\n[dev-dependencies]\\n"maven:a:b" = { version = "1", kind = "runtime-only" } | /dev-dependencies/maven:a:b/kind
             optional in dev   | [package]\\nname = "x"\\n[dev-dependencies]\\n"github.com/a/b" = { version = "1.0.0", optional = false } | /dev-dependencies/github.com~1a~1b/optional
-
+            http repository   | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = "http://maven.example.com/" | /maven-repositories/corp
+            repository user   | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = "https://ci:secret@maven.example.com/" | /maven-repositories/corp
+            repository query  | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = "https://maven.example.com/r?token=1" | /maven-repositories/corp
+            repository id     | [package]\\nname = "x"\\n[maven-repositories]\\n"a b" = "https://maven.example.com/" | /maven-repositories/a b
+            repository key    | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { url = "https://m.example.com/", user = "x" } | /maven-repositories/corp/user
+            repository no url | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { allow-http = true } | /maven-repositories/corp
+            http not allowed  | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { url = "http://m.example.com/", allow-http = false } | /maven-repositories/corp/url
             """)
     void manifestsTheParserRejectsFailAtTheOffendingValue(String name, String input, String pointer) {
         String toml = input.replace("\\n", "\n");
