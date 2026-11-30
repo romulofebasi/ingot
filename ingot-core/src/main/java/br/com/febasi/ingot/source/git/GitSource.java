@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.source.git;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.Volumes;
 import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.hash.ContentHash;
 import br.com.febasi.ingot.manifest.Manifest;
@@ -83,6 +84,8 @@ public final class GitSource implements PackageSource {
     private final TreeRecords records;
     private final FreshnessRecords freshness;
     private final Store store;
+    /** Whether {@link #home} was checked for a volume that adds AppleDouble files (ING-38). */
+    private volatile boolean homeChecked;
 
     /** A source whose store link comes from {@code INGOT_STORE_LINK} in the process environment. */
     public GitSource(Path home, GitRunner git, Consumer<String> warnings) {
@@ -396,6 +399,10 @@ public final class GitSource implements PackageSource {
 
     @Override
     public Materialized materialize(PackageRef ref, String label, String commit) {
+        if (!homeChecked) {
+            Volumes.requireNativeAttributes(home, "the Ingot home (INGOT_HOME)");
+            homeChecked = true;
+        }
         Path mirror = mirrorWith(ref, commit);
         Path dir = treeDirectory(ref, label, commit);
         Tree tree = readTree(mirror, commit);

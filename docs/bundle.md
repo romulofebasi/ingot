@@ -100,6 +100,13 @@ with a message that names the file:
    error. Files are opened without following links.
 6. Outside the package directories only `ingot.provenance` and `.gitattributes` exist.
 
+On macOS, a bundle on a FAT or exFAT volume is refused before step 1, and so is a target
+that `ingot vendor`, `ingot fetch --export` or `--import` would write there: macOS adds an
+AppleDouble file `._<name>` beside every file and directory on such a volume, and step 5 or 6
+could only refuse them one by one or learn to skip them. Skipping them was rejected: the
+content after an AppleDouble header is free, and builds read what lies in the package
+directories ([store.md](store.md#volumes-without-extended-attributes)).
+
 Steps 1 to 4 read only the record and the lock; step 5 reads every file. A command that
 builds from a bundle runs all of them each time it starts: a bundle has no verification
 record, unlike the trees in `~/.ingot` ([verify once](lockfile.md#verify-once)): a
@@ -125,6 +132,7 @@ packages do not need links.
 | A pull request commits a bundle directory to switch a git project to it | A bundle is used only when the manifest opts in (`transport = "vendor"` or `transport = "import"`); otherwise its presence is an error. An `.ingot/import` is used only with this machine's import record in `INGOT_HOME`, which a commit cannot provide ([trusted-export.md](trusted-export.md#why-an-import-record)) |
 | `vendor`, `.ingot` or another directory on the way is a symbolic link out of the project | Refused before anything is read, written, moved or deleted; temporary trees live in `.ingot/tmp`, never next to the target |
 | A file added to a package directory or to the bundle root | Step 5 or 6: unexpected file |
+| A `._<name>` file added beside a listed file, shaped like the AppleDouble file macOS writes on FAT | Step 5 or 6: unexpected file, as any other; such files are never skipped. On macOS, FAT and exFAT volumes, where the OS writes them itself, are refused up front ([store.md](store.md#volumes-without-extended-attributes)) |
 | A path in the record that escapes the tree (`../`, absolute) | Step 2 |
 | A symbolic link that points outside the tree, or a package directory replaced by a link | Steps 1 and 5 |
 | Line-ending conversion by git | `.gitattributes`; any converted file still fails step 5 |

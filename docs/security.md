@@ -75,6 +75,10 @@ against `ingot.lock` file by file on every build, and a changed, added or missin
 symbolic link or a record for another lock fails the build
 ([bundle threat model](bundle.md#threat-model)).
 
+On macOS, Ingot refuses FAT and exFAT volumes for `INGOT_HOME` and for bundles: the OS writes
+an AppleDouble file `._<name>` beside every file there, and verification never skips a file it
+does not expect ([store.md](store.md#volumes-without-extended-attributes)).
+
 ## Reporting a vulnerability
 
 While the repository is private, report issues directly to the maintainer. A public

@@ -155,6 +155,47 @@ store: they are written file by file as regular files with a link count of one, 
 check of [bundle.md](bundle.md) applies to them unchanged. A tree copied out of the cache into
 a bundle is read and written, never linked.
 
+## Volumes without extended attributes
+
+On FAT and exFAT, macOS keeps the extended attributes of a file in a second file, an
+AppleDouble file named `._<name>`, next to it. Every file a process writes gets one
+(`com.apple.provenance`), and so does every directory, so a tree written there holds a
+`._<name>` beside each of its entries (ING-38). Ingot refuses such a volume on macOS for
+`$INGOT_HOME` (before it writes or hashes a tree), for a vendored tree, for an imported bundle
+and its source, and for an export target, with a message that names the directory and the
+volume type:
+
+```console
+$ INGOT_HOME=/Volumes/STICK/ingot ingot lock
+error: the Ingot home (INGOT_HOME) /Volumes/STICK/ingot is on a volume of type msdos, where
+macOS keeps the extended attributes of every file in an AppleDouble file (._<name>) next to it. ...
+```
+
+Ignoring the files instead was considered and rejected:
+
+- **Verification would have a blind spot.** An AppleDouble file is recognizable only by its
+  name and its first bytes (`00 05 16 07`); everything after the header is free. A rule that
+  skips `._X` beside a listed `X` lets anyone who can write the tree (a pull request that
+  edits `vendor/ingot`, a process that writes `$INGOT_HOME`) add such a file unnoticed.
+- **Builds would read the skipped files.** Ingot does not decide what a build reads. A tool
+  that copies a resources directory whole puts a `._` file, and the free bytes after its
+  header, into the jar; a tool that compiles `**/*.java` hands `._Money.java` to `javac`,
+  which rejects the header bytes and fails the build. Some tools exclude `._*` by default,
+  others do not, and Ingot cannot guarantee it for every consumer (Gradle, Maven, the IDEs,
+  tools that read `ingot.model/1`).
+- **The volume loses more than that.** FAT stores no modes and no symbolic links and folds
+  case, so a tree there differs from its commit in other ways too.
+
+The check reads the type of the file system once per command (`FileStore.type()`, one
+`statfs`) and only on macOS. Linux and Windows do not write AppleDouble files, so FAT there is
+not refused. Network file systems mounted on macOS can also keep attributes as `._` files
+(an SMB share without named streams, NFS, WebDAV); they are not refused by type, and
+verification fails on the first `._` file it finds, naming it.
+
+Workarounds: keep `$INGOT_HOME` and projects on APFS (or another file system with native
+extended attributes). To carry an exported bundle on a FAT stick, archive it (`tar` or `zip`)
+on APFS, copy the archive, and extract it on APFS before `ingot fetch --import`.
+
 ## Concurrency
 
 Several processes and threads can write the same entry at once without a lock:

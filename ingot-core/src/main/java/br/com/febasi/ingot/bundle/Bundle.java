@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.bundle;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.Volumes;
 import br.com.febasi.ingot.hash.ContentHash;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
@@ -86,6 +87,7 @@ public final class Bundle {
         if (!a.isDirectory()) {
             throw new IngotException(label + " is not a directory");
         }
+        Volumes.requireNativeAttributes(dir, "");
         Path file = dir.resolve(Provenance.FILE_NAME);
         BasicFileAttributes fa = attributes(file, label);
         if (fa == null || !fa.isRegularFile()) {
@@ -314,6 +316,7 @@ public final class Bundle {
     public static Bundle write(Path target, Path scratch, String label, String kind, String tool, Lockfile lock,
             Map<String, Path> trees) {
         Path dest = target.toAbsolutePath().normalize();
+        Volumes.requireNativeAttributes(dest, "");
         Path tmp = temporary(scratch);
         try {
             List<Provenance.Entry> entries = new ArrayList<>();
@@ -353,6 +356,7 @@ public final class Bundle {
      */
     public Bundle copyTo(Path target, Path scratch, String targetLabel, Lockfile lock) {
         Path dest = target.toAbsolutePath().normalize();
+        Volumes.requireNativeAttributes(dest, "");
         Path tmp = temporary(scratch);
         try {
             for (Provenance.Entry e : provenance.packages()) {
