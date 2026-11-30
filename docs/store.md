@@ -3,8 +3,9 @@
 Ingot keeps every file of a cached source tree once, under the SHA-256 of its content, and
 builds trees from those entries ([ADR-0012](adr/0012-global-content-addressed-store.md),
 ING-31). This page describes the layout, how a tree is made from the store on each file
-system, what is guaranteed when several processes share one `$INGOT_HOME`, and
-`ingot store status` and `ingot store prune`.
+system, what is guaranteed when several processes share one `$INGOT_HOME`, the cache of
+[compiled outputs](#compiled-outputs) of binary mode (ING-32), and `ingot store status`
+and `ingot store prune`.
 
 ## What the store is for
 
@@ -38,6 +39,9 @@ $INGOT_HOME
 │   └── tmp/                          entries being written
 ├── src/<path>@<version>-<commit>/    source trees, each file a clone, hard link or copy
 ├── verified/<key>                    verification records of the trees
+├── build/
+│   ├── <key>/                        one compiled package (binary mode, ING-32)
+│   └── tmp/                          outputs being written
 └── projects/<key>                    projects that use this home, for prune
 ```
 
@@ -154,6 +158,49 @@ Several processes and threads can write the same entry at once without a lock:
 - Clones and copies are independent of the entry once made; a hard link keeps its inode when
   the entry is renamed over or deleted. Deleting an entry therefore never changes a tree.
 
+## Compiled outputs
+
+Binary mode of the Gradle plugin ([gradle-plugin.md](gradle-plugin.md#binary-mode),
+ADR-0012 rule 3) compiles each package once per machine into `$INGOT_HOME/build/<key>/`,
+where `<key>` is the hex SHA-256 of everything the class files depend on: the compile
+recipe's version, the JDK that compiles, the options and `--release`, and the path, version,
+commit and content hash of the package and of every package it compiles against, plus the
+Maven artifacts of that closure. An entry holds:
+
+```
+build/<key>/
+├── ingot-output                      record: the key's inputs, the trees it was compiled from, jar digests
+└── repo/<group as path>/<name>/<version>/
+    ├── <name>-<version>.jar
+    ├── <name>-<version>-sources.jar
+    ├── <name>-<version>.pom
+    └── <name>-<version>.module       Gradle module metadata
+```
+
+**Not in the content store.** Outputs are a separate cache, not entries under `sha256/`:
+
+- The unit of sharing is the whole output, across projects, and the key already names it.
+  Store entries would only add sharing between two outputs whose jars are byte for byte the
+  same under different keys, which happens (a JDK patch release, a dependency release that
+  changes no class), but those keys belong to different lock states and the older one is
+  pruned with its trees.
+- Placing a jar from the store costs a hash and, where clones are not available (`auto` on
+  ext4), a full second copy kept nowhere else, so the store's rules would keep no entry there
+  anyway.
+- Prune would have to read every jar of every output to know which entries are live, as it
+  reads trees today; an output's record names its trees instead.
+
+**Writes.** An output is written in `build/tmp/` and renamed to `build/<key>` in one step, so
+an output that exists is complete. Two processes that compile one key at once both write the
+same bytes (jars have sorted entries and a fixed time); the second rename fails because the
+directory exists, and that process removes its copy and uses the first one. No lock is taken.
+Files are read-only.
+
+**Integrity.** The record holds the SHA-256 of both jars. The Gradle plugin trusts an output
+that exists, as warm commands trust a tree's verification record; with
+`-Pingot.verify=true` it checks the jars, and an output that differs is removed with a
+warning and compiled again.
+
 ## `ingot store status`
 
 ```console
@@ -162,6 +209,7 @@ store     /Users/me/.ingot/store
 link      clone (INGOT_STORE_LINK=auto)
 entries   1203 files, 1.1 MiB
 trees     10 in src/, 7.9 MiB (logical: clones and hard links share data with the store)
+outputs   14 compiled packages in /Users/me/.ingot/build, 2.3 MiB
 projects  3 registered
 ```
 
@@ -180,6 +228,10 @@ the project is already recorded. Prune then:
    deleted, since what it references is unknown.
 2. Removes every tree in `src/` that no lock references, with its verification record.
 3. Removes every entry that no remaining tree holds, and temporary files.
+4. Removes every compiled output whose record names a tree that no lock references: the
+   package itself or any package it was compiled against. An output compiled against
+   `decimal-java 0.9.0` goes when no lock selects that version any more, even if `money-java`
+   is still used with another `decimal-java`.
 
 Mirrors in `git/` are never removed, so a pruned tree that is needed again is extracted from
 its mirror without the network.
@@ -202,6 +254,10 @@ Limits:
   command extracts them again.
 - Branches of one checkout share one lock file: the trees of the branch not checked out are
   removed and come back from the mirrors on the next command there.
+- Compiled outputs are kept as long as their trees are referenced, whatever JDK compiled
+  them: after a JDK upgrade the outputs of the old JDK stay until their package versions are
+  no longer locked. Delete `$INGOT_HOME/build` to drop them all; the next build compiles what
+  it needs. An output removed while a build reads its jar is compiled again by the next build.
 
 ## Upgrading from Ingot 0.2
 

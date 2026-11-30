@@ -63,7 +63,7 @@ class StoreCommandTest {
         assertEquals(0, run("clone", "lock").code());
         Run r = run("clone", "store", "prune");
         assertEquals(0, r.code(), r.err());
-        assertEquals("removed 0 trees (0 B), 0 store entries (0 B), 0 verification records, 0 temporary files and 0 stale"
+        assertEquals("removed 0 trees (0 B), 0 store entries (0 B), 0 compiled packages (0 B), 0 verification records, 0 temporary files and 0 stale"
                 + " project registrations\n", r.out());
         assertTrue(run("clone", "store", "status").out().contains("entries   2 files"));
         assertEquals(0, run("clone", "lock", "--locked").code());

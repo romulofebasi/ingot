@@ -62,7 +62,8 @@ public final class Main {
               store status
                          Show the content-addressed store and the cached source trees
               store prune
-                         Remove trees and store entries no lock on this machine uses
+                         Remove trees, store entries and compiled packages no lock on
+                         this machine uses
 
             Options:
               -C <dir>       Run as if started in <dir>
@@ -209,12 +210,16 @@ public final class Main {
                         + bytes(s.usage().bytes()) + (s.usage().temporary() > 0 ? ", " + s.usage().temporary() + " temporary" : ""));
                 out.println("trees     " + s.trees() + " in " + GitSource.SOURCES + "/, " + bytes(s.treeBytes())
                         + " (logical: clones and hard links share data with the store)");
+                out.println("outputs   " + s.outputs().entries() + " compiled " + plural(s.outputs().entries(), "package") + " in "
+                        + s.outputRoot() + ", " + bytes(s.outputs().bytes())
+                        + (s.outputs().temporary() > 0 ? ", " + s.outputs().temporary() + " temporary" : ""));
                 out.println("projects  " + s.projects() + " registered");
             }
             case "prune" -> {
                 StoreMaintenance.Pruned p = StoreMaintenance.prune(source, Instant.now().minus(StoreMaintenance.GRACE));
                 out.println("removed " + p.trees() + " " + plural(p.trees(), "tree") + " (" + bytes(p.treeBytes()) + "), "
                         + p.entries() + " store " + plural(p.entries(), "entry", "entries") + " (" + bytes(p.entryBytes()) + "), "
+                        + p.outputs() + " compiled " + plural(p.outputs(), "package") + " (" + bytes(p.outputBytes()) + "), "
                         + p.records() + " verification " + plural(p.records(), "record") + ", " + p.temporary() + " temporary "
                         + plural(p.temporary(), "file") + " and " + p.projects() + " stale project "
                         + plural(p.projects(), "registration"));

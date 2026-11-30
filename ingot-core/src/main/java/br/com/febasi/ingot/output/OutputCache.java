@@ -1,0 +1,438 @@
+package br.com.febasi.ingot.output;
+
+import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.manifest.MavenDependency;
+import br.com.febasi.ingot.manifest.PackageInfo;
+import br.com.febasi.ingot.resolve.Resolution;
+import br.com.febasi.ingot.resolve.ResolvedPackage;
+import br.com.febasi.ingot.source.Materialized;
+import br.com.febasi.ingot.source.git.GitSource;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+
+/**
+ * The machine-wide cache of compiled packages of binary mode (ING-32, ADR-0012 rule 3,
+ * docs/store.md#compiled-outputs): one entry per compile key under
+ * {@code INGOT_HOME/build/<key>}, shared by every project of the machine.
+ *
+ * <p>An entry is a small Maven repository with the package's jar, sources jar, POM and Gradle
+ * module metadata, plus its {@link Output} record ({@value #RECORD}) with the SHA-256 of each
+ * jar. It is written in {@code build/tmp} and renamed into place in one step, so an entry that
+ * exists is complete; two processes that compile the same key write the same bytes, and the
+ * one that renames second keeps the first one's entry. Files are read-only.
+ *
+ * <p>The key ({@link #plan}) covers what the class files depend on: the recipe version, the
+ * JDK that compiles, the options and {@code --release}, the package's commit and content hash,
+ * and the same for every package of its closure, plus the Maven artifacts of the closure. A
+ * package compiled against another version of a dependency is another entry.
+ */
+public final class OutputCache {
+    /** Where entries live, relative to the Ingot home. */
+    public static final String DIRECTORY = "build";
+
+    /** The version of the compile recipe; raising it gives every package a new key. */
+    public static final int RECIPE = 1;
+
+    /** The record of an entry. */
+    static final String RECORD = "ingot-output";
+
+    /** The Maven repository inside an entry. */
+    static final String REPOSITORY = "repo";
+
+    private static final String TEMPORARY = "tmp";
+
+    /** Entries, their total size, and temporary directories. */
+    public record Usage(long entries, long bytes, long temporary) {}
+
+    /** What {@link #retain} deleted. */
+    public record Removed(long entries, long bytes, long temporary) {}
+
+    private final Path root;
+    private final String compiler;
+    private final Consumer<String> warnings;
+
+    /** The cache of {@code home}, compiled by the JDK this process runs on. */
+    public OutputCache(Path home, Consumer<String> warnings) {
+        this(home, JavaCompilation.compilerId(), warnings);
+    }
+
+    /** @param compiler the identity of the JDK that compiles, as it enters the key */
+    OutputCache(Path home, String compiler, Consumer<String> warnings) {
+        this.root = home.resolve(DIRECTORY);
+        this.compiler = compiler;
+        this.warnings = warnings;
+    }
+
+    public Path root() {
+        return root;
+    }
+
+    /**
+     * The output of every package of {@code resolution}, by path, in build list order.
+     *
+     * @param sources the materialized tree and content hash of every package, as
+     *     {@code Workspace.lock} returns them
+     */
+    public Map<String, Output> plan(Resolution resolution, Map<String, Materialized> sources) {
+        Map<String, ResolvedPackage> byPath = new LinkedHashMap<>();
+        for (ResolvedPackage p : resolution.packages()) {
+            byPath.put(p.path(), p);
+        }
+        Map<String, List<String>> direct = new LinkedHashMap<>();
+        Map<String, List<String>> maven = new LinkedHashMap<>();
+        for (ResolvedPackage p : resolution.packages()) {
+            Set<String> deps = new TreeSet<>(p.dependencies());
+            List<String> artifacts = new ArrayList<>();
+            for (MavenDependency m : p.manifest().mavenDependencies()) {
+                // A Maven artifact a package of the build list provides is that package.
+                resolution.providerOf(m.coordinate()).ifPresentOrElse(deps::add,
+                        () -> artifacts.add(m.coordinate() + ":" + m.version()));
+            }
+            direct.put(p.path(), List.copyOf(deps));
+            maven.put(p.path(), artifacts);
+        }
+        Map<String, Output> out = new LinkedHashMap<>();
+        for (ResolvedPackage p : resolution.packages()) {
+            Set<String> closure = new TreeSet<>();
+            closure(p.path(), direct, closure);
+            closure.remove(p.path());
+            Set<String> artifacts = new TreeSet<>(maven.get(p.path()));
+            List<String> trees = new ArrayList<>(List.of(tree(p)));
+            for (String c : closure) {
+                artifacts.addAll(maven.get(c));
+                trees.add(tree(byPath.get(c)));
+            }
+            List<String> key = new ArrayList<>();
+            key.add(Output.SCHEMA);
+            key.add("recipe " + RECIPE);
+            key.add("compiler " + compiler);
+            key.add("options " + String.join(" ", JavaCompilation.OPTIONS));
+            key.add("package " + identity(p, sources));
+            for (String c : closure) {
+                key.add("dependency " + identity(byPath.get(c), sources));
+            }
+            for (String a : artifacts) {
+                key.add("maven " + a);
+            }
+            List<String> dependencies = new ArrayList<>();
+            for (String d : direct.get(p.path())) {
+                dependencies.add(Output.coordinate(d) + ":" + byPath.get(d).version());
+            }
+            dependencies.addAll(maven.get(p.path()));
+            String coordinate = Output.coordinate(p.path());
+            int colon = coordinate.indexOf(':');
+            out.put(p.path(), new Output(sha256(String.join("\n", key) + "\n"), p.path(), p.version(), p.commit(),
+                    coordinate.substring(0, colon), coordinate.substring(colon + 1), release(p),
+                    sources.get(p.path()).directory().toAbsolutePath().normalize(), dependencies, List.copyOf(closure), trees,
+                    List.copyOf(artifacts)));
+        }
+        return out;
+    }
+
+    private static void closure(String path, Map<String, List<String>> direct, Set<String> out) {
+        for (String d : direct.getOrDefault(path, List.of())) {
+            if (out.add(d)) {
+                closure(d, direct, out);
+            }
+        }
+    }
+
+    private static String tree(ResolvedPackage p) {
+        return GitSource.treeName(p.path(), p.version(), p.commit());
+    }
+
+    private static String release(ResolvedPackage p) {
+        String java = p.manifest().pkg().java();
+        return java == null ? PackageInfo.DEFAULT_JAVA : java;
+    }
+
+    private static String identity(ResolvedPackage p, Map<String, Materialized> sources) {
+        Materialized m = sources.get(p.path());
+        if (m == null) {
+            throw new IngotException(p.path() + " has no materialized sources");
+        }
+        return p.path() + " " + p.version() + " " + p.commit() + " " + m.hash() + " release " + release(p);
+    }
+
+    /** The entry of {@code o}, which may not exist. */
+    public Path entry(Output o) {
+        return root.resolve(o.key());
+    }
+
+    /** The Maven repository of {@code o}'s entry, for a build tool to read. */
+    public Path repository(Output o) {
+        return entry(o).resolve(REPOSITORY);
+    }
+
+    /** Whether {@code o} was compiled: one {@code stat}. */
+    public boolean present(Output o) {
+        return Files.isDirectory(entry(o), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /**
+     * Compiles {@code o} with Ingot alone unless its entry exists, after the packages of its
+     * closure, against their jars. Only for a {@link Output#selfContained()} output.
+     *
+     * @param plan every output of the build list ({@link #plan})
+     * @return whether anything was compiled
+     */
+    public boolean ensure(Output o, Map<String, Output> plan) {
+        return ensure(o, plan, new HashSet<>());
+    }
+
+    private boolean ensure(Output o, Map<String, Output> plan, Set<String> visiting) {
+        if (!o.selfContained()) {
+            throw new IllegalArgumentException(o.path() + " needs Maven artifacts to compile: " + o.maven());
+        }
+        if (present(o)) {
+            return false;
+        }
+        if (!visiting.add(o.path())) {
+            throw new IngotException(o.path() + " depends on itself through " + o.closure() + "; binary mode cannot compile a cycle");
+        }
+        List<Path> classpath = new ArrayList<>();
+        for (String c : o.closure()) {
+            Output d = plan.get(c);
+            ensure(d, plan, visiting);
+            classpath.add(entry(d).resolve(d.jar()));
+        }
+        publish(o, JavaCompilation.compile(o, classpath));
+        return true;
+    }
+
+    /**
+     * Compiles {@code o} against a class path the host build resolved (the Maven artifacts and
+     * the packages of its closure) and publishes it, unless its entry exists.
+     */
+    public void store(Output o, List<Path> classpath) {
+        if (!present(o)) {
+            publish(o, JavaCompilation.compile(o, classpath));
+        }
+    }
+
+    /**
+     * Checks the jars of {@code o}'s entry against the SHA-256 its record holds. An entry that
+     * differs, or has no readable record, is moved away with a warning, so the next
+     * {@link #ensure} or {@link #store} compiles it again.
+     *
+     * @return whether the entry is present and intact
+     */
+    public boolean verify(Output o) {
+        if (!present(o)) {
+            return false;
+        }
+        Path entry = entry(o);
+        String problem = null;
+        try {
+            for (String line : Files.readString(entry.resolve(RECORD), StandardCharsets.UTF_8).split("\n")) {
+                if (!line.startsWith(FILE)) {
+                    continue;
+                }
+                String[] f = line.substring(FILE.length()).split(" ");
+                if (!sha256(Files.readAllBytes(entry.resolve(f[0]))).equals(f[1])) {
+                    problem = f[0] + " does not match its recorded SHA-256";
+                    break;
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            problem = "it cannot be read (" + e.getMessage() + ")";
+        }
+        if (problem == null) {
+            return true;
+        }
+        warnings.accept("the compiled output of " + o.path() + " " + o.version() + " in " + entry + " was changed: " + problem
+                + "; it is compiled again");
+        try {
+            Path aside = temporary(o);
+            Files.move(entry, aside, StandardCopyOption.ATOMIC_MOVE);
+            delete(aside);
+        } catch (IOException e) {
+            throw new IngotException("cannot remove the changed output " + entry + ": " + e.getMessage(), e);
+        }
+        return false;
+    }
+
+    /** A line of the record that names an entry file and its SHA-256. */
+    private static final String FILE = "file ";
+
+    /**
+     * Writes {@code o}'s entry in {@code build/tmp} and renames it into place. When the entry
+     * already exists (another writer won the race between {@link #present} and the rename) the
+     * existing one is kept and the temporary copy removed.
+     */
+    void publish(Output o, JavaCompilation.Jars jars) {
+        Path tmp = null;
+        try {
+            tmp = temporary(o);
+            Files.createDirectories(tmp);
+            byte[] pom = MavenMetadata.pom(o).getBytes(StandardCharsets.UTF_8);
+            byte[] module = MavenMetadata.module(o, jars).getBytes(StandardCharsets.UTF_8);
+            write(tmp.resolve(o.jar()), jars.jar());
+            write(tmp.resolve(o.file("-sources.jar")), jars.sources());
+            write(tmp.resolve(o.file(".pom")), pom);
+            write(tmp.resolve(o.file(".module")), module);
+            StringBuilder record = new StringBuilder(o.encode());
+            record.append(FILE).append(o.jar()).append(' ').append(sha256(jars.jar())).append('\n');
+            record.append(FILE).append(o.file("-sources.jar")).append(' ').append(sha256(jars.sources())).append('\n');
+            write(tmp.resolve(RECORD), record.toString().getBytes(StandardCharsets.UTF_8));
+            Path entry = entry(o);
+            try {
+                Files.move(tmp, entry, StandardCopyOption.ATOMIC_MOVE);
+                tmp = null;
+            } catch (AtomicMoveNotSupportedException e) {
+                throw new IngotException("cannot publish " + entry + ": the file system cannot rename it atomically", e);
+            } catch (IOException e) {
+                // rename(2) onto an existing directory fails with EEXIST or ENOTEMPTY, which the JDK
+                // reports as FileAlreadyExistsException or a plain FileSystemException. Either way,
+                // another process published the same key first, with the same bytes: keep its entry.
+                if (!present(o)) {
+                    throw e;
+                }
+            }
+        } catch (IOException e) {
+            throw new IngotException("cannot write the compiled output of " + o.path() + " " + o.version() + " to " + root + ": "
+                    + e.getMessage(), e);
+        } finally {
+            if (tmp != null) {
+                delete(tmp);
+            }
+        }
+    }
+
+    private Path temporary(Output o) {
+        return root.resolve(TEMPORARY).resolve(o.key().substring(0, 12) + "-" + Long.toHexString(ProcessHandle.current().pid())
+                + "-" + Long.toHexString(ThreadLocalRandom.current().nextLong()));
+    }
+
+    private static void write(Path file, byte[] content) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.write(file, content);
+        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("r--r--r--"));
+        }
+    }
+
+    /** Counts entries and their size, and temporary directories; reads no content. */
+    public Usage usage() {
+        long[] n = new long[3];
+        for (Path e : entries()) {
+            n[0]++;
+            n[1] += GitSource.size(e);
+        }
+        n[2] = list(root.resolve(TEMPORARY)).size();
+        return new Usage(n[0], n[1], n[2]);
+    }
+
+    /**
+     * Deletes every entry compiled from a tree that is not in {@code trees} (tree names, as
+     * {@code GitSource.treeName}), and every temporary directory, when it was last modified
+     * before {@code cutoff}. An entry whose record cannot be read is removed too.
+     */
+    public Removed retain(Set<String> trees, Instant cutoff) {
+        long[] n = new long[3];
+        for (Path e : entries()) {
+            if (!olderThan(e, cutoff) || live(e, trees)) {
+                continue;
+            }
+            long size = GitSource.size(e);
+            delete(e);
+            if (!Files.exists(e, LinkOption.NOFOLLOW_LINKS)) {
+                n[0]++;
+                n[1] += size;
+            }
+        }
+        for (Path t : list(root.resolve(TEMPORARY))) {
+            if (olderThan(t, cutoff)) {
+                delete(t);
+                n[2]++;
+            }
+        }
+        return new Removed(n[0], n[1], n[2]);
+    }
+
+    private static boolean live(Path entry, Set<String> trees) {
+        try {
+            return trees.containsAll(Output.decode(Files.readString(entry.resolve(RECORD), StandardCharsets.UTF_8)).trees());
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private List<Path> entries() {
+        return list(root).stream().filter(p -> p.getFileName().toString().length() == 64).toList();
+    }
+
+    private static boolean olderThan(Path p, Instant cutoff) {
+        try {
+            return Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).lastModifiedTime().toInstant()
+                    .isBefore(cutoff);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static List<Path> list(Path dir) {
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return List.of();
+        }
+        try (DirectoryStream<Path> s = Files.newDirectoryStream(dir, p -> Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS))) {
+            List<Path> out = new ArrayList<>();
+            s.forEach(out::add);
+            out.sort(null);
+            return out;
+        } catch (IOException e) {
+            throw new UncheckedIOException("cannot list " + dir + ": " + e.getMessage(), e);
+        }
+    }
+
+    /** Removes a directory tree, read-only files included (their directories are writable). */
+    private static void delete(Path root) {
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(p);
+            }
+        } catch (IOException | UncheckedIOException e) {
+            // Left for the next prune.
+        }
+    }
+
+    static String sha256(byte[] content) {
+        return HexFormat.of().formatHex(digest("SHA-256", content));
+    }
+
+    static String sha256(String text) {
+        return sha256(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static byte[] digest(String algorithm, byte[] content) {
+        try {
+            return MessageDigest.getInstance(algorithm).digest(content);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("every JDK provides " + algorithm, e);
+        }
+    }
+}

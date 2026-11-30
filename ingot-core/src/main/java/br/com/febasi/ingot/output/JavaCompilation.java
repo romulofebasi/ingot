@@ -1,0 +1,228 @@
+package br.com.febasi.ingot.output;
+
+import br.com.febasi.ingot.IngotException;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.SortedMap;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import javax.tools.Diagnostic;
+import javax.tools.DiagnosticCollector;
+import javax.tools.FileObject;
+import javax.tools.ForwardingJavaFileManager;
+import javax.tools.JavaCompiler;
+import javax.tools.JavaFileManager;
+import javax.tools.JavaFileObject;
+import javax.tools.SimpleJavaFileObject;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.StandardLocation;
+import javax.tools.ToolProvider;
+
+/**
+ * The compile recipe of binary mode: {@code javax.tools} in the calling thread, class files
+ * kept in memory, and jars written with sorted entries and a fixed time, so the same inputs
+ * on the same JDK always give the same bytes. Annotation processors never run
+ * ({@code -proc:none}), as in source mode, where a package's processor path is empty.
+ */
+final class JavaCompilation {
+    /** The options every package is compiled with, besides {@code --release}. Part of the key. */
+    static final List<String> OPTIONS = List.of("-g", "-proc:none", "-encoding", "UTF-8", "-sourcepath", "");
+
+    private static final String JAVA = "src/main/java";
+    private static final String RESOURCES = "src/main/resources";
+    private static final LocalDateTime TIME = LocalDateTime.of(1980, 2, 1, 0, 0);
+    private static final int MAX_ERRORS = 20;
+
+    /** The jar and the sources jar of one package. */
+    record Jars(byte[] jar, byte[] sources) {}
+
+    private JavaCompilation() {}
+
+    /** The vendor and version of the JDK whose {@code javac} this process runs. Part of the key. */
+    static String compilerId() {
+        return System.getProperty("java.vendor") + " " + System.getProperty("java.runtime.version");
+    }
+
+    /**
+     * Compiles {@code o}'s {@code src/main/java} against {@code classpath} and packs its classes
+     * and {@code src/main/resources}.
+     *
+     * @throws CompileException with javac's errors when the package does not compile
+     */
+    static Jars compile(Output o, List<Path> classpath) {
+        Path root = o.sources();
+        List<Path> sources = files(root.resolve(JAVA)).stream().filter(p -> p.toString().endsWith(".java")).toList();
+        SortedMap<String, byte[]> classes = sources.isEmpty() ? new TreeMap<>() : javac(o, sources, classpath);
+        SortedMap<String, byte[]> jar = new TreeMap<>(classes);
+        SortedMap<String, byte[]> sourcesJar = new TreeMap<>();
+        for (Path p : files(root.resolve(RESOURCES))) {
+            byte[] content = read(p);
+            String name = relative(root.resolve(RESOURCES), p);
+            jar.putIfAbsent(name, content);
+            sourcesJar.putIfAbsent(name, content);
+        }
+        for (Path p : files(root.resolve(JAVA))) {
+            sourcesJar.putIfAbsent(relative(root.resolve(JAVA), p), read(p));
+        }
+        return new Jars(zip(jar), zip(sourcesJar));
+    }
+
+    private static SortedMap<String, byte[]> javac(Output o, List<Path> sources, List<Path> classpath) {
+        JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
+        if (javac == null) {
+            throw new IngotException("binary mode compiles packages with javax.tools, and the Java runtime "
+                    + System.getProperty("java.home") + " has no compiler: run the build on a JDK");
+        }
+        DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
+        SortedMap<String, byte[]> classes = new TreeMap<>();
+        boolean module = sources.stream().anyMatch(p -> p.getFileName().toString().equals("module-info.java"));
+        try (StandardJavaFileManager standard = javac.getStandardFileManager(diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
+            standard.setLocationFromPaths(module ? StandardLocation.MODULE_PATH : StandardLocation.CLASS_PATH, classpath);
+            JavaFileManager memory = new ForwardingJavaFileManager<>(standard) {
+                @Override
+                public JavaFileObject getJavaFileForOutput(JavaFileManager.Location location, String className,
+                        JavaFileObject.Kind kind, FileObject sibling) throws IOException {
+                    if (kind != JavaFileObject.Kind.CLASS) {
+                        return super.getJavaFileForOutput(location, className, kind, sibling);
+                    }
+                    String entry = className.replace('.', '/') + ".class";
+                    return new SimpleJavaFileObject(URI.create("memory:///" + entry), kind) {
+                        @Override
+                        public OutputStream openOutputStream() {
+                            return new ByteArrayOutputStream() {
+                                @Override
+                                public void close() {
+                                    classes.put(entry, toByteArray());
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+            List<String> options = new ArrayList<>(List.of("--release", o.release()));
+            options.addAll(OPTIONS);
+            StringWriter notes = new StringWriter();
+            Boolean ok = javac.getTask(notes, memory, diagnostics, options, null, standard.getJavaFileObjectsFromPaths(sources))
+                    .call();
+            if (!Boolean.TRUE.equals(ok)) {
+                throw new CompileException(o.path(), "cannot compile " + o.path() + " " + o.version() + " (javac --release " + o.release()
+                        + " of " + compilerId() + "):\n" + errors(o.sources(), diagnostics, notes.toString()));
+            }
+        } catch (IOException e) {
+            throw new IngotException("cannot compile " + o.path() + " " + o.version() + ": " + e.getMessage(), e);
+        } catch (IllegalArgumentException e) {
+            // javac rejects an option, such as a --release this JDK does not support.
+            throw new IngotException("cannot compile " + o.path() + " " + o.version() + ": " + e.getMessage(), e);
+        }
+        return classes;
+    }
+
+    private static String errors(Path root, DiagnosticCollector<JavaFileObject> diagnostics, String notes) {
+        List<String> lines = new ArrayList<>();
+        int errors = 0;
+        for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
+            if (d.getKind() != Diagnostic.Kind.ERROR) {
+                continue;
+            }
+            if (++errors > MAX_ERRORS) {
+                continue;
+            }
+            String where = "";
+            if (d.getSource() != null) {
+                Path file = Path.of(d.getSource().toUri());
+                where = (file.startsWith(root) ? root.relativize(file).toString().replace('\\', '/') : file.toString())
+                        + ":" + d.getLineNumber() + ": ";
+            }
+            lines.add("  " + where + "error: " + d.getMessage(Locale.ROOT));
+        }
+        if (errors > MAX_ERRORS) {
+            lines.add("  ... and " + (errors - MAX_ERRORS) + " more errors");
+        }
+        if (lines.isEmpty()) {
+            lines.add("  " + notes.strip());
+        }
+        return String.join("\n", lines);
+    }
+
+    /** Regular files under {@code dir}, sorted by path; links are not followed. */
+    private static List<Path> files(Path dir) {
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return List.of();
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            return walk.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)).sorted().toList();
+        } catch (IOException | UncheckedIOException e) {
+            throw new IngotException("cannot read " + dir + ": " + e.getMessage(), e);
+        }
+    }
+
+    private static byte[] read(Path p) {
+        try {
+            return Files.readAllBytes(p);
+        } catch (IOException e) {
+            throw new IngotException("cannot read " + p + ": " + e.getMessage(), e);
+        }
+    }
+
+    private static String relative(Path root, Path file) {
+        return root.relativize(file).toString().replace('\\', '/');
+    }
+
+    private static final String MANIFEST = "META-INF/MANIFEST.MF";
+
+    /**
+     * A jar with a manifest first, a directory entry for every parent, entries sorted and every
+     * time fixed: the bytes depend on the content only.
+     */
+    static byte[] zip(SortedMap<String, byte[]> files) {
+        SortedMap<String, byte[]> all = new TreeMap<>(files);
+        all.remove(MANIFEST);
+        TreeSet<String> directories = new TreeSet<>();
+        for (String name : all.keySet()) {
+            for (int i = name.indexOf('/'); i >= 0; i = name.indexOf('/', i + 1)) {
+                directories.add(name.substring(0, i + 1));
+            }
+        }
+        directories.remove("META-INF/");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            entry(zip, "META-INF/", null);
+            entry(zip, MANIFEST, "Manifest-Version: 1.0\r\nCreated-By: Ingot\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+            SortedMap<String, byte[]> entries = new TreeMap<>();
+            directories.forEach(d -> entries.put(d, null));
+            entries.putAll(all);
+            for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+                entry(zip, e.getKey(), e.getValue());
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return bytes.toByteArray();
+    }
+
+    private static void entry(ZipOutputStream zip, String name, byte[] content) throws IOException {
+        ZipEntry e = new ZipEntry(name);
+        e.setTimeLocal(TIME);
+        zip.putNextEntry(e);
+        if (content != null) {
+            zip.write(content);
+        }
+        zip.closeEntry();
+    }
+}

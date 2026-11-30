@@ -255,7 +255,7 @@ class ContentStoreTest {
         StoreMaintenance.Pruned pruned = StoreMaintenance.prune(source(Store.Mode.CLONE),
                 Instant.now().minus(StoreMaintenance.GRACE));
 
-        assertEquals(new StoreMaintenance.Pruned(0, 0, 0, 0, 0, 0, 0), pruned);
+        assertEquals(new StoreMaintenance.Pruned(0, 0, 0, 0, 0, 0, 0, 0, 0), pruned);
         assertEquals(before, StoreMaintenance.status(source(Store.Mode.CLONE)));
     }
 

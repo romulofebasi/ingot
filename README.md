@@ -130,8 +130,11 @@ $ ./gradlew build                      # writes ingot.lock when the resolution c
 $ ./gradlew build -Pingot.locked=true  # in CI: fail instead of changing ingot.lock
 ```
 
-Each git package becomes a project `:ingot:<name>` whose sources are the read-only tree in
-the Ingot cache, so your IDE shows it as a module you can navigate and debug. The Gradle
+Each git package is compiled once per machine and consumed as a jar with a sources jar
+(binary mode, the default), so a second project reuses it without compiling, and your IDE
+navigates and debugs into its sources. `ingot { source("<path>") }` in
+`settings.gradle.kts` makes a package a project `:ingot:<name>` built from the read-only
+tree in the Ingot cache instead, and `ingot { mode = "source" }` does it for all. The Gradle
 daemon needs JDK 25. Details: [docs/gradle-plugin.md](docs/gradle-plugin.md).
 
 Maven 3.9 or newer, with a core extension:
@@ -177,7 +180,7 @@ plugins and no build scripts for projects that can drop Gradle or Maven.
 
 | Editor | How |
 | :-- | :-- |
-| IntelliJ IDEA, Eclipse, VS Code, NetBeans | Through the Gradle or Maven bridge: dependencies appear as modules with sources |
+| IntelliJ IDEA, Eclipse, VS Code, NetBeans | Through the Gradle or Maven bridge: dependencies appear as libraries with attached sources (Gradle binary mode) or as modules with sources |
 | VS Code, Neovim, Zed, Helix, Eclipse | `ingot ide sync` writes the files jdt.ls reads, for projects without Gradle or Maven |
 | Any editor with TOML support | JSON Schema for `ingot.toml`: completion, hover docs, validation |
 | Any LSP client | `ingot lsp`: version completion from git tags, hover with the locked commit, lock drift diagnostics, quick fixes |

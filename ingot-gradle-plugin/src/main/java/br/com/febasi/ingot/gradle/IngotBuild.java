@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.gradle;
 
+import br.com.febasi.ingot.output.Output;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -10,12 +11,26 @@ import java.util.Optional;
 
 /**
  * The resolved build list as the plugin needs it, and how each package maps to a Gradle
- * project. It travels between configuration phases as a plain string ({@link #encode()}),
- * which the configuration cache stores and compares without any custom serialization.
+ * project or module. It travels between configuration phases as a plain string
+ * ({@link #encode()}), which the configuration cache stores and compares without any custom
+ * serialization.
  */
 final class IngotBuild {
     /** The parent project that groups every synthesized project. */
     static final String GROUP_PROJECT = ":ingot";
+
+    /** Built from source as a project of the build: source mode, or {@code ingot { source(...) } }. */
+    static final String SOURCE = "source";
+
+    /** Consumed as a jar from the machine-wide output cache (binary mode, ING-32). */
+    static final String BINARY = "binary";
+
+    /**
+     * Binary mode, but not compiled yet and needing Maven artifacts Ingot does not resolve: a
+     * project of this build whose {@code ingotCompile} task stores Ingot's compile of it, so the
+     * next build consumes it as {@link #BINARY}.
+     */
+    static final String PENDING = "pending";
 
     /** Separates list items; Maven versions may contain spaces (ranges), so a space cannot. */
     private static final String LIST = "\u001f";
@@ -27,13 +42,33 @@ final class IngotBuild {
      * @param dependencies package paths this version requires, sorted
      * @param maven Maven coordinates with version ({@code group:artifact:version}), passed through
      * @param provides Maven coordinates ({@code group:artifact}) this package replaces in every configuration
+     * @param mode how the build consumes it: {@link #SOURCE}, {@link #BINARY} or {@link #PENDING}
+     * @param repository the Maven repository of its compiled output for {@link #BINARY}, empty otherwise
+     * @param output the Base64 of the {@link Output} the {@code ingotCompile} task stores for
+     *     {@link #PENDING}, empty otherwise
      */
     record Package(String path, String name, String version, String commit, String directory, String java,
-            List<String> dependencies, List<String> maven, List<String> provides) {
+            List<String> dependencies, List<String> maven, List<String> provides, String mode, String repository, String output) {
         Package {
             dependencies = List.copyOf(dependencies);
             maven = List.copyOf(maven);
             provides = List.copyOf(provides);
+        }
+
+        /** A source package in the mode of ING-8, with no compiled output. */
+        Package(String path, String name, String version, String commit, String directory, String java,
+                List<String> dependencies, List<String> maven, List<String> provides) {
+            this(path, name, version, commit, directory, java, dependencies, maven, provides, SOURCE, "", "");
+        }
+
+        /** A project of the build ({@link #SOURCE} or {@link #PENDING}), rather than a module of the output cache. */
+        boolean project() {
+            return !BINARY.equals(mode);
+        }
+
+        /** {@code group:name:version}. */
+        String module() {
+            return coordinate(path) + ":" + version;
         }
     }
 
@@ -55,6 +90,11 @@ final class IngotBuild {
 
     List<Package> packages() {
         return List.copyOf(packages.values());
+    }
+
+    /** The packages that are projects of the build. */
+    List<Package> projects() {
+        return packages.values().stream().filter(Package::project).toList();
     }
 
     Optional<Package> find(String path) {
@@ -80,8 +120,7 @@ final class IngotBuild {
      * {@code github.com/acme/money-java} is {@code github.com.acme:money-java}.
      */
     static String coordinate(String path) {
-        int slash = path.lastIndexOf('/');
-        return path.substring(0, slash).replace('/', '.') + ":" + path.substring(slash + 1);
+        return Output.coordinate(path);
     }
 
     static String group(String path) {
@@ -97,7 +136,8 @@ final class IngotBuild {
     String encode() {
         StringBuilder sb = new StringBuilder();
         for (Package p : packages.values()) {
-            List<String> values = new ArrayList<>(List.of(p.path(), p.name(), p.version(), p.commit(), p.directory(), p.java()));
+            List<String> values = new ArrayList<>(List.of(p.path(), p.name(), p.version(), p.commit(), p.directory(), p.java(),
+                    p.mode(), p.repository(), p.output()));
             values.addAll(p.dependencies());
             values.addAll(p.maven());
             values.addAll(p.provides());
@@ -107,7 +147,8 @@ final class IngotBuild {
                 }
             }
             sb.append(String.join("\t", p.path(), p.name(), p.version(), p.commit(), p.directory(), p.java(),
-                    String.join(LIST, p.dependencies()), String.join(LIST, p.maven()), String.join(LIST, p.provides()))).append('\n');
+                    String.join(LIST, p.dependencies()), String.join(LIST, p.maven()), String.join(LIST, p.provides()),
+                    p.mode(), p.repository(), p.output())).append('\n');
         }
         return sb.toString();
     }
@@ -119,10 +160,10 @@ final class IngotBuild {
                 continue;
             }
             String[] f = line.split("\t", -1);
-            if (f.length != 9) {
+            if (f.length != 12) {
                 throw new IllegalArgumentException("malformed build list line: " + line);
             }
-            out.add(new Package(f[0], f[1], f[2], f[3], f[4], f[5], list(f[6]), list(f[7]), list(f[8])));
+            out.add(new Package(f[0], f[1], f[2], f[3], f[4], f[5], list(f[6]), list(f[7]), list(f[8]), f[9], f[10], f[11]));
         }
         return new IngotBuild(out);
     }
