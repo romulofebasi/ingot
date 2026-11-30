@@ -259,7 +259,9 @@ $ ./gradlew :ingot-cli:installDist
 $ ingot-cli/build/install/ingot/bin/ingot --help
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and conventions.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and conventions. Found a bug or have
+an idea? [Open an issue](https://github.com/romulofebasi/ingot/issues/new/choose) with one of
+the forms. Questions: [SUPPORT.md](SUPPORT.md). Vulnerabilities: [SECURITY.md](SECURITY.md).
 
 ## License
 

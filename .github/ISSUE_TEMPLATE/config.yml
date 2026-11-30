@@ -1,1 +1,11 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/romulofebasi/ingot/security/advisories/new
+    about: Report privately. Never open a public issue for a vulnerability; see SECURITY.md.
+  - name: Ask a question
+    url: https://github.com/romulofebasi/ingot/blob/main/SUPPORT.md
+    about: Usage questions and where to get help.
+  - name: Read the documentation
+    url: https://github.com/romulofebasi/ingot/tree/main/docs
+    about: Guides for the CLI, the Gradle plugin, the Maven extension and editors.

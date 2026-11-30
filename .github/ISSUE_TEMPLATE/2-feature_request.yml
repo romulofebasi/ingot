@@ -1,0 +1,77 @@
+name: Feature request
+description: Suggest a capability, an integration or an improvement.
+labels: ["feature", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/romulofebasi/ingot/blob/main/ROADMAP.md) first: the idea may already be planned. Describe the problem before the solution; a clear problem often has a better answer than the first one that comes to mind.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you file
+      options:
+        - label: I searched the [existing issues](https://github.com/romulofebasi/ingot/issues?q=is%3Aissue) and the roadmap.
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+      placeholder: Our CI checks out 40 services that share the same internal libraries, and each one ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How it would look to you. A manifest snippet, a command or the output you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and workarounds
+      description: What you use today, and other tools that solve it (Cargo, SwiftPM, uv, pnpm, Gradle, Maven).
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Resolution, versions and the lockfile
+        - Gradle integration
+        - Maven integration
+        - Editor and IDE support
+        - CLI experience
+        - Performance
+        - Publishing and releasing packages
+        - Private repositories and authentication
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How do you use, or plan to use, Ingot?
+      description: See the usage modes in the [architecture docs](https://github.com/romulofebasi/ingot/blob/main/docs/adr/0009-usage-modes.md).
+      options:
+        - With Gradle or Maven building the project (bridge)
+        - With Gradle or Maven consuming prebuilt jars (hybrid)
+        - Without Gradle or Maven (standalone)
+        - Not using it yet
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to work on this. A maintainer will confirm the scope first, see [CONTRIBUTING.md](https://github.com/romulofebasi/ingot/blob/main/CONTRIBUTING.md).

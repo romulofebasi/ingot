@@ -1,0 +1,38 @@
+name: Documentation
+description: Something in the docs is wrong, missing or hard to follow.
+labels: ["docs", "triage"]
+body:
+  - type: input
+    id: location
+    attributes:
+      label: Page
+      description: A link or path to the page, such as `docs/gradle-plugin.md` or the README section.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is the problem?
+      options:
+        - It is wrong or out of date
+        - Something is missing
+        - It is unclear
+        - An example or command does not work
+        - A link is broken
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Quote the passage and explain what tripped you up.
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested wording
+      description: Optional. Pull requests for documentation fixes are welcome too.
