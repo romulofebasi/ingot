@@ -17,6 +17,23 @@ public interface PackageSource {
     /** Every semver tag of the package, ascending by precedence. */
     List<TaggedVersion> versions(PackageRef ref);
 
+    /**
+     * Every semver tag the host has now, ascending by precedence, read without changing the
+     * local cache: no mirror is created or fetched into (ING-41, {@code ingot outdated}). The
+     * default lists them as {@link #versions} does.
+     */
+    default List<TaggedVersion> hostVersions(PackageRef ref) {
+        return versions(ref);
+    }
+
+    /**
+     * When each tag of {@code ref} was created, for the tags whose commits the local cache
+     * already holds. Never contacts a remote; a tag the cache has not fetched is absent.
+     */
+    default java.util.Map<String, java.time.Instant> tagDates(PackageRef ref) {
+        return java.util.Map.of();
+    }
+
     /** Confirms that {@code commit} exists and returns it. */
     String revision(PackageRef ref, String commit);
 

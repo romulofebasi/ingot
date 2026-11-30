@@ -159,8 +159,19 @@ class LanguageServerTest {
         return obj("start", obj("line", (long) line, "character", (long) start), "end", obj("line", (long) line, "character", (long) end));
     }
 
+    /** Codes of the diagnostics about the manifest and the lock, without the freshness ones (ING-41). */
     private static List<Object> codes(List<Map<String, Object>> diagnostics) {
-        return diagnostics.stream().map(d -> d.get("code")).toList();
+        return lockOnly(diagnostics).stream().map(d -> d.get("code")).toList();
+    }
+
+    private static final java.util.Set<String> FRESHNESS = java.util.Set.of("update-available", "tag-moved");
+
+    private static List<Map<String, Object>> lockOnly(List<Map<String, Object>> diagnostics) {
+        return diagnostics.stream().filter(d -> !FRESHNESS.contains(d.get("code"))).toList();
+    }
+
+    private static List<Map<String, Object>> freshness(List<Map<String, Object>> diagnostics) {
+        return diagnostics.stream().filter(d -> FRESHNESS.contains(d.get("code"))).toList();
     }
 
     private List<Map<String, Object>> codeActions(int line) {
@@ -350,7 +361,7 @@ class LanguageServerTest {
         String text = manifest(moneyVersion("1.4.0"));
         save(text);
         lock();
-        assertEquals(List.of(), open(text), "a current lock has nothing to say");
+        assertEquals(List.of(), lockOnly(open(text)), "a current lock has nothing to say");
 
         List<Map<String, Object>> raised = change(manifest(moneyVersion("1.5.0")));
         assertEquals(List.of("lock-stale"), codes(raised), raised.toString());
@@ -362,7 +373,7 @@ class LanguageServerTest {
         assertEquals(List.of("lock-missing-entry"), codes(added), added.toString());
         assertEquals(7L, map(rangeOf(added.getFirst()).get("start")).get("line"));
 
-        assertEquals(List.of(), change(text), "back to what the lock was written for");
+        assertEquals(List.of(), lockOnly(change(text)), "back to what the lock was written for");
     }
 
     @Test
@@ -462,7 +473,91 @@ class LanguageServerTest {
         Object result = client.request("workspace/executeCommand", obj("command", command.get("command"), "arguments", command.get("arguments")));
         assertEquals("wrote ingot.lock", result);
         assertTrue(Files.exists(app.resolve("ingot.lock")));
-        assertEquals(List.of(), diagnostics(from, version), "the lock now matches the manifest");
+        assertEquals(List.of(), lockOnly(diagnostics(from, version)), "the lock now matches the manifest");
         assertFalse(codeActions(3).stream().anyMatch(a -> "source".equals(a.get("kind"))), "nothing left to lock");
+    }
+
+    // freshness (ING-41)
+
+    /** A host read outside the editor, as `ingot outdated` makes it; it keeps the freshness records. */
+    private void hostRead() {
+        new Workspace(app, new GitSource(home, new GitRunner(), w -> {})).outdated();
+    }
+
+    private void releaseMoney(String tag) {
+        money.file("README.md", tag + "\n").commit("money " + tag);
+        money.tag(tag);
+    }
+
+    @Test
+    void newerReleasesFromTheFreshnessRecordAreShownOnTheRequirementWithoutNetwork() throws Exception {
+        String text = manifest(moneyVersion("1.4.0"));
+        save(text);
+        lock();
+        releaseMoney("v1.6.0");
+        hostRead();
+        git.reset();
+
+        List<Map<String, Object>> fresh = freshness(open(text));
+        assertEquals(1, fresh.size(), fresh.toString());
+        Map<String, Object> d = fresh.getFirst();
+        assertEquals("update-available", d.get("code"));
+        assertEquals(3L, d.get("severity"), "information, never a warning: a newer release is not a problem");
+        int quote = ManifestText.lines(text)[4].indexOf("\"1.4.0\"");
+        assertEquals(range(4, quote, quote + 7), rangeOf(d), "on the requirement string");
+        String message = (String) d.get("message");
+        assertTrue(message.startsWith("1.6.0 and 2.0.0 (new major) are available"), message);
+
+        Map<String, Object> action = codeActions(4).getFirst();
+        assertEquals("Update " + MONEY + " to 1.6.0", action.get("title"), "the record knows a release the mirror has not fetched");
+        assertEquals(List.of(), git.networkCalls());
+    }
+
+    @Test
+    void aTagMovedSinceTheLockIsAWarningOnItsDependency() throws Exception {
+        String text = manifest(moneyVersion("1.5.0"));
+        save(text);
+        lock();
+        String locked = commit(decimal, "v0.9.1");
+        decimal.file("README.md", "moved\n").commit("moved");
+        decimal.moveTag("v0.9.1");
+        hostRead();
+        git.reset();
+
+        Map<String, Object> moved = freshness(open(text)).stream().filter(d -> "tag-moved".equals(d.get("code"))).findFirst()
+                .orElseThrow(() -> new AssertionError("no tag-moved diagnostic"));
+        assertEquals(2L, moved.get("severity"));
+        assertEquals(5L, map(rangeOf(moved).get("start")).get("line"), "on the dependency whose tag moved");
+        String message = (String) moved.get("message");
+        assertTrue(message.contains("tag v0.9.1 of " + DECIMAL), message);
+        assertTrue(message.contains(locked.substring(0, 12)) && message.contains(commit(decimal, "v0.9.1").substring(0, 12)), message);
+        assertEquals(List.of(), git.networkCalls());
+    }
+
+    @Test
+    void withoutARecordThereIsNothingToSay() throws Exception {
+        String text = manifest(moneyVersion("1.4.0"));
+        save(text);
+        lock();
+        try (var files = Files.list(home.resolve("freshness"))) {
+            for (Path p : files.toList()) {
+                Files.delete(p);
+            }
+        }
+        assertEquals(List.of(), freshness(open(text)));
+    }
+
+    @Test
+    void aCompletionListingRefreshesTheRecord() throws Exception {
+        String text = manifest(moneyVersion("1.4.0"));
+        save(text);
+        lock();
+        open(text);
+        releaseMoney("v1.7.0");
+        int inside = ManifestText.lines(text)[4].indexOf("\"1.4.0\"") + 2;
+        assertTrue(labels(client.request("textDocument/completion", textPosition(4, inside))).contains("1.7.0"));
+
+        List<Map<String, Object>> fresh = freshness(change(text));
+        assertTrue(((String) fresh.getFirst().get("message")).startsWith("1.7.0 and 2.0.0 (new major) are available"), fresh.toString());
     }
 }

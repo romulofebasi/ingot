@@ -1,0 +1,104 @@
+name: Ingot drift watch
+
+# Copy to .github/workflows/ingot-drift.yml (docs/ci.md in the Ingot repository).
+#
+# Once a day, every package of ingot.lock is read from its git host with
+# `ingot lock --locked --refresh`. A tag that moved or was deleted, or a lock that is out of
+# date, opens one issue, or comments on it while it stays open. The run stays red until the
+# lock is fixed, so the Actions tab shows it too.
+#
+# It never runs on pull_request, so no secret is ever exposed to code from a fork, and it uses
+# the default GITHUB_TOKEN with read access to the code and write access to issues only.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ingot-drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: Ingot drift watch
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # The first Ingot with `ingot outdated` and `ingot update`.
+      INGOT_REF: v0.6.0
+      ISSUE_TITLE: "Ingot: the scheduled lock check fails"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: JDK
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Install Ingot
+        run: |
+          git clone --quiet --depth 1 --branch "$INGOT_REF" https://github.com/romulofebasi/ingot.git "$RUNNER_TEMP/ingot-src"
+          "$RUNNER_TEMP/ingot-src/gradlew" -p "$RUNNER_TEMP/ingot-src" --no-daemon --quiet :ingot-cli:installDist
+          echo "$RUNNER_TEMP/ingot-src/ingot-cli/build/install/ingot/bin" >> "$GITHUB_PATH"
+
+      # For private dependencies on other repositories, uncomment and add a read-only token as
+      # the INGOT_READ_TOKEN secret. git then uses it through gh's credential helper, never in a URL.
+      # - name: Git credentials for private dependencies
+      #   env:
+      #     GH_TOKEN: ${{ secrets.INGOT_READ_TOKEN }}
+      #   run: gh auth setup-git
+
+      - name: Read every locked package from its host
+        id: refresh
+        run: |
+          set +e
+          ingot lock --locked --refresh > "$RUNNER_TEMP/refresh.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/refresh.log"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the drift issue
+        if: steps.refresh.outputs.status != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          report="$RUNNER_TEMP/outdated.txt"
+          ingot outdated > "$report" 2>&1 || true
+          body="$RUNNER_TEMP/issue.md"
+          {
+            echo "The scheduled \`ingot lock --locked --refresh\` failed on $(date -u +%Y-%m-%d) ([run]($RUN_URL))."
+            echo
+            echo "Builds keep using the locked commits, each checked against its content hash, so no different"
+            echo "code was built. A moved tag is never accepted automatically: if the new commit is legitimate,"
+            echo "delete that [[package]] entry from ingot.lock, run \`ingot lock\` and review the change."
+            echo
+            echo '```text'
+            cat "$RUNNER_TEMP/refresh.log"
+            echo '```'
+            echo
+            echo "\`ingot outdated\`:"
+            echo
+            echo '```text'
+            cat "$report"
+            echo '```'
+          } > "$body"
+          number=$(gh issue list --state open --limit 200 --json number,title \
+            --jq '.[] | select(.title == env.ISSUE_TITLE) | .number' | head -n 1)
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file "$body"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body-file "$body"
+          fi
+          exit 1

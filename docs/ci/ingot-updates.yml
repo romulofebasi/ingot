@@ -1,0 +1,167 @@
+name: Ingot updates
+
+# Copy to .github/workflows/ingot-updates.yml (docs/ci.md in the Ingot repository).
+#
+# Once a week, `ingot outdated --format json` lists the newer releases of the direct
+# dependencies, and each one gets its own pull request made by `ingot update`, Dependabot
+# style: a compatible update and a new major are separate pull requests. A pull request whose
+# branch already exists is left alone; one for an older release of the same kind is closed as
+# superseded. Set INGOT_GROUP to "compatible" for one pull request with every compatible update.
+#
+# It never runs on pull_request, so no secret is ever exposed to code from a fork, and it uses
+# the default GITHUB_TOKEN with the two permissions it needs. Pull requests opened with that
+# token do not start other workflows (GitHub's rule against recursive runs): see docs/ci.md.
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ingot-updates
+  cancel-in-progress: false
+
+jobs:
+  updates:
+    name: Ingot updates
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The first Ingot with `ingot outdated` and `ingot update`.
+      INGOT_REF: v0.6.0
+      # "none": one pull request per update. "compatible": one for all compatible updates.
+      INGOT_GROUP: none
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: JDK
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Install Ingot
+        run: |
+          git clone --quiet --depth 1 --branch "$INGOT_REF" https://github.com/romulofebasi/ingot.git "$RUNNER_TEMP/ingot-src"
+          "$RUNNER_TEMP/ingot-src/gradlew" -p "$RUNNER_TEMP/ingot-src" --no-daemon --quiet :ingot-cli:installDist
+          echo "$RUNNER_TEMP/ingot-src/ingot-cli/build/install/ingot/bin" >> "$GITHUB_PATH"
+
+      # For private dependencies on other repositories, uncomment and add a read-only token as
+      # the INGOT_READ_TOKEN secret. git then uses it through gh's credential helper, never in a URL.
+      # - name: Git credentials for private dependencies
+      #   env:
+      #     GH_TOKEN: ${{ secrets.INGOT_READ_TOKEN }}
+      #   run: gh auth setup-git
+
+      - name: Open a pull request per update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          report="$RUNNER_TEMP/outdated.json"
+          status=0
+          ingot outdated --format json > "$report" || status=$?
+          if [ "$status" -ne 0 ]; then
+            # 1: a tag moved or a host was not read. Those rows are skipped below; the drift
+            # workflow reports them. Anything else is a real failure.
+            [ "$status" -eq 1 ] || exit "$status"
+            echo "::warning::ingot outdated found drift or an unreadable host; see the drift workflow"
+          fi
+
+          # One line per update: kind, path, from, to, tag, commit.
+          jq -r '.packages[]
+            | select(.direct and .error == null and .drift == null and .locked.version != "rev")
+            | . as $p
+            | (if .compatible then ["compatible", $p.path, $p.locked.version, .compatible.version, .compatible.tag, .compatible.commit] else empty end),
+              (if .latest then ["major", $p.path, $p.locked.version, .latest.version, .latest.tag, .latest.commit] else empty end)
+            | @tsv' "$report" > "$RUNNER_TEMP/updates.tsv"
+
+          if [ ! -s "$RUNNER_TEMP/updates.tsv" ]; then
+            echo "Every direct dependency is at its newest release."
+            exit 0
+          fi
+
+          slug() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '-'; }
+
+          # Closes open pull requests of this workflow for the same package and kind, other than $1.
+          supersede() {
+            local keep="$1" prefix="$2"
+            gh pr list --state open --limit 200 --json number,headRefName \
+              --jq ".[] | select((.headRefName | startswith(\"$prefix\")) and .headRefName != \"$keep\") | .number" |
+              while read -r old; do
+                gh pr close "$old" --delete-branch --comment "Superseded by the newer release in \`$keep\`."
+              done
+          }
+
+          # Pushes HEAD as $1 and opens a pull request with title $2 and body file $3.
+          propose() {
+            git push --quiet --force origin "HEAD:refs/heads/$1"
+            if [ -z "$(gh pr list --state open --head "$1" --json number --jq '.[].number')" ]; then
+              gh pr create --base "$BASE" --head "$1" --title "$2" --body-file "$3"
+            fi
+          }
+
+          if [ "$INGOT_GROUP" = "compatible" ]; then
+            branch="ingot/compatible-updates"
+            body="$RUNNER_TEMP/group.md"
+            git switch --quiet --force-create "$branch" "origin/$BASE"
+            echo "Compatible updates from \`ingot outdated\`, applied with \`ingot update\`:" > "$body"
+            echo >> "$body"
+            while IFS=$'\t' read -r kind path from to tag commit <&3; do
+              [ "$kind" = "compatible" ] || continue
+              if ingot update "$path" "$to"; then
+                echo "- \`$path\` $from to $to (tag \`$tag\`, commit \`$commit\`)" >> "$body"
+              else
+                echo "::warning::ingot update $path $to failed; left out"
+                git checkout -- ingot.toml ingot.lock
+              fi
+            done 3< "$RUNNER_TEMP/updates.tsv"
+            if ! git diff --quiet; then
+              git commit --quiet -am "chore(deps): update git dependencies"
+              propose "$branch" "chore(deps): compatible updates of git dependencies" "$body"
+            fi
+            git switch --quiet "$BASE"
+          fi
+
+          while IFS=$'\t' read -r kind path from to tag commit <&3; do
+            if [ "$INGOT_GROUP" = "compatible" ] && [ "$kind" = "compatible" ]; then
+              continue
+            fi
+            prefix="ingot/$kind/$(slug "$path")/"
+            branch="$prefix$to"
+            if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+              echo "$branch exists; leaving it as it is"
+              continue
+            fi
+            git switch --quiet --create "$branch" "origin/$BASE"
+            if ! ingot update "$path" "$to"; then
+              echo "::warning::ingot update $path $to failed; no pull request"
+              git checkout -- ingot.toml ingot.lock
+              git switch --quiet "$BASE"
+              continue
+            fi
+            title="chore(deps): update $path to $to"
+            [ "$kind" = "major" ] && title="$title (new major)"
+            body="$RUNNER_TEMP/pr.md"
+            {
+              echo "Updates \`$path\` from $from to $to: tag \`$tag\`, commit \`$commit\`."
+              echo
+              echo "Made by \`ingot outdated\` and \`ingot update\`. \`ingot.lock\` pins the new commit and its content hash."
+              [ "$kind" = "major" ] && echo && echo "This is a new major version: read its release notes for breaking changes."
+              true
+            } > "$body"
+            git commit --quiet -am "$title"
+            propose "$branch" "$title" "$body"
+            supersede "$branch" "$prefix"
+            git switch --quiet "$BASE"
+          done 3< "$RUNNER_TEMP/updates.tsv"

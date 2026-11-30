@@ -3,9 +3,12 @@ package br.com.febasi.ingot;
 import br.com.febasi.ingot.bundle.Bundle;
 import br.com.febasi.ingot.bundle.BundleSource;
 import br.com.febasi.ingot.bundle.Provenance;
+import br.com.febasi.ingot.freshness.Freshness;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
+import br.com.febasi.ingot.manifest.ManifestEdit;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.manifest.PackageInfo;
 import br.com.febasi.ingot.model.ModelBuilder;
@@ -17,7 +20,10 @@ import br.com.febasi.ingot.resolve.Resolver;
 import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
+import br.com.febasi.ingot.source.TaggedVersion;
 import br.com.febasi.ingot.source.VerifiedTree;
+import br.com.febasi.ingot.version.Requirement;
+import br.com.febasi.ingot.version.Version;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -26,6 +32,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -615,6 +622,130 @@ public final class Workspace {
     }
 
     /**
+     * The outcome of {@link #update}.
+     *
+     * @param from the requirement before, as written ({@code 1.4.0})
+     * @param to the version now required
+     * @param changed the manifest was rewritten; false when it already required {@code to}
+     */
+    public record UpdateResult(String path, String from, Version to, boolean changed, LockResult lock) {}
+
+    /**
+     * Compares every package of {@code ingot.lock} with the tags its host has now
+     * ({@code ingot outdated}, docs/freshness.md). Each host is read once with
+     * {@code git ls-remote}, in parallel within the per-host limit, and its listing is kept as
+     * the freshness record; nothing else is written: not the lock, not the mirrors. A host
+     * that cannot be read gives a report with its error instead of failing the others.
+     * Reports are in lock order.
+     */
+    public List<Freshness.Report> outdated() {
+        Lockfile lock = lockfile().orElseThrow(() -> new IngotException(
+                "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
+        Map<String, String> requirements = new LinkedHashMap<>();
+        rootDependencies().forEach(d -> requirements.putIfAbsent(d.path(), d.requirement().toString()));
+        List<Freshness.Report> out = new ArrayList<>();
+        try (Batch<Freshness.Report> batch = parallel.start(lock.entries(), LockEntry::source,
+                e -> report(e, requirements.get(e.path()), requirements.containsKey(e.path())))) {
+            for (int i = 0; i < batch.size(); i++) {
+                out.add(batch.get(i));
+            }
+        }
+        return out;
+    }
+
+    private Freshness.Report report(LockEntry e, String requirement, boolean direct) {
+        PackageRef ref = new PackageRef(e.path(), e.source());
+        List<TaggedVersion> tags;
+        try {
+            tags = source.hostVersions(ref);
+        } catch (IngotException ex) {
+            return new Freshness.Report(e.path(), e.source(), direct, requirement, e, null, null, null, null, null, ex.getMessage());
+        }
+        Map<String, Instant> dates = source.tagDates(ref);
+        Optional<Freshness.Drift> drift = Freshness.drift(e, tags);
+        String hostCommit = drift.filter(d -> d == Freshness.Drift.MOVED)
+                .flatMap(d -> tags.stream().filter(t -> t.tag().equals(e.tag())).findFirst())
+                .map(TaggedVersion::commit).orElse(null);
+        return new Freshness.Report(e.path(), e.source(), direct, requirement, e, e.tag().isEmpty() ? null : dates.get(e.tag()),
+                Freshness.compatible(e.version(), tags).map(t -> release(t, dates)).orElse(null),
+                Freshness.latest(e.version(), tags).map(t -> release(t, dates)).orElse(null),
+                drift.orElse(null), hostCommit, null);
+    }
+
+    private static Freshness.Release release(TaggedVersion t, Map<String, Instant> dates) {
+        return new Freshness.Release(t.version(), t.tag(), t.commit(), dates.get(t.tag()));
+    }
+
+    /**
+     * Raises (or sets) the root requirement of {@code path} in {@code ingot.toml} and locks
+     * again ({@code ingot update}). With {@code version} {@code null}, the target is the newest
+     * release within the locked major (the required major before the first lock) that the
+     * host has now; otherwise it must be a version tag of the host. Only the requirement string
+     * changes in the manifest. When locking fails, the manifest is restored and the error is
+     * thrown, so a failed update leaves the project as it was.
+     */
+    public UpdateResult update(String path, String version) {
+        Optional<GitDependency> dep = rootDependencies().stream().filter(d -> d.path().equals(path)).findFirst();
+        if (dep.isEmpty()) {
+            Optional<Lockfile> lock = lockfile();
+            if (lock.flatMap(l -> l.find(path)).isPresent()) {
+                List<String> by = lock.get().entries().stream().filter(e -> e.dependencies().contains(path))
+                        .map(e -> e.path() + " " + e.version()).toList();
+                throw new IngotException(path + " is not a direct dependency (required by " + String.join(", ", by)
+                        + "); update the package that requires it, or add it to [dependencies] to raise it deliberately");
+            }
+            throw new IngotException(path + " is not a git dependency in " + ManifestParser.FILE_NAME);
+        }
+        GitDependency d = dep.get();
+        if (!(d.requirement() instanceof Requirement.Minimum min)) {
+            throw new IngotException(path + " is pinned by rev in " + ManifestParser.FILE_NAME
+                    + "; choose the commit by hand, or replace rev with a version");
+        }
+        String from = min.version().toString();
+        List<TaggedVersion> tags = source.hostVersions(new PackageRef(path, d.url()));
+        Version target;
+        if (version == null) {
+            String current = lockfile().flatMap(l -> l.find(path)).filter(e -> e.source().equals(d.url()))
+                    .map(LockEntry::version).orElse(from);
+            Optional<TaggedVersion> newest = Freshness.compatible(current, tags);
+            if (newest.isEmpty()) {
+                return new UpdateResult(path, from, Version.parse(current), false, lock(false, true));
+            }
+            target = newest.get().version();
+        } else {
+            target = Version.parse(version.startsWith("v") && Version.fromTag(version).isPresent() ? version.substring(1) : version);
+            if (tags.stream().noneMatch(t -> t.version().toString().equals(target.toString()))) {
+                throw new IngotException(d.url() + " has no tag " + target.tag());
+            }
+        }
+        if (target.toString().equals(from)) {
+            return new UpdateResult(path, from, target, false, lock(false, true));
+        }
+        Path file = dir.resolve(ManifestParser.FILE_NAME);
+        String before;
+        try {
+            before = Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IngotException("cannot read " + file + ": " + e.getMessage(), e);
+        }
+        writeAtomically(file, ManifestEdit.setRequirement(before, path, target));
+        manifest = null;
+        try {
+            return new UpdateResult(path, from, target, true, lock(false, true));
+        } catch (RuntimeException e) {
+            writeAtomically(file, before);
+            manifest = null;
+            throw e;
+        }
+    }
+
+    private List<GitDependency> rootDependencies() {
+        List<GitDependency> roots = new ArrayList<>(manifest().gitDependencies());
+        roots.addAll(manifest().gitDevDependencies());
+        return roots;
+    }
+
+    /**
      * Records this project in the home's registry before any tree is materialized, so
      * {@code ingot store prune} keeps the trees its lock references (docs/store.md).
      */
@@ -684,10 +815,13 @@ public final class Workspace {
     }
 
     private void writeLock(Lockfile lock) {
-        Path file = dir.resolve(Lockfile.FILE_NAME);
+        writeAtomically(dir.resolve(Lockfile.FILE_NAME), lock.render());
+    }
+
+    private void writeAtomically(Path file, String text) {
         try {
-            Path tmp = Files.createTempFile(dir, ".ingot.lock", ".tmp");
-            Files.writeString(tmp, lock.render(), StandardCharsets.UTF_8);
+            Path tmp = Files.createTempFile(dir, "." + file.getFileName(), ".tmp");
+            Files.writeString(tmp, text, StandardCharsets.UTF_8);
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             throw new IngotException("cannot write " + file + ": " + e.getMessage(), e);
