@@ -73,6 +73,7 @@ flowchart LR
         hash[hash<br/>content hash]
         model[model<br/>ingot.model/1]
         bundle[bundle<br/>vendored trees, provenance]
+        store[store<br/>content-addressed files]
     end
     cli[ingot-cli] --> core
     gradle[ingot-gradle-plugin] --> core
@@ -87,11 +88,12 @@ flowchart LR
     model --> resolve
     bundle -.implements.-> source
     bundle --> hash
+    gitsrc --> store
 ```
 
 | Module | Responsibility | Depends on |
 | :-- | :-- | :-- |
-| `ingot-core` | Manifest, versions, resolution, git source, lockfile, content hash, model | JDK 25 only |
+| `ingot-core` | Manifest, versions, resolution, git source, lockfile, content hash, model, store | JDK 25 only |
 | `ingot-cli` | Command-line entry point and output formatting | `ingot-core` |
 | `ingot-gradle-plugin` | Settings plugin that turns packages into source projects | `ingot-core`, Gradle API |
 | `ingot-maven-extension` | Core extension that adds packages as reactor modules, with a workspace reader | `ingot-core` (bundled in its jar), Maven API (provided) |
@@ -99,6 +101,9 @@ flowchart LR
 | `ingot-bench` | JMH microbenchmarks and git graph scenarios ([benchmarks.md](benchmarks.md)) | `ingot-core`, JMH |
 
 `ingot-core` has **no third-party dependencies** ([ADR-0005](adr/0005-jdk-only-core-and-system-git.md)).
+The content-addressed store (`br.com.febasi.ingot.store`, [store.md](store.md)) is part of it:
+it needs only `java.nio.file`, and ADR-0013 (amended) keeps it in the core until a consumer
+outside the core needs it on its own.
 It is loaded inside Gradle and Maven class loaders, where a second copy of a TOML or
 JSON library would conflict with the host's.
 
@@ -198,12 +203,29 @@ $INGOT_HOME (default ~/.ingot)
 ├── git/
 │   ├── <sha256(url)[0:16]>.git      bare, shallow mirror, one per repository URL
 │   └── <sha256(url)[0:16]>.git.lock lock file of that mirror (never deleted)
+├── store/
+│   ├── sha256/<2>/<62>              every file once, named by the SHA-256 of its content
+│   └── tmp/                         entries being written
 ├── src/
-│   └── <path>@<version>-<commit[0:12]>/   read-only source tree, extracted from the mirror
+│   └── <path>@<version>-<commit[0:12]>/   read-only source tree, each file a clone, hard link or copy
 ├── verified/
 │   └── <key>                        verification record of one tree (path, commit, hash)
+├── projects/
+│   └── <key>                        a project that uses this home, for `ingot store prune`
 └── build/                           compiled outputs, content-addressed (v0.7.0)
 ```
+
+Trees are extracted from the mirror into the content-addressed store
+([ADR-0012](adr/0012-global-content-addressed-store.md), [store.md](store.md)): each file is
+written once under its SHA-256, the digest the content hash is built from, and the tree file
+is a copy-on-write clone of that entry on APFS. Elsewhere the tree holds a plain copy and no
+entry is kept, unless `INGOT_STORE_LINK` asks for clones or hard links. The store saves disk
+across versions of a package (most files do not change between releases) and across
+packages; it does not make extraction faster. `ingot store prune` removes the trees and
+entries no lock on the machine references; the projects that use a home register themselves
+in `projects/` when they lock or fetch.
+Compiled outputs per (commit, JDK, flags), planned in ING-32 under `build/`, are the next
+consumer of the store.
 
 Mirrors make repeated resolution offline-capable: with a mirror in place, `ls-remote` is
 attempted first and a network failure falls back to the mirror's tags with a warning. Every
@@ -236,6 +258,10 @@ because nothing is ever written in place:
 - Source trees and verification records are written to temporary names and renamed. When
   two processes write the same tree, the second rename fails, the first tree stays, and
   its content is verified on next use.
+- Store entries are written to a temporary name in `store/tmp/` and renamed into place
+  without a lock. Writers of one entry write the same bytes; a reused entry is compared with
+  the bytes from git before it is cloned or linked, and deleting an entry never changes a tree
+  ([store.md](store.md#concurrency)).
 
 ### Minimal fetch
 
@@ -285,17 +311,6 @@ level, and in objects transferred:
 - A mirror written by Ingot 0.2 (complete, with branches) keeps working unchanged: it is
   listed with `ls-remote`, and a tagged commit it lacks is fetched alone into it. Nothing is
   migrated.
-
-The layout above is v0.2.0. From v0.3.0 the global store of
-[ADR-0012](adr/0012-global-content-addressed-store.md) replaces per-version copies:
-
-```
-$INGOT_HOME
-├── git/                             mirrors, as above
-├── store/sha256/<2>/<62>            every file once, by content
-├── src/<path>@<version>-<commit>/   trees made of clones or hardlinks into store/
-└── out/<key>/                       compiled jar and sources jar per (commit, JDK, flags)
-```
 
 ## Vendored trees and bundles
 

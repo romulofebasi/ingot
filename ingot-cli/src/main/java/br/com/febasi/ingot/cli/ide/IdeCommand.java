@@ -4,6 +4,7 @@ import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
+import br.com.febasi.ingot.store.Store;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -106,7 +107,7 @@ public final class IdeCommand {
         String configured = env.get("INGOT_HOME");
         Path home = configured != null && !configured.isBlank() ? Path.of(configured)
                 : Path.of(System.getProperty("user.home"), ".ingot");
-        GitSource source = new GitSource(home.toAbsolutePath(), git, warn);
+        GitSource source = new GitSource(home.toAbsolutePath(), git, warn, Store.forHome(home.toAbsolutePath(), env, warn));
         if (!noFetch) {
             return new Workspace(dir, source).model(true, false);
         }
