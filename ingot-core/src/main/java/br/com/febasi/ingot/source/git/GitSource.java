@@ -30,6 +30,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -130,6 +131,48 @@ public final class GitSource implements PackageSource {
         return Files.isDirectory(mirror) && git.run(mirror, List.of("cat-file", "-e", commit + "^{commit}")).exitCode() == 0;
     }
 
+    /**
+     * The tags of the mirror whose commits it holds, read with two local git processes. A
+     * mirror's tags are the host's as last fetched: a tag the host added since is missing, and
+     * one it moved since keeps its old commit until a command reads the host again.
+     */
+    @Override
+    public Optional<List<TaggedVersion>> cachedVersions(PackageRef ref) {
+        Path mirror = mirror(ref);
+        if (!Files.isDirectory(mirror)) {
+            return Optional.empty();
+        }
+        GitRunner.Result list = git.run(mirror, List.of("for-each-ref", TAG_FORMAT, "refs/tags"));
+        if (list.exitCode() != 0) {
+            return Optional.empty();
+        }
+        Map<String, String> tags = parseTags(list.out());
+        List<String> commits = tags.values().stream().distinct().toList();
+        if (commits.isEmpty()) {
+            return Optional.of(List.of());
+        }
+        GitRunner.Result check = git.run(mirror, List.of("cat-file", "--batch-check"),
+                (String.join("\n", commits) + "\n").getBytes(StandardCharsets.US_ASCII));
+        if (check.exitCode() != 0) {
+            return Optional.empty();
+        }
+        Set<String> present = new HashSet<>();
+        for (String line : check.out().split("\n")) {
+            String[] f = line.strip().split(" ");
+            if (f.length == 3 && f[1].equals("commit")) {
+                present.add(f[0]);
+            }
+        }
+        tags.values().removeIf(c -> !present.contains(c));
+        return Optional.of(toVersions(tags));
+    }
+
+    @Override
+    public boolean cachedRevision(PackageRef ref, String commit) {
+        Path mirror = mirror(ref);
+        return has(mirror, commit) && reachable(mirror, commit);
+    }
+
     @Override
     public Optional<Path> home() {
         return Optional.of(home);
@@ -226,9 +269,16 @@ public final class GitSource implements PackageSource {
     }
 
     private Map<String, String> mirrorTags(Path mirror) {
-        GitRunner.Result r = git.check(mirror, List.of("for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)", "refs/tags"));
+        return parseTags(git.check(mirror, List.of("for-each-ref", TAG_FORMAT, "refs/tags")).out());
+    }
+
+    /** Tag name, tag object, and for an annotated tag the commit it names. */
+    private static final String TAG_FORMAT = "--format=%(refname:strip=2) %(objectname) %(*objectname)";
+
+    /** Tag name to commit from {@link #TAG_FORMAT} lines, peeling annotated tags. */
+    private static Map<String, String> parseTags(String output) {
         Map<String, String> tags = new LinkedHashMap<>();
-        for (String line : r.out().split("\n")) {
+        for (String line : output.split("\n")) {
             String[] f = line.trim().split(" ");
             if (f.length >= 2) {
                 tags.put(f[0], f.length == 3 && !f[2].isEmpty() ? f[2] : f[1]);

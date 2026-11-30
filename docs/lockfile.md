@@ -66,8 +66,9 @@ part of the hash; Java sources do not depend on them.
 | A locked tag now points at another commit | **Fails**, naming both commits | **Fails** |
 | Fetched content does not match `hash` | **Fails** | **Fails** |
 
-With the [fast path](#the-fast-path), a moved tag is detected the next time the git
-host is consulted rather than on every command. Content is checked against `hash` when a
+With the [fast path](#the-fast-path) and [settled packages](#settled-packages), a moved
+tag is detected the next time that package's git host is consulted (at the latest by
+`--refresh`) rather than on every command. Content is checked against `hash` when a
 tree is written or read from the mirror; a tree already checked is trusted from its
 [verification record](#verify-once) until `--verify` hashes it again.
 
@@ -102,8 +103,10 @@ an older Ingot never takes the fast path.
 `fetch` never resolves, so it does not need `inputs`: it reads each locked commit that is
 already cached from the cache and contacts a host only for the commits it lacks.
 
-Anything else takes the network path, exactly as before. `--refresh` forces it.
-`ingot resolve` and `ingot tree` always resolve against the hosts.
+Anything else resolves. Packages the lock still settles are answered from the cache
+without reading their hosts ([settled packages](#settled-packages)); the others are read
+from their hosts. `--refresh` reads every package from its host. `ingot resolve` and
+`ingot tree` always resolve against the hosts.
 
 ### What it checks and what it does not
 
@@ -136,6 +139,76 @@ accepts it when the build list matches, without writing, and so does a lock whos
 `inputs` is stale after a manifest edit that left the build list unchanged; neither takes
 the fast path until the next `ingot lock` writes the current digest. Ingot 0.2.0 ignores
 the new field, so `lock-version` stays `1` and teams can upgrade one machine at a time.
+
+## Settled packages
+
+When the manifest changed, the fast path does not apply and `ingot lock` resolves. Most
+packages are usually untouched by the change: the lock already pins them and the mirror
+already holds what resolution needs. Since ING-40 such a package is **settled**: it is
+answered from the lock and its mirror, with no `ls-remote` and no `fetch`, and only the
+packages the change touches are read from their hosts. This is what makes "one dependency
+changed" cost one or two round trips instead of one per package and graph level
+([benchmarks](benchmarks.md#settled-packages-ing-40)). The fast path still applies whenever the
+manifest is unchanged; settled packages only matter when it is not.
+
+### The rule
+
+Resolution is breadth first, one level of the graph at a time
+([architecture](architecture.md#parallel-resolution)). At each level, for each repository
+whose tags the level needs, the tags come from the mirror instead of the host when all of
+these hold:
+
+1. `ingot.lock` has the package from the same URL at a tagged version `L` (not a `rev`).
+2. No version this level requires of it is above `L`.
+3. The mirror holds the tag of each of those versions and the commit it names.
+4. The mirror's tag of `L` names the commit `ingot.lock` records.
+5. The repository has not already been read from its host by this command.
+
+Otherwise the tags are listed from the host as before, and from then on that package is
+read from its host for the rest of the command. A settled package's manifests and tree
+are read from the mirror and its tree is still checked against its locked `hash`, exactly
+as on the [fast path](#the-fast-path).
+
+A root `rev` requirement is settled when `ingot.lock` pins the same commit from the same
+URL and the mirror reaches that commit from a branch or tag fetched from the host, the same
+check a host read ends with ([minimal fetch](architecture.md#minimal-fetch)). Otherwise the
+host is read.
+
+So these are read from their hosts:
+
+| Change | Read from its host |
+| :-- | :-- |
+| A package is added | The new package, and the packages it newly reaches |
+| A package is removed | Nothing: what remains is settled, also when a version falls back below the lock |
+| A requirement is raised above the locked version | That package, and any package whose required version then rises above its lock or that is newly reached |
+| A requirement is lowered | Nothing, when the lower version's tag is in the mirror |
+| A `rev` changes | That package |
+| The mirror lacks a tag, or a mirror is missing | That package |
+| The mirror's tag of the locked version disagrees with `ingot.lock` (a hand-edited entry, or a tag moved and seen by an earlier read) | That package; the moved-tag rule then fails the command |
+
+### Why the build list is the same
+
+Minimal version selection picks, for each package, the highest version that some visited
+manifest requires, and resolution reads the tags of required versions only
+([ADR-0003](adr/0003-minimal-version-selection.md)). A newer tag on the host therefore
+changes nothing unless some requirement names it, and a requirement above the lock always
+goes to the host (rule 2). A mirror's tags are the host's tags as last read. So when no
+tag was moved or deleted on a host, every lookup gives the commit a full online resolution
+gets, every manifest read is the same, and the build list, the conflicts, the warnings and
+the first error are the same, at any `INGOT_JOBS`. The tests check this on generated graphs
+with random manifest edits and new upstream releases.
+
+### What it defers to `--refresh`
+
+A tag moved or deleted on the host of a settled package is not seen: the package keeps its
+locked commit and its verified content, as on the fast path, so different code is never
+built. A moved tag of a lower version that resolution only reads for its manifest is read
+from the mirror at its old commit, so until then the build list is the one the host gave
+when the mirror was written. The move is reported by the next command that reads that host: `--refresh`, a change
+that touches that package, or a fresh cache. This is the amendment of 2026-11-30 to
+[ADR-0004](adr/0004-lockfile-as-integrity-record.md). `--refresh` passes no lock to the
+resolver, so it reads every package from its host and applies the moved-tag rule to all of
+them. Run it on a schedule in CI ([CI](#ci)).
 
 ## Verify once
 
@@ -199,5 +272,22 @@ left to `--verify` rather than paid for on every command.
   repository's review, and a cache written by another branch's job could hold edited trees
   with matching records. Add `--refresh` on a schedule or on release branches to also check
   that locked tags have not moved.
+- Neither the fast path nor [settled packages](#settled-packages) read the hosts of
+  untouched packages, so a moved tag can go unnoticed until something reads them. Run
+  `ingot lock --locked --refresh` in a scheduled job (daily, for example) on the default
+  branch, whatever the cache; it reads every package from its host and fails on any moved
+  tag:
+
+  ```yaml
+  on:
+    schedule:
+      - cron: "17 5 * * *"
+  jobs:
+    ingot-refresh:
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v4
+        - run: ingot lock --locked --refresh
+  ```
 - On a developer machine the records are trusted. Run `ingot fetch --verify` after anything
   unusual has touched `$INGOT_HOME`.

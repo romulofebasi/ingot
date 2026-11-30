@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
@@ -34,23 +35,81 @@ import java.util.stream.Collectors;
  * runs in parallel through {@link Parallel}; the results are then consumed in the order a
  * sequential traversal produces them, so the build list, the conflict paths, the warnings and
  * the first error are the same at every concurrency limit and under every scheduling.
+ *
+ * <p>Given the entries of an existing lock, a package the lock settles is answered from the
+ * local cache without reading its host (ING-40, docs/lockfile.md, "Settled packages"). At
+ * each level, the tags of a repository come from its cache instead of its host when the lock
+ * has its package at a tagged version {@code L} from the same URL, no version the level
+ * requires of it is above {@code L}, the cache holds the tag of each of those versions and
+ * of {@code L} with its commit, and the cached tag of {@code L} names the locked commit. A repository already listed from its host in this
+ * resolution is never answered from the cache again. A root {@code rev} is settled when the
+ * lock pins the same commit from the same URL and the cache reaches it from a branch or tag
+ * of the host. Settled manifests are read through {@link PackageSource#offline()}.
+ *
+ * <p>MVS selects, per package, the highest version some visited manifest requires, and
+ * resolution reads only the tags of required versions. A newer tag on a host therefore
+ * changes nothing unless some requirement names it, and a requirement above the lock always
+ * goes to the host. The cached tags are the host's tags as last read, so when no tag was
+ * moved or deleted on a host, every lookup returns the commit a full online resolution gets,
+ * every manifest read is the same, and the build list, the errors and their order are the
+ * same. A moved tag on a settled package is reported by the next {@code --refresh}, which
+ * passes no lock (ADR-0004, amendment of 2026-11-30).
  */
 public final class Resolver {
     private final PackageSource source;
     private final Parallel parallel;
+    private final Map<String, Locked> locked;
+    private final PackageSource cache;
+
+    /**
+     * What an existing lock records for one package: its source URL, its version (or
+     * {@value ResolvedPackage#REVISION}) and its commit.
+     */
+    public record Locked(String url, String version, String commit) {}
+
+    /**
+     * A resolution and the paths of its packages that were answered from the lock and the
+     * local cache, whose hosts were not read.
+     */
+    public record Outcome(Resolution resolution, Set<String> settled) {
+        public Outcome {
+            settled = Set.copyOf(settled);
+        }
+    }
 
     /** A resolver with the concurrency limit of {@code INGOT_JOBS}. */
     public Resolver(PackageSource source) {
         this(source, Parallel.fromEnvironment());
     }
 
+    /** A resolver that reads every package from its host, as {@code --refresh} does. */
     public Resolver(PackageSource source, Parallel parallel) {
-        this.source = source;
-        this.parallel = parallel;
+        this(source, parallel, Map.of());
     }
 
-    /** One requirement edge, kept to explain conflicts as a path from the root. */
-    private record Node(String path, TaggedVersion version, List<String> chain) {}
+    /**
+     * A resolver that answers the packages {@code locked} settles from the local cache of
+     * {@code source} (see the class comment). {@code locked} maps package paths to the entries
+     * of the existing lock; an empty map reads every package from its host.
+     */
+    public Resolver(PackageSource source, Parallel parallel, Map<String, Locked> locked) {
+        this.source = source;
+        this.parallel = parallel;
+        this.locked = Map.copyOf(locked);
+        this.cache = locked.isEmpty() ? null : source.offline().orElse(null);
+    }
+
+    /**
+     * One requirement edge, kept to explain conflicts as a path from the root. {@code settled}
+     * when its tag came from the cache, so its manifest is read from the cache too.
+     */
+    private record Node(String path, TaggedVersion version, List<String> chain, boolean settled) {}
+
+    /** The tags of one repository for one level, and whether the cache gave them. */
+    private record Listing(List<TaggedVersion> tags, boolean settled) {}
+
+    /** A root revision, and whether the cache answered it. */
+    private record Pinned(ResolvedPackage resolved, boolean settled) {}
 
     /**
      * The requirements of one manifest, in declaration order. {@code reported} replays the
@@ -71,6 +130,12 @@ public final class Resolver {
     private record Fail(RuntimeException error) implements Step {}
 
     public Resolution resolve(Manifest root) {
+        return resolveWithLock(root).resolution();
+    }
+
+    /** Resolves {@code root} and reports which packages the lock settled. */
+    public Outcome resolveWithLock(Manifest root) {
+        Set<String> online = new HashSet<>();
         Map<String, String> urls = new HashMap<>();
         Map<String, ResolvedPackage> revisions = new TreeMap<>();
         List<GitDependency> rootDeps = new ArrayList<>(root.gitDependencies());
@@ -89,10 +154,13 @@ public final class Resolver {
                 pinned.add(d);
             }
         }
-        try (Batch<ResolvedPackage> batch = parallel.start(pinned, GitDependency::url, this::pin)) {
+        try (Batch<Pinned> batch = parallel.start(pinned, GitDependency::url, this::pin)) {
             for (int i = 0; i < batch.size(); i++) {
-                ResolvedPackage r = batch.get(i);
-                revisions.put(r.path(), r);
+                Pinned p = batch.get(i);
+                revisions.put(p.resolved().path(), p.resolved());
+                if (!p.settled()) {
+                    online.add(p.resolved().ref().url());
+                }
             }
         }
         if (stop != null) {
@@ -110,7 +178,7 @@ public final class Resolver {
             List<String> chain = List.of("root", r.path() + "@" + r.commit().substring(0, 12));
             first.add(new Expansion(chain, r.manifest().gitDependencies(), r.path(), true, () -> {}));
         }
-        List<Node> frontier = expand(first, List.of(), urls, revisions);
+        List<Node> frontier = expand(first, List.of(), urls, revisions, online);
 
         while (!frontier.isEmpty()) {
             List<Node> fresh = new ArrayList<>();
@@ -122,7 +190,7 @@ public final class Resolver {
             List<Expansion> next = new ArrayList<>();
             List<Step> tail = List.of();
             try (Batch<Manifest> batch = parallel.start(fresh, n -> urls.get(n.path()),
-                    n -> source.manifest(new PackageRef(n.path(), urls.get(n.path())), n.version().commit()))) {
+                    n -> (n.settled() ? cache : source).manifest(new PackageRef(n.path(), urls.get(n.path())), n.version().commit()))) {
                 for (int i = 0; i < fresh.size(); i++) {
                     Node n = fresh.get(i);
                     String key = key(n);
@@ -144,7 +212,7 @@ public final class Resolver {
                     next.add(new Expansion(append(n.chain(), key), m.gitDependencies(), key, true, () -> batch.report(at)));
                 }
             }
-            frontier = expand(next, tail, urls, revisions);
+            frontier = expand(next, tail, urls, revisions, online);
         }
 
         for (Map.Entry<String, Map<Long, Node>> e : majors.entrySet()) {
@@ -166,14 +234,79 @@ public final class Resolver {
                     n.version().tag(), n.version().commit(), m, gitPaths(m)));
         }
         out.sort((x, y) -> x.path().compareTo(y.path()));
-        return new Resolution(root, out);
+        Set<String> settled = new HashSet<>();
+        for (ResolvedPackage p : out) {
+            if (!online.contains(p.ref().url())) {
+                settled.add(p.path());
+            }
+        }
+        return new Outcome(new Resolution(root, out), settled);
     }
 
-    private ResolvedPackage pin(GitDependency d) {
+    private Pinned pin(GitDependency d) {
         PackageRef ref = new PackageRef(d.path(), d.url());
-        String commit = source.revision(ref, ((Requirement.Revision) d.requirement()).commit());
-        Manifest m = source.manifest(ref, commit);
-        return new ResolvedPackage(ref, ResolvedPackage.REVISION, null, commit, m, gitPaths(m));
+        String wanted = ((Requirement.Revision) d.requirement()).commit();
+        Locked l = locked.get(d.path());
+        boolean settled = cache != null && l != null && l.url().equals(d.url()) && l.version().equals(ResolvedPackage.REVISION)
+                && l.commit().equals(wanted) && source.cachedRevision(ref, wanted);
+        PackageSource from = settled ? cache : source;
+        String commit = settled ? wanted : source.revision(ref, wanted);
+        Manifest m = from.manifest(ref, commit);
+        return new Pinned(new ResolvedPackage(ref, ResolvedPackage.REVISION, null, commit, m, gitPaths(m)), settled);
+    }
+
+    /**
+     * Whether the lock may settle every version {@code wanted} of the package at {@code ref}
+     * requires at this level, before the cache is consulted: same URL, a tagged version
+     * {@code L}, and no wanted version above it. A lower major needs no rule of its own: it
+     * fails as a major conflict, with the same message, whichever source gave its tag.
+     */
+    private boolean lockAllows(PackageRef ref, List<Version> wanted) {
+        Locked l = locked.get(ref.path());
+        if (cache == null || l == null || !l.url().equals(ref.url()) || l.version().equals(ResolvedPackage.REVISION)) {
+            return false;
+        }
+        Version at = Version.tryParse(l.version()).orElse(null);
+        if (at == null) {
+            return false;
+        }
+        for (Version v : wanted) {
+            if (v.compareTo(at) > 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The tags of {@code ref} for one level: from the cache when the lock allows it and the
+     * cache holds every wanted version and the locked version at its locked commit, otherwise
+     * from the host.
+     */
+    private Listing list(PackageRef ref, List<Version> wanted, boolean tryCache) {
+        if (tryCache) {
+            Optional<List<TaggedVersion>> cached = source.cachedVersions(ref);
+            Locked l = locked.get(ref.path());
+            if (cached.isPresent() && confirms(cached.get(), l) && covers(cached.get(), wanted)) {
+                return new Listing(cached.get(), true);
+            }
+        }
+        return new Listing(source.versions(ref), false);
+    }
+
+    /** The cached tag of the locked version names the locked commit. */
+    private static boolean confirms(List<TaggedVersion> tags, Locked l) {
+        Version at = Version.parse(l.version());
+        return tags.stream().anyMatch(tv -> tv.version().equals(at) && tv.commit().equals(l.commit()));
+    }
+
+    private static boolean covers(List<TaggedVersion> tags, List<Version> wanted) {
+        for (Version v : wanted) {
+            if (tags.stream().noneMatch(tv -> tv.version().equals(v))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -184,9 +317,10 @@ public final class Resolver {
      * meets. {@code tail} holds what follows the last source (the failure of a later manifest).
      */
     private List<Node> expand(List<Expansion> sources, List<Step> tail, Map<String, String> urls,
-            Map<String, ResolvedPackage> revisions) {
+            Map<String, ResolvedPackage> revisions, Set<String> online) {
         List<Step> steps = new ArrayList<>();
         Map<String, PackageRef> listed = new LinkedHashMap<>();
+        Map<String, List<Version>> wanted = new HashMap<>();
         boolean cut = false;
         for (Expansion x : sources) {
             steps.add(new Report(x.reported()));
@@ -204,6 +338,7 @@ public final class Resolver {
                 if (!revisions.containsKey(d.path()) && d.requirement() instanceof Requirement.Minimum min) {
                     PackageRef ref = new PackageRef(d.path(), d.url());
                     listed.putIfAbsent(ref.url(), ref);
+                    wanted.computeIfAbsent(ref.url(), u -> new ArrayList<>()).add(min.version());
                     steps.add(new Lookup(new Want(ref, min.version(), x.chain())));
                 }
             }
@@ -217,17 +352,25 @@ public final class Resolver {
 
         List<PackageRef> refs = new ArrayList<>(listed.values());
         Map<String, Integer> index = new HashMap<>();
+        // Decided before the batch starts, from what earlier levels read: never by timing.
+        Map<String, Boolean> tryCache = new HashMap<>();
         for (int i = 0; i < refs.size(); i++) {
-            index.put(refs.get(i).url(), i);
+            PackageRef ref = refs.get(i);
+            index.put(ref.url(), i);
+            tryCache.put(ref.url(), !online.contains(ref.url()) && lockAllows(ref, wanted.get(ref.url())));
         }
         List<Node> next = new ArrayList<>();
-        try (Batch<List<TaggedVersion>> batch = parallel.start(refs, PackageRef::url, source::versions)) {
+        try (Batch<Listing> batch = parallel.start(refs, PackageRef::url,
+                ref -> list(ref, wanted.get(ref.url()), tryCache.get(ref.url())))) {
             for (Step s : steps) {
                 switch (s) {
                     case Report r -> r.notices().run();
                     case Lookup l -> {
-                        List<TaggedVersion> all = batch.get(index.get(l.want().ref().url()));
-                        next.add(new Node(l.want().ref().path(), find(l.want(), all), l.want().chain()));
+                        Listing all = batch.get(index.get(l.want().ref().url()));
+                        if (!all.settled()) {
+                            online.add(l.want().ref().url());
+                        }
+                        next.add(new Node(l.want().ref().path(), find(l.want(), all.tags()), l.want().chain(), all.settled()));
                     }
                     case Fail f -> throw f.error();
                 }

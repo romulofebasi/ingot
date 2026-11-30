@@ -200,7 +200,10 @@ When `ingot.toml` is unchanged and every locked commit is cached, the build take
 [lock fast path](lockfile.md#the-fast-path): no `git ls-remote`, no fetch, and every tree
 answered by its [verification record](lockfile.md#verify-once) without reading its files.
 It reads no tags, so a moved tag cannot change what is built, and it is reported by the
-next build that asks the hosts. Force that with `-Dingot.refresh=true`, the equivalent of
+next build that asks the hosts. After an edit of `ingot.toml`, the packages the lock still
+settles are answered from the cache as well, and only the packages the edit touches are read
+from their hosts ([settled packages](lockfile.md#settled-packages)). Force a read of every
+host with `-Dingot.refresh=true`, the equivalent of
 `ingot lock --refresh`. Pass `-Dingot.verify=true`, the equivalent of `--verify`, to hash
 every cached tree again instead of trusting its record: a file edited in the cache then
 fails the build with "do not match commit".

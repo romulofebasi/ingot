@@ -164,6 +164,14 @@ and `--verify` do the same per locked package. A cold resolution therefore costs
 git connection per repository and per level of the graph and per `INGOT_JOBS` packages
 within a level, not one per package ([minimal fetch](#minimal-fetch)).
 
+Given an existing lock, a repository whose package the lock still settles is listed from
+its mirror instead of its host, and its manifests and tree are read from the mirror
+([settled packages](lockfile.md#settled-packages), ING-40). The decision is made per
+repository and level before the level's work starts, from the lock, the mirror and what
+earlier levels read, so it never depends on timing. After a manifest change only the
+packages the change touches cost round trips. `--refresh` passes no lock and reads every
+package from its host.
+
 Parallel work goes through `Parallel` in the core: one virtual thread per repository URL,
 and a semaphore per host that admits at most `INGOT_JOBS` items at once (default 8). Each
 running item holds one git process and, over SSH or HTTPS, one connection to its host, so
@@ -241,10 +249,13 @@ attempted first and a network failure falls back to the mirror's tags with a war
 repository a command reads online is asked for its tags once, also for a `rev` requirement
 and `ingot fetch --refresh`, and that is where moved tags are noticed. Its mirror is then
 fetched only when it lacks a commit those tags name: a commit names its content for good, so
-a cached one needs no second round trip. The mirror's own tags, used only for the offline
-fallback, are as fresh as the fetches that wrote them. When `ingot.lock` matches
+a cached one needs no second round trip. The mirror's own tags, used for the offline
+fallback and for [settled packages](lockfile.md#settled-packages), are as fresh as the
+fetches that wrote them. When `ingot.lock` matches
 the manifest and the mirrors hold every locked commit, commands skip the network
-entirely ([lock fast path](lockfile.md#the-fast-path)). A tree is hashed once when it is
+entirely ([lock fast path](lockfile.md#the-fast-path)); when the manifest changed, only the
+packages the change touches are read from their hosts
+([settled packages](lockfile.md#settled-packages)). A tree is hashed once when it is
 written or checked and the result is recorded under `verified/`; later commands trust the
 record and read no file of the tree until `--verify` asks
 ([verify once](lockfile.md#verify-once)). Source trees are never modified in place. Bridges write their build outputs outside `src/`.

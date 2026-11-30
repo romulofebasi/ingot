@@ -39,6 +39,26 @@ public interface PackageSource {
     }
 
     /**
+     * The version tags the local cache holds for {@code ref}, ascending by precedence, each
+     * naming a commit the cache holds, so that {@link #offline()} can serve it. Never contacts
+     * a remote: the tags are the ones the host had when the cache last read them. Empty when
+     * there is no cache for {@code ref}. The resolver uses them for packages the lock already
+     * settles (docs/lockfile.md, "Settled packages").
+     */
+    default Optional<List<TaggedVersion>> cachedVersions(PackageRef ref) {
+        return Optional.empty();
+    }
+
+    /**
+     * Whether {@link #revision} would accept {@code commit} from the local cache alone: the
+     * cache holds it and a branch or tag fetched from the host reaches it (ING-29). Never
+     * contacts a remote. A source without a local cache answers {@code false}.
+     */
+    default boolean cachedRevision(PackageRef ref, String commit) {
+        return false;
+    }
+
+    /**
      * The tree of {@code commit} as an earlier {@link #materialize} verified it, when the source
      * recorded that its content hash is {@code hash} and the tree is still in place. It reads no
      * file of the tree and runs no process, so callers trust the record instead of hashing again.

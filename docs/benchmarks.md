@@ -609,20 +609,61 @@ What the numbers say:
 - These numbers come from small generated sources on one machine, with the noise described
   below; they show the shape, not what a real graph gains.
 
+## Settled packages (ING-40)
+
+Before is `main` at `487b21a`; after is the same plus ING-40
+([settled packages](lockfile.md#settled-packages)). Same laptop (Apple M3 Pro, 11 cores,
+JDK 25.0.5, git 2.50.1) on 2026-11-30, 3 runs per cell after one warmup, default
+`INGOT_JOBS` (8), both builds measured back to back in one session with the same harness.
+`update-one` raises one direct dependency to a version nobody required before; `add-one`
+adds one dependency that is not cached.
+
+| Scenario | Packages | Latency | Before | After | Connections before / after | Transferred before / after |
+| :-- | --: | --: | --: | --: | --: | --: |
+| update-one | 10 | 0 ms | 537 ms | 452 ms | 10 / 1 | 5.2 KiB / 533 B |
+| add-one | 10 | 0 ms | 638 ms | 526 ms | 11 / 1 | 10.0 / 4.8 KiB |
+| update-one | 10 | 50 ms | 1.15 s | 556 ms | 10 / 1 | 5.2 KiB / 533 B |
+| add-one | 10 | 50 ms | 1.30 s | 724 ms | 11 / 1 | 10.0 / 4.8 KiB |
+| update-one | 50 | 0 ms | 999 ms | 828 ms | 50 / 1 | 26.0 KiB / 533 B |
+| add-one | 50 | 0 ms | 1.04 s | 1.10 s | 51 / 1 | 30.8 / 4.8 KiB |
+| update-one | 50 | 50 ms | 2.20 s | 893 ms | 50 / 1 | 26.0 KiB / 533 B |
+| add-one | 50 | 50 ms | 2.34 s | 1.11 s | 51 / 1 | 30.8 / 4.8 KiB |
+
+A first baseline run earlier the same day gave the same before numbers within 8%
+(`update-one` at 50 packages and 50 ms: 2.19 s).
+
+- **One connection instead of one per package.** Only the changed package is read from its
+  host: one `ls-remote` for `update-one` (the new version's commit is already in the mirror,
+  which holds every tag it was created with), and the one `fetch` that creates the mirror
+  for `add-one`. Every other package is answered from the lock and its mirror.
+- **Latency no longer multiplies.** Before, each of the five graph levels waited for a round
+  of listings, so 50 ms of latency added 1.2 s at 50 packages. After, it adds 65 ms to
+  `update-one` and 15 ms to `add-one`.
+- **What is left is local.** At 50 packages the command still runs about 180 local git
+  processes: per settled repository a `for-each-ref` and a `cat-file --batch-check` to read
+  and check its cached tags, and one `cat-file` per manifest read (most packages have two
+  required versions), level after level, plus the JVM start. That is why `update-one` takes
+  828 ms even at 0 ms, against about 110 ms for the no-op fast path, and why `add-one` at 0
+  ms did not improve (the 50 `ls-remote` calls it saves are cheap on loopback; it creates
+  and materializes one new mirror on the critical path). Reading every manifest of one
+  repository and level in one `cat-file --batch` process is the next lever; it is not part
+  of this change.
+
 ## ADR-0011 budgets
 
 | Budget | Target | v0.2.0 | Main at `1ba82da` | Status |
 | :-- | :-- | :-- | :-- | :-- |
 | `ingot --version`, native image | 50 ms | No native image yet. On the JVM, `--version` takes 38 ms (median of 10, informal timing outside the harness) | Not measured | Not measurable |
 | No-op `lock --locked`, 50 packages, warm | 100 ms native, 400 ms JVM | 6.94 s at 0 ms, 17.55 s at 50 ms | 109 ms at 0 ms, 127 ms at 50 ms (p95 429 ms) | JVM budget met on main, not in v0.2.0; native not measurable |
-| One dependency changed, 50 packages, 50 ms | 1 s | `update-one` 18.03 s | 27.27 s (noisy run); 2.21 s with ING-28, 2.35 s with ING-29 | Not met |
+| One dependency changed, 50 packages, 50 ms | 1 s | `update-one` 18.03 s | 27.27 s (noisy run); 2.21 s with ING-28, 2.35 s with ING-29; 893 ms with ING-40 | Met with ING-40 (3 runs, one laptop) |
 | Cold, 100 packages, depth 5, 100 ms | 3 s | 74.24 s | 87.50 s (noisy run); 15.84 s with ING-28, 12.95 s with ING-29 | Not met |
 | Three projects sharing dependencies, disk | 1.2 times one project | 1.013 | 1.013 at 100 packages, 1.129 at 10; 1.145 at 10 with the store (ING-31), logical bytes | Met |
 
-The remaining time budgets need the rest of the planned architecture work. Parallel
-resolution (ING-28) and minimal fetch (ING-29) are measured above. What is left is that a
-command which has to resolve still lists the tags of every package, one level of the graph
-after another, so that a change to one dependency contacts every other package.
+Parallel resolution (ING-28), minimal fetch (ING-29) and settled packages (ING-40) are
+measured above. Since ING-40 a change to one dependency reads only that package's host;
+the remaining cost of that scenario is local git processes. The cold budget still needs one
+connection per repository and level of the graph, which ING-40 does not change: a cold
+cache has no lock entries or mirrors to answer from.
 
 ## Noise and limits
 
