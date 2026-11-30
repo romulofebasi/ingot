@@ -4,6 +4,7 @@ import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.hash.ContentHash;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestParser;
+import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
@@ -33,6 +34,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
@@ -48,13 +50,21 @@ import java.util.stream.Stream;
  * <p>Every tree {@link #materialize} hashes is recorded under {@code INGOT_HOME/verified}, and
  * {@link #verifiedTree} answers from those records without reading the tree or running git.
  * The {@link #verifying()} view ignores the records, so every tree is hashed again.
+ *
+ * <p>An instance is safe for concurrent use. Tags are listed and a mirror is fetched at most
+ * once per URL and instance, by the first caller; concurrent callers for the same URL wait
+ * for it. Creating or fetching into a mirror holds its {@link MirrorLock}, which also
+ * excludes other processes sharing {@code INGOT_HOME}; a new mirror is built in a temporary
+ * directory and renamed into place, so readers never see a partial one.
  */
 public final class GitSource implements PackageSource {
     private final Path home;
     private final GitRunner git;
     private final Consumer<String> warnings;
-    private final Map<String, List<TaggedVersion>> versions = new ConcurrentHashMap<>();
-    private final Set<String> fetched = ConcurrentHashMap.newKeySet();
+    private final Map<String, Once<List<TaggedVersion>>> versions = new ConcurrentHashMap<>();
+    private final Map<String, Once<Path>> fetched = new ConcurrentHashMap<>();
+    /** URLs whose tags this instance listed from the host itself. */
+    private final Set<String> listed = ConcurrentHashMap.newKeySet();
     private final boolean offline;
     private final boolean trustRecords;
     private final TreeRecords records;
@@ -82,7 +92,8 @@ public final class GitSource implements PackageSource {
 
     @Override
     public List<TaggedVersion> versions(PackageRef ref) {
-        return versions.computeIfAbsent(ref.url(), url -> offline ? toVersions(mirrorTags(cachedMirror(ref))) : listTags(ref));
+        return versions.computeIfAbsent(ref.url(), url -> new Once<>())
+                .get(() -> offline ? toVersions(mirrorTags(cachedMirror(ref))) : listTags(ref));
     }
 
     @Override
@@ -126,12 +137,13 @@ public final class GitSource implements PackageSource {
         Map<String, String> tags;
         if (r.exitCode() == 0) {
             tags = parseLsRemote(r.out());
+            listed.add(ref.url());
         } else {
             Path mirror = mirror(ref);
             if (!Files.isDirectory(mirror)) {
                 throw failure(ref, "list the tags of", r.stderr());
             }
-            warnings.accept("cannot reach " + ref.url() + " (" + firstLine(r.stderr()) + "); using the tags cached in " + mirror);
+            warn("cannot reach " + ref.url() + " (" + firstLine(r.stderr()) + "); using the tags cached in " + mirror);
             tags = mirrorTags(mirror);
         }
         return toVersions(tags);
@@ -181,7 +193,7 @@ public final class GitSource implements PackageSource {
 
     @Override
     public String revision(PackageRef ref, String commit) {
-        Path mirror = fetch(ref);
+        Path mirror = mirrorWith(ref, commit);
         if (git.run(mirror, List.of("cat-file", "-e", commit + "^{commit}")).exitCode() != 0) {
             throw new IngotException("commit " + commit + " of " + ref.path() + " was not found in " + ref.url()
                     + " (it must be reachable from a branch or tag)");
@@ -191,7 +203,7 @@ public final class GitSource implements PackageSource {
 
     @Override
     public Manifest manifest(PackageRef ref, String commit) {
-        Path mirror = fetch(ref);
+        Path mirror = mirrorWith(ref, commit);
         GitRunner.Result r = git.run(mirror, List.of("cat-file", "blob", commit + ":" + ManifestParser.FILE_NAME));
         if (r.exitCode() != 0) {
             revision(ref, commit);
@@ -207,7 +219,7 @@ public final class GitSource implements PackageSource {
 
     @Override
     public Materialized materialize(PackageRef ref, String label, String commit) {
-        Path mirror = fetch(ref);
+        Path mirror = mirrorWith(ref, commit);
         Path dir = treeDirectory(ref, label, commit);
         Tree tree = readTree(mirror, commit);
         String hash = tree.hash();
@@ -316,6 +328,10 @@ public final class GitSource implements PackageSource {
             // Another process materialized the same tree first; its content is verified on next use.
             return false;
         } catch (IOException e) {
+            if (Files.isDirectory(dir)) {
+                // The same, where renaming onto a non-empty directory reports another error (ENOTEMPTY).
+                return false;
+            }
             throw new IngotException("cannot write sources to " + dir + ": " + e.getMessage(), e);
         } finally {
             if (tmp != null) {
@@ -352,39 +368,114 @@ public final class GitSource implements PackageSource {
         }
     }
 
-    /** Ensures the mirror exists and has been fetched once in this process; offline, only that it exists. */
+    /**
+     * The mirror of {@code ref}, fetched first unless this instance already asked the host for
+     * its tags and the mirror holds {@code commit}. A commit names its content for good, so a
+     * cached one needs no second round trip: the tags that chose it came from {@code ls-remote},
+     * which is where moved tags are noticed. Without that {@code ls-remote} (a {@code rev}
+     * requirement, {@code fetch}), the mirror is fetched, so every repository a command reads
+     * online is still asked once.
+     */
+    private Path mirrorWith(PackageRef ref, String commit) {
+        Path mirror = mirror(ref);
+        if (!offline && listed.contains(ref.url()) && Files.isDirectory(mirror)
+                && git.run(mirror, List.of("cat-file", "-e", commit + "^{commit}")).exitCode() == 0) {
+            return mirror;
+        }
+        return fetch(ref);
+    }
+
+    /**
+     * Ensures the mirror exists and has been fetched once by this instance; offline, only that
+     * it exists. Concurrent callers for one URL wait for the first.
+     */
     private Path fetch(PackageRef ref) {
         if (offline) {
             return cachedMirror(ref);
         }
+        return fetched.computeIfAbsent(ref.url(), url -> new Once<>()).get(() -> update(ref));
+    }
+
+    /** Creates or fetches into the mirror of {@code ref} while holding its lock. */
+    private Path update(PackageRef ref) {
         Path mirror = mirror(ref);
-        if (fetched.contains(ref.url())) {
-            return mirror;
-        }
-        synchronized (this) {
-            if (fetched.contains(ref.url())) {
+        MirrorLock lock = MirrorLock.acquire(mirror);
+        try {
+            if (!Files.isDirectory(mirror)) {
+                create(ref, mirror);
                 return mirror;
             }
-            boolean existed = Files.isDirectory(mirror);
-            if (!existed) {
-                try {
-                    Files.createDirectories(mirror.getParent());
-                } catch (IOException e) {
-                    throw new IngotException("cannot create " + mirror.getParent() + ": " + e.getMessage(), e);
-                }
-                git.check(null, List.of("init", "--bare", "--quiet", mirror.toString()));
-            }
-            GitRunner.Result r = git.run(mirror, List.of("fetch", "--quiet", "--force", "--no-write-fetch-head", ref.url(),
-                    "+refs/tags/*:refs/tags/*", "+refs/heads/*:refs/heads/*"));
+            GitRunner.Result r = git.run(mirror, fetchArguments(ref));
             if (r.exitCode() != 0) {
-                if (!existed) {
-                    deleteQuietly(mirror);
-                    throw failure(ref, "fetch", r.stderr());
-                }
-                warnings.accept("cannot fetch " + ref.url() + " (" + firstLine(r.stderr()) + "); using the cached mirror");
+                warn("cannot fetch " + ref.url() + " (" + firstLine(r.stderr()) + "); using the cached mirror");
             }
-            fetched.add(ref.url());
             return mirror;
+        } finally {
+            lock.close();
+        }
+    }
+
+    /**
+     * Builds the mirror in a temporary directory next to it and renames it into place, so the
+     * mirror directory, once it exists, is complete. Called with the mirror lock held, so a
+     * temporary directory left for this mirror by a process that died is removed first.
+     */
+    private void create(PackageRef ref, Path mirror) {
+        Path parent = mirror.getParent();
+        String prefix = mirror.getFileName() + ".tmp-";
+        Path tmp;
+        try {
+            Files.createDirectories(parent);
+            try (Stream<Path> stale = Files.list(parent)) {
+                stale.filter(p -> p.getFileName().toString().startsWith(prefix)).forEach(GitSource::deleteQuietly);
+            }
+            tmp = Files.createTempDirectory(parent, prefix);
+        } catch (IOException e) {
+            throw new IngotException("cannot create a mirror in " + parent + ": " + e.getMessage(), e);
+        }
+        try {
+            git.check(null, List.of("init", "--bare", "--quiet", tmp.toString()));
+            GitRunner.Result r = git.run(tmp, fetchArguments(ref));
+            if (r.exitCode() != 0) {
+                throw failure(ref, "fetch", r.stderr());
+            }
+            try {
+                Files.move(tmp, mirror, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, mirror);
+            }
+            tmp = null;
+        } catch (IOException e) {
+            throw new IngotException("cannot create the mirror " + mirror + ": " + e.getMessage(), e);
+        } finally {
+            if (tmp != null) {
+                deleteQuietly(tmp);
+            }
+        }
+    }
+
+    private static List<String> fetchArguments(PackageRef ref) {
+        return List.of("fetch", "--quiet", "--force", "--no-write-fetch-head", ref.url(), "+refs/tags/*:refs/tags/*",
+                "+refs/heads/*:refs/heads/*");
+    }
+
+    /** A warning, held in order when called from a {@link Parallel} batch. */
+    private void warn(String message) {
+        Parallel.warn(warnings, message);
+    }
+
+    /**
+     * A value computed once by the first caller; concurrent callers wait for it. A failure is
+     * not kept, so the next caller tries again, as a single-threaded cache would.
+     */
+    private static final class Once<T> {
+        private T value;
+
+        synchronized T get(Supplier<T> compute) {
+            if (value == null) {
+                value = compute.get();
+            }
+            return value;
         }
     }
 

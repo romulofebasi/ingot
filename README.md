@@ -202,6 +202,9 @@ When `ingot.lock` and the cache already answer, `lock`, `fetch` and `model` make
 call; add `--refresh` to ask the git hosts anyway ([the fast path](docs/lockfile.md#the-fast-path)).
 Each source tree is hashed once and recorded, so a warm command reads no package file; add
 `--verify` to hash every tree again, as CI should ([verify once](docs/lockfile.md#verify-once)).
+Tags, fetches and trees of different repositories are handled in parallel, at most 8 git
+operations per host at once; set `INGOT_JOBS` to change that, or to 1 to run sequentially. The
+result never depends on it ([parallel resolution](docs/architecture.md#parallel-resolution)).
 
 ## Badges for your repository
 

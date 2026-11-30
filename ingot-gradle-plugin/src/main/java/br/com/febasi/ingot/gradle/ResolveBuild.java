@@ -3,6 +3,7 @@ package br.com.febasi.ingot.gradle;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.manifest.ManifestParser;
+import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.source.Materialized;
@@ -82,7 +83,11 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
             source = source.verifying();
         }
         try {
-            Workspace.LockResult r = new Workspace(root, source).lock(locked, !locked, getParameters().getRefresh().get());
+            // One job: the configuration cache leaves untracked only the file system access of the
+            // thread evaluating this value source, so the core must not hand work to other threads
+            // here (docs/gradle-plugin.md, configuration).
+            Workspace.LockResult r = new Workspace(root, source, Parallel.jobs(1))
+                    .lock(locked, !locked, getParameters().getRefresh().get());
             if (r.changed() && !locked) {
                 LOGGER.lifecycle("ingot: wrote " + root.resolve("ingot.lock"));
             }

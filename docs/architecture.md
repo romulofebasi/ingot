@@ -139,6 +139,39 @@ MVS never picks "the latest tag". It picks the highest version **someone asked f
 Upgrading is an explicit act (`ingot update`, planned) that edits a manifest, so a
 new upstream release can never change a build by itself.
 
+### Parallel resolution
+
+The traversal is breadth first and runs one level of the requirement graph at a time. For
+each level, the manifests of the newly reached versions are read in parallel, then the tags
+of every package those manifests require are listed in parallel (one `ls-remote` per URL),
+and the next level follows. After resolution, trees are materialized and hashed in
+parallel, and `fetch`, the lock fast path and `--verify` do the same per locked package. A
+cold resolution therefore costs about one round of tag listings and one of fetches per level
+of the graph and per `INGOT_JOBS` packages within a level, not one per package.
+
+Parallel work goes through `Parallel` in the core: one virtual thread per repository URL,
+and a semaphore per host that admits at most `INGOT_JOBS` items at once (default 8). Each
+running item holds one git process and, over SSH or HTTPS, one connection to its host, so
+the bound protects the host rather than the local CPU. 8 stays below the 10 unauthenticated
+connections at which a default OpenSSH server (`MaxStartups 10:30:100`) starts dropping new
+ones, and below the 32 connections `git daemon` allows by default. `INGOT_JOBS=1` runs
+everything sequentially.
+
+Nothing observable depends on the scheduling:
+
+- Work for one URL runs in order on one thread, so a `PackageSource` never sees two calls
+  for the same repository at once, and the first caller of a URL does the `ls-remote` and
+  the fetch.
+- Results are consumed in the order a sequential traversal produces them. The build list,
+  the requirement paths in a conflict, `ingot.lock` and `ingot.model/1` are the same at any
+  `INGOT_JOBS`.
+- Warnings raised inside a parallel item are held and printed when the traversal reaches
+  that item, so they appear in sequential order.
+- The error reported is the one a sequential run meets first, even when a later item
+  failed earlier in time. Once it is known, the items still running are interrupted (their
+  git processes and helpers are killed) and the command waits for them to end before it
+  fails.
+
 ## Integrity
 
 | Threat | Defense |
@@ -158,7 +191,8 @@ copy and an exported bundle produce the same value. See [lockfile.md](lockfile.m
 ```
 $INGOT_HOME (default ~/.ingot)
 ├── git/
-│   └── <sha256(url)[0:16]>.git      bare mirror, one per repository URL
+│   ├── <sha256(url)[0:16]>.git      bare mirror, one per repository URL
+│   └── <sha256(url)[0:16]>.git.lock lock file of that mirror (never deleted)
 ├── src/
 │   └── <path>@<version>-<commit[0:12]>/   read-only source tree, extracted from the mirror
 ├── verified/
@@ -167,12 +201,37 @@ $INGOT_HOME (default ~/.ingot)
 ```
 
 Mirrors make repeated resolution offline-capable: `ls-remote` is attempted first and a
-network failure falls back to the mirror's tags with a warning. When `ingot.lock` matches
+network failure falls back to the mirror's tags with a warning. Once `ls-remote` has
+answered for a repository, its mirror is fetched only when it lacks a commit those tags
+name: a commit names its content for good, so a cached one needs no second round trip, and
+moved tags are noticed by `ls-remote` itself. A repository read without listing its tags (a
+`rev` requirement, `ingot fetch --refresh`) is still fetched, so every repository a command
+reads online is asked once. The mirror's own tags, used only for the offline fallback, are
+as fresh as its last fetch. When `ingot.lock` matches
 the manifest and the mirrors hold every locked commit, commands skip the network
 entirely ([lock fast path](lockfile.md#the-fast-path)). A tree is hashed once when it is
 written or checked and the result is recorded under `verified/`; later commands trust the
 record and read no file of the tree until `--verify` asks
 ([verify once](lockfile.md#verify-once)). Source trees are never modified in place. Bridges write their build outputs outside `src/`.
+
+Several processes may share one `$INGOT_HOME` at once: two `ingot` commands, a Gradle build
+and the language server, or parallel CI jobs on one machine. The cache stays consistent
+because nothing is ever written in place:
+
+- Creating a mirror or fetching into it holds an exclusive operating system lock on its
+  `.lock` file, taken by polling `tryLock` (blocking POSIX locks can report a false deadlock
+  between multithreaded processes). Threads of one JVM take an in-process lock first,
+  because the JVM holds file locks per process. The kernel releases the lock when a process
+  dies, so there is no stale lock to clean up, and the file is never deleted, so two
+  processes can never lock different files.
+- A new mirror is built in a temporary directory next to it and renamed into place, so a
+  mirror that exists is complete. A temporary directory left by a process that died is
+  removed by the next process that creates that mirror, under its lock.
+- Reading a mirror takes no lock: git writes objects before the refs that name them and
+  replaces refs by rename, so readers see the old or the new state, never a partial one.
+- Source trees and verification records are written to temporary names and renamed. When
+  two processes write the same tree, the second rename fails, the first tree stays, and
+  its content is verified on next use.
 
 The layout above is v0.2.0. From v0.3.0 the global store of
 [ADR-0012](adr/0012-global-content-addressed-store.md) replaces per-version copies:

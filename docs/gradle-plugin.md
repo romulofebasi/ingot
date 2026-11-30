@@ -182,6 +182,13 @@ For a build list with `github.com/acme/money-java` and `github.com/acme/decimal-
   package directory is still read by Gradle as project properties of that project.
 - `INGOT_HOME` selects the cache (default `~/.ingot`). The Gradle property `ingot.home`
   overrides it for one build.
+- The plugin resolves, fetches and materializes sequentially and ignores `INGOT_JOBS`. The
+  configuration cache leaves untracked only the file system access of the thread that
+  evaluates the plugin's value source; work on other threads would turn every mirror check
+  and every hashed source file into a configuration input. The warm path makes no network
+  call, so this only costs time on a cold or `-Pingot.refresh=true` build; CI that starts
+  cold can run `ingot fetch` (parallel, see
+  [parallel resolution](architecture.md#parallel-resolution)) before Gradle.
 
 ## The lock and CI
 

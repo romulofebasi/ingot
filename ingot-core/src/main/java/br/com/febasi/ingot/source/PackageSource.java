@@ -7,6 +7,11 @@ import java.util.Optional;
 /**
  * Where packages come from. The resolver only talks to this interface, so it can be tested
  * with an in-memory source and later served by vendored trees or exported bundles (ADR-0008).
+ *
+ * <p>Implementations must be safe for concurrent use: the resolver and the workspace call
+ * them from several threads at once through {@code Parallel}. Within one such batch, calls
+ * for the same repository URL never overlap and arrive in traversal order; calls for
+ * different URLs do.
  */
 public interface PackageSource {
     /** Every semver tag of the package, ascending by precedence. */
