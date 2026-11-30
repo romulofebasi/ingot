@@ -24,4 +24,5 @@ Task prefix: `ING`. Standards: <https://github.com/romulofebasi/febasi-standards
 sh scripts/check-versions.sh       # Java pin consistency
 ./gradlew :ingot-cli:installDist   # build/install/ingot/bin/ingot
 sh scripts/bench.sh --quick        # benchmarks, never part of check (docs/benchmarks.md)
+sh scripts/compare.sh              # comparison with Maven and Gradle, speed and setup cost
 ```

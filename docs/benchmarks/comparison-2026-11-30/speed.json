@@ -1,0 +1,4523 @@
+{
+  "schema": "ingot.bench/1",
+  "kind": "comparison",
+  "environment": {
+    "timestamp": "2026-11-30T14:40:59.588860Z",
+    "os": "Mac OS X 26.5.1",
+    "arch": "aarch64",
+    "cores": 11,
+    "cpu": "Apple M3 Pro",
+    "javaHome": "~/.gradle/jdks/eclipse_adoptium-25-aarch64-os_x.2/jdk-25.0.5.1+2/Contents/Home",
+    "jdk": "openjdk version \"25.0.5.1\" 2026-11-17 LTS",
+    "git": "git version 2.50.1 (Apple Git-155)",
+    "maven39": "Apache Maven 3.9.16 (2bdd9fddda4b155ebf8000e807eb73fd829a51d5)",
+    "maven4": "Apache Maven 4.0.0-rc-5 (fb3ecaef88106acb40467a450248dfdbd75f3b35)",
+    "gradle": "gradle-9.9.3",
+    "ingotVersion": "0.2.0",
+    "commit": "1bcb52961415003c60d5f1ac07d3fcd08c3f613a",
+    "dirty": true
+  },
+  "config": {
+    "runs": 5,
+    "warmup": 1,
+    "latenciesMs": [0, 50],
+    "variants": ["maven-3.9", "maven-4", "gradle", "gradle-composite", "ingot-cli", "ingot-gradle", "ingot-maven-3.9", "ingot-maven-4"],
+    "scenarios": ["cold", "warm", "no-op", "add-one"],
+    "daemons": ["cold", "warm"],
+    "task": "compile a consumer of lib-a 1.0.0, which depends on lib-b 1.0.0; add-one adds lib-c",
+    "javacRelease": 25,
+    "server": "PrivateRegistry on 127.0.0.1: maven2 layout and git smart HTTP (git http-backend), token required, no TLS",
+    "latencyModel": "round trip added by a loopback TCP proxy, half in each direction; bandwidth not limited",
+    "statistic": "median of the measured runs; p95 is nearest rank, the slowest run below 20 runs"
+  },
+  "results": [
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "maven-3.9",
+      "toolDescription": "Maven 3.9 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1375.9,
+        "p95": 1404.8,
+        "min": 1356.3,
+        "max": 1404.8,
+        "mean": 1379.5,
+        "samples": [1404.8, 1375.9, 1384.8, 1375.6, 1356.3]
+      },
+      "httpRequests": {
+        "median": 9,
+        "p95": 9,
+        "min": 9,
+        "max": 9,
+        "mean": 9,
+        "samples": [9, 9, 9, 9, 9]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 6116,
+        "p95": 6116,
+        "min": 6116,
+        "max": 6116,
+        "mean": 6116,
+        "samples": [6116, 6116, 6116, 6116, 6116]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "maven-3.9",
+      "toolDescription": "Maven 3.9 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1287.6,
+        "p95": 1415.8,
+        "min": 1260.7,
+        "max": 1415.8,
+        "mean": 1314.9,
+        "samples": [1415.8, 1347.5, 1263.0, 1260.7, 1287.6]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "maven-3.9",
+      "toolDescription": "Maven 3.9 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 939.3,
+        "p95": 1010.5,
+        "min": 922.7,
+        "max": 1010.5,
+        "mean": 961.0,
+        "samples": [1010.5, 922.7, 995.7, 936.9, 939.3]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "maven-3.9",
+      "toolDescription": "Maven 3.9 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1254.3,
+        "p95": 1271.5,
+        "min": 1196.7,
+        "max": 1271.5,
+        "mean": 1237.1,
+        "samples": [1254.3, 1256.2, 1206.8, 1271.5, 1196.7]
+      },
+      "httpRequests": {
+        "median": 5,
+        "p95": 5,
+        "min": 5,
+        "max": 5,
+        "mean": 5,
+        "samples": [5, 5, 5, 5, 5]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 3064,
+        "p95": 3064,
+        "min": 3064,
+        "max": 3064,
+        "mean": 3064,
+        "samples": [3064, 3064, 3064, 3064, 3064]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "maven-4",
+      "toolDescription": "Maven 4 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1265.5,
+        "p95": 1310.8,
+        "min": 1247.1,
+        "max": 1310.8,
+        "mean": 1270.7,
+        "samples": [1252.6, 1247.1, 1310.8, 1277.6, 1265.5]
+      },
+      "httpRequests": {
+        "median": 14,
+        "p95": 14,
+        "min": 14,
+        "max": 14,
+        "mean": 14,
+        "samples": [14, 14, 14, 14, 14]
+      },
+      "unauthorizedRequests": {
+        "median": 5,
+        "p95": 5,
+        "min": 5,
+        "max": 5,
+        "mean": 5,
+        "samples": [5, 5, 5, 5, 5]
+      },
+      "connections": {
+        "median": 4,
+        "p95": 4,
+        "min": 4,
+        "max": 4,
+        "mean": 4,
+        "samples": [4, 4, 4, 4, 4]
+      },
+      "bytesTransferred": {
+        "median": 7415,
+        "p95": 7415,
+        "min": 7415,
+        "max": 7415,
+        "mean": 7415,
+        "samples": [7415, 7415, 7415, 7415, 7415]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "maven-4",
+      "toolDescription": "Maven 4 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1150.0,
+        "p95": 1264.3,
+        "min": 1134.4,
+        "max": 1264.3,
+        "mean": 1188.7,
+        "samples": [1137.7, 1257.2, 1150.0, 1134.4, 1264.3]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "maven-4",
+      "toolDescription": "Maven 4 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 951.5,
+        "p95": 1077.7,
+        "min": 946.7,
+        "max": 1077.7,
+        "mean": 977.2,
+        "samples": [1077.7, 951.1, 959.2, 946.7, 951.5]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "maven-4",
+      "toolDescription": "Maven 4 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1194.6,
+        "p95": 1231.7,
+        "min": 1188.9,
+        "max": 1231.7,
+        "mean": 1200.3,
+        "samples": [1231.7, 1188.9, 1195.9, 1190.2, 1194.6]
+      },
+      "httpRequests": {
+        "median": 6,
+        "p95": 6,
+        "min": 6,
+        "max": 6,
+        "mean": 6,
+        "samples": [6, 6, 6, 6, 6]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 3109,
+        "p95": 3109,
+        "min": 3109,
+        "max": 3109,
+        "mean": 3109,
+        "samples": [3109, 3109, 3109, 3109, 3109]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 3032.7,
+        "p95": 3065.0,
+        "min": 3020.6,
+        "max": 3065.0,
+        "mean": 3039.7,
+        "samples": [3020.6, 3065.0, 3032.7, 3026.5, 3053.8]
+      },
+      "httpRequests": {
+        "median": 6,
+        "p95": 6,
+        "min": 6,
+        "max": 6,
+        "mean": 6,
+        "samples": [6, 6, 6, 6, 6]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 4551,
+        "p95": 4551,
+        "min": 4551,
+        "max": 4551,
+        "mean": 4551,
+        "samples": [4551, 4551, 4551, 4551, 4551]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1408.1,
+        "p95": 1445.9,
+        "min": 1390.7,
+        "max": 1445.9,
+        "mean": 1411.5,
+        "samples": [1401.2, 1390.7, 1445.9, 1408.1, 1411.6]
+      },
+      "httpRequests": {
+        "median": 6,
+        "p95": 6,
+        "min": 6,
+        "max": 6,
+        "mean": 6,
+        "samples": [6, 6, 6, 6, 6]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 4551,
+        "p95": 4551,
+        "min": 4551,
+        "max": 4551,
+        "mean": 4551,
+        "samples": [4551, 4551, 4551, 4551, 4551]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 2709.0,
+        "p95": 2866.7,
+        "min": 2683.8,
+        "max": 2866.7,
+        "mean": 2740.9,
+        "samples": [2692.4, 2866.7, 2709.0, 2683.8, 2752.3]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 394.1,
+        "p95": 401.3,
+        "min": 384.2,
+        "max": 401.3,
+        "mean": 393.0,
+        "samples": [401.3, 390.5, 394.8, 394.1, 384.2]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 2177.1,
+        "p95": 2309.2,
+        "min": 2119.0,
+        "max": 2309.2,
+        "mean": 2209.0,
+        "samples": [2177.1, 2119.0, 2309.2, 2272.4, 2167.2]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 360.4,
+        "p95": 365.7,
+        "min": 340.1,
+        "max": 365.7,
+        "mean": 354.5,
+        "samples": [361.0, 360.4, 345.3, 340.1, 365.7]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 5019.8,
+        "p95": 5227.6,
+        "min": 4914.5,
+        "max": 5227.6,
+        "mean": 5029.0,
+        "samples": [4914.5, 5062.9, 5019.8, 5227.6, 4920.1]
+      },
+      "httpRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 2052,
+        "p95": 2052,
+        "min": 2052,
+        "max": 2052,
+        "mean": 2052,
+        "samples": [2052, 2052, 2052, 2052, 2052]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 654.9,
+        "p95": 764.3,
+        "min": 604.1,
+        "max": 764.3,
+        "mean": 680.4,
+        "samples": [740.0, 654.9, 638.7, 764.3, 604.1]
+      },
+      "httpRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 2052,
+        "p95": 2059,
+        "min": 2052,
+        "max": 2059,
+        "mean": 2055,
+        "samples": [2052, 2052, 2052, 2059, 2059]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 3306.3,
+        "p95": 3472.9,
+        "min": 3163.7,
+        "max": 3472.9,
+        "mean": 3335.8,
+        "samples": [3472.9, 3448.4, 3287.8, 3163.7, 3306.3]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 8046,
+        "p95": 8046,
+        "min": 8046,
+        "max": 8046,
+        "mean": 8046,
+        "samples": [8046, 8046, 8046, 8046, 8046]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1626.0,
+        "p95": 1663.5,
+        "min": 1618.4,
+        "max": 1663.5,
+        "mean": 1633.4,
+        "samples": [1618.4, 1635.4, 1663.5, 1623.4, 1626.0]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 8046,
+        "p95": 8046,
+        "min": 8046,
+        "max": 8046,
+        "mean": 8046,
+        "samples": [8046, 8046, 8046, 8046, 8046]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 2789.4,
+        "p95": 7298.5,
+        "min": 2702.0,
+        "max": 7298.5,
+        "mean": 3693.1,
+        "samples": [2757.1, 2789.4, 2702.0, 2918.6, 7298.5]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 666.2,
+        "p95": 753.5,
+        "min": 572.9,
+        "max": 753.5,
+        "mean": 659.5,
+        "samples": [666.2, 572.9, 614.6, 690.3, 753.5]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 2938.2,
+        "p95": 3359.9,
+        "min": 2780.4,
+        "max": 3359.9,
+        "mean": 3001.9,
+        "samples": [3026.6, 2904.4, 3359.9, 2780.4, 2938.2]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 496.9,
+        "p95": 522.0,
+        "min": 464.3,
+        "max": 522.0,
+        "mean": 495.0,
+        "samples": [514.7, 464.3, 496.9, 476.9, 522.0]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 3208.0,
+        "p95": 3526.9,
+        "min": 3129.4,
+        "max": 3526.9,
+        "mean": 3276.8,
+        "samples": [3526.9, 3138.9, 3129.4, 3380.9, 3208.0]
+      },
+      "httpRequests": {
+        "median": 4,
+        "p95": 4,
+        "min": 4,
+        "max": 4,
+        "mean": 4,
+        "samples": [4, 4, 4, 4, 4]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 3972,
+        "p95": 3972,
+        "min": 3972,
+        "max": 3972,
+        "mean": 3972,
+        "samples": [3972, 3972, 3972, 3972, 3972]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 588.2,
+        "p95": 2205.8,
+        "min": 567.8,
+        "max": 2205.8,
+        "mean": 921.9,
+        "samples": [2205.8, 588.2, 567.8, 580.0, 667.7]
+      },
+      "httpRequests": {
+        "median": 4,
+        "p95": 4,
+        "min": 4,
+        "max": 4,
+        "mean": 4,
+        "samples": [4, 4, 4, 4, 4]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 3972,
+        "p95": 3972,
+        "min": 3972,
+        "max": 3972,
+        "mean": 3972,
+        "samples": [3972, 3972, 3972, 3972, 3972]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "ingot-cli",
+      "toolDescription": "ingot lock: resolve and fetch sources only, no compilation",
+      "daemon": null,
+      "command": "ingot lock",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 614.5,
+        "p95": 688.7,
+        "min": 572.4,
+        "max": 688.7,
+        "mean": 617.4,
+        "samples": [572.4, 573.8, 637.5, 688.7, 614.5]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 7640,
+        "p95": 7640,
+        "min": 7640,
+        "max": 7640,
+        "mean": 7640,
+        "samples": [7640, 7640, 7640, 7640, 7640]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "ingot-cli",
+      "toolDescription": "ingot lock: resolve and fetch sources only, no compilation",
+      "daemon": null,
+      "command": "ingot lock",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 152.4,
+        "p95": 194.6,
+        "min": 144.4,
+        "max": 194.6,
+        "mean": 161.1,
+        "samples": [165.8, 194.6, 144.4, 148.4, 152.4]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "ingot-cli",
+      "toolDescription": "ingot lock: resolve and fetch sources only, no compilation",
+      "daemon": null,
+      "command": "ingot lock",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 84.9,
+        "p95": 102.3,
+        "min": 81.6,
+        "max": 102.3,
+        "mean": 88.5,
+        "samples": [82.2, 84.9, 81.6, 102.3, 91.4]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "ingot-cli",
+      "toolDescription": "ingot lock: resolve and fetch sources only, no compilation",
+      "daemon": null,
+      "command": "ingot lock",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 568.0,
+        "p95": 1007.9,
+        "min": 520.6,
+        "max": 1007.9,
+        "mean": 666.6,
+        "samples": [699.4, 1007.9, 520.6, 568.0, 537.4]
+      },
+      "httpRequests": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "unauthorizedRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "connections": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "bytesTransferred": {
+        "median": 7585,
+        "p95": 7585,
+        "min": 7585,
+        "max": 7585,
+        "mean": 7585,
+        "samples": [7585, 7585, 7585, 7585, 7585]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 4271.4,
+        "p95": 4459.1,
+        "min": 3625.5,
+        "max": 4459.1,
+        "mean": 4072.6,
+        "samples": [4356.7, 4271.4, 4459.1, 3650.0, 3625.5]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 7640,
+        "p95": 7640,
+        "min": 7640,
+        "max": 7640,
+        "mean": 7640,
+        "samples": [7640, 7640, 7640, 7640, 7640]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1974.9,
+        "p95": 1999.1,
+        "min": 1947.0,
+        "max": 1999.1,
+        "mean": 1973.8,
+        "samples": [1974.9, 1966.0, 1947.0, 1999.1, 1981.8]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 7640,
+        "p95": 7640,
+        "min": 7640,
+        "max": 7640,
+        "mean": 7640,
+        "samples": [7640, 7640, 7640, 7640, 7640]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 3041.0,
+        "p95": 3063.5,
+        "min": 2997.0,
+        "max": 3063.5,
+        "mean": 3038.2,
+        "samples": [3063.5, 3041.0, 3031.1, 2997.0, 3058.1]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 519.9,
+        "p95": 539.3,
+        "min": 509.1,
+        "max": 539.3,
+        "mean": 523.2,
+        "samples": [533.0, 539.3, 514.7, 519.9, 509.1]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 2350.8,
+        "p95": 2545.4,
+        "min": 2136.4,
+        "max": 2545.4,
+        "mean": 2339.8,
+        "samples": [2359.6, 2136.4, 2545.4, 2350.8, 2306.7]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 355.5,
+        "p95": 363.5,
+        "min": 347.1,
+        "max": 363.5,
+        "mean": 354.7,
+        "samples": [348.2, 359.0, 363.5, 355.5, 347.1]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 5291.9,
+        "p95": 6709.7,
+        "min": 4519.5,
+        "max": 6709.7,
+        "mean": 5419.5,
+        "samples": [5660.1, 6709.7, 5291.9, 4916.2, 4519.5]
+      },
+      "httpRequests": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "unauthorizedRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "connections": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "bytesTransferred": {
+        "median": 7585,
+        "p95": 7585,
+        "min": 7585,
+        "max": 7585,
+        "mean": 7585,
+        "samples": [7585, 7585, 7585, 7585, 7585]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1141.2,
+        "p95": 1333.6,
+        "min": 1038.5,
+        "max": 1333.6,
+        "mean": 1155.7,
+        "samples": [1333.6, 1038.5, 1177.2, 1087.8, 1141.2]
+      },
+      "httpRequests": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "unauthorizedRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "connections": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "bytesTransferred": {
+        "median": 7585,
+        "p95": 7585,
+        "min": 7585,
+        "max": 7585,
+        "mean": 7585,
+        "samples": [7585, 7585, 7585, 7585, 7585]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "ingot-maven-3.9",
+      "toolDescription": "Maven 3.9 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 2199.4,
+        "p95": 2296.2,
+        "min": 2135.8,
+        "max": 2296.2,
+        "mean": 2211.2,
+        "samples": [2296.2, 2199.4, 2170.0, 2254.8, 2135.8]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 7640,
+        "p95": 7640,
+        "min": 7640,
+        "max": 7640,
+        "mean": 7640,
+        "samples": [7640, 7640, 7640, 7640, 7640]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "ingot-maven-3.9",
+      "toolDescription": "Maven 3.9 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1618.4,
+        "p95": 1708.2,
+        "min": 1480.4,
+        "max": 1708.2,
+        "mean": 1612.1,
+        "samples": [1480.4, 1572.0, 1681.5, 1618.4, 1708.2]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "ingot-maven-3.9",
+      "toolDescription": "Maven 3.9 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1364.7,
+        "p95": 1860.6,
+        "min": 1222.7,
+        "max": 1860.6,
+        "mean": 1432.0,
+        "samples": [1329.2, 1382.6, 1222.7, 1860.6, 1364.7]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "ingot-maven-3.9",
+      "toolDescription": "Maven 3.9 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1602.6,
+        "p95": 2351.0,
+        "min": 1566.1,
+        "max": 2351.0,
+        "mean": 1825.7,
+        "samples": [1594.9, 1602.6, 2013.7, 1566.1, 2351.0]
+      },
+      "httpRequests": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "unauthorizedRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "connections": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "bytesTransferred": {
+        "median": 7585,
+        "p95": 7585,
+        "min": 7585,
+        "max": 7585,
+        "mean": 7585,
+        "samples": [7585, 7585, 7585, 7585, 7585]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "ingot-maven-4",
+      "toolDescription": "Maven 4 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1795.3,
+        "p95": 1856.8,
+        "min": 1753.5,
+        "max": 1856.8,
+        "mean": 1798.6,
+        "samples": [1806.6, 1753.5, 1780.6, 1795.3, 1856.8]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 7640,
+        "p95": 7640,
+        "min": 7640,
+        "max": 7640,
+        "mean": 7640,
+        "samples": [7640, 7640, 7640, 7640, 7640]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "ingot-maven-4",
+      "toolDescription": "Maven 4 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1440.7,
+        "p95": 1530.2,
+        "min": 1413.6,
+        "max": 1530.2,
+        "mean": 1451.1,
+        "samples": [1440.7, 1425.7, 1413.6, 1445.4, 1530.2]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "ingot-maven-4",
+      "toolDescription": "Maven 4 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1111.5,
+        "p95": 1178.6,
+        "min": 1094.9,
+        "max": 1178.6,
+        "mean": 1123.8,
+        "samples": [1111.5, 1128.5, 1105.3, 1178.6, 1094.9]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "ingot-maven-4",
+      "toolDescription": "Maven 4 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1666.2,
+        "p95": 1707.5,
+        "min": 1619.7,
+        "max": 1707.5,
+        "mean": 1669.3,
+        "samples": [1619.7, 1707.5, 1651.0, 1666.2, 1702.1]
+      },
+      "httpRequests": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "unauthorizedRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "connections": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "bytesTransferred": {
+        "median": 7585,
+        "p95": 7585,
+        "min": 7585,
+        "max": 7585,
+        "mean": 7585,
+        "samples": [7585, 7585, 7585, 7585, 7585]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "maven-3.9",
+      "toolDescription": "Maven 3.9 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1834.0,
+        "p95": 1850.5,
+        "min": 1808.1,
+        "max": 1850.5,
+        "mean": 1832.3,
+        "samples": [1850.5, 1808.1, 1839.2, 1829.9, 1834.0]
+      },
+      "httpRequests": {
+        "median": 9,
+        "p95": 9,
+        "min": 9,
+        "max": 9,
+        "mean": 9,
+        "samples": [9, 9, 9, 9, 9]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 6116,
+        "p95": 6116,
+        "min": 6116,
+        "max": 6116,
+        "mean": 6116,
+        "samples": [6116, 6116, 6116, 6116, 6116]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "maven-3.9",
+      "toolDescription": "Maven 3.9 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1142.3,
+        "p95": 1217.1,
+        "min": 1110.5,
+        "max": 1217.1,
+        "mean": 1158.3,
+        "samples": [1110.5, 1217.1, 1139.4, 1182.2, 1142.3]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "maven-3.9",
+      "toolDescription": "Maven 3.9 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 926.1,
+        "p95": 940.9,
+        "min": 889.9,
+        "max": 940.9,
+        "mean": 921.5,
+        "samples": [916.9, 926.1, 934.0, 940.9, 889.9]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "maven-3.9",
+      "toolDescription": "Maven 3.9 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1568.9,
+        "p95": 1586.2,
+        "min": 1542.7,
+        "max": 1586.2,
+        "mean": 1566.0,
+        "samples": [1542.7, 1586.2, 1568.9, 1576.5, 1555.9]
+      },
+      "httpRequests": {
+        "median": 5,
+        "p95": 5,
+        "min": 5,
+        "max": 5,
+        "mean": 5,
+        "samples": [5, 5, 5, 5, 5]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 3064,
+        "p95": 3064,
+        "min": 3064,
+        "max": 3064,
+        "mean": 3064,
+        "samples": [3064, 3064, 3064, 3064, 3064]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "maven-4",
+      "toolDescription": "Maven 4 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2295.9,
+        "p95": 2298.3,
+        "min": 2197.1,
+        "max": 2298.3,
+        "mean": 2274.1,
+        "samples": [2295.9, 2297.2, 2298.3, 2282.0, 2197.1]
+      },
+      "httpRequests": {
+        "median": 14,
+        "p95": 14,
+        "min": 14,
+        "max": 14,
+        "mean": 14,
+        "samples": [14, 14, 14, 14, 14]
+      },
+      "unauthorizedRequests": {
+        "median": 5,
+        "p95": 5,
+        "min": 5,
+        "max": 5,
+        "mean": 5,
+        "samples": [5, 5, 5, 5, 5]
+      },
+      "connections": {
+        "median": 4,
+        "p95": 4,
+        "min": 4,
+        "max": 4,
+        "mean": 4,
+        "samples": [4, 4, 4, 4, 4]
+      },
+      "bytesTransferred": {
+        "median": 7415,
+        "p95": 7415,
+        "min": 7415,
+        "max": 7415,
+        "mean": 7415,
+        "samples": [7415, 7415, 7415, 7415, 7415]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "maven-4",
+      "toolDescription": "Maven 4 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1146.9,
+        "p95": 1167.4,
+        "min": 1132.4,
+        "max": 1167.4,
+        "mean": 1146.9,
+        "samples": [1167.4, 1135.3, 1152.4, 1146.9, 1132.4]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "maven-4",
+      "toolDescription": "Maven 4 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 969.5,
+        "p95": 979.8,
+        "min": 952.4,
+        "max": 979.8,
+        "mean": 968.2,
+        "samples": [979.8, 969.5, 967.9, 971.5, 952.4]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "maven-4",
+      "toolDescription": "Maven 4 with the private Maven repository and a settings.xml token",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1698.6,
+        "p95": 1760.1,
+        "min": 1672.4,
+        "max": 1760.1,
+        "mean": 1706.0,
+        "samples": [1698.6, 1672.4, 1696.3, 1760.1, 1702.4]
+      },
+      "httpRequests": {
+        "median": 6,
+        "p95": 6,
+        "min": 6,
+        "max": 6,
+        "mean": 6,
+        "samples": [6, 6, 6, 6, 6]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 3109,
+        "p95": 3109,
+        "min": 3109,
+        "max": 3109,
+        "mean": 3109,
+        "samples": [3109, 3109, 3109, 3109, 3109]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 3218.0,
+        "p95": 3253.0,
+        "min": 3201.1,
+        "max": 3253.0,
+        "mean": 3223.1,
+        "samples": [3201.1, 3236.3, 3206.8, 3253.0, 3218.0]
+      },
+      "httpRequests": {
+        "median": 6,
+        "p95": 6,
+        "min": 6,
+        "max": 6,
+        "mean": 6,
+        "samples": [6, 6, 6, 6, 6]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 4551,
+        "p95": 4551,
+        "min": 4551,
+        "max": 4551,
+        "mean": 4551,
+        "samples": [4551, 4551, 4551, 4551, 4551]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1648.7,
+        "p95": 1671.6,
+        "min": 1636.4,
+        "max": 1671.6,
+        "mean": 1651.0,
+        "samples": [1647.1, 1636.4, 1651.0, 1671.6, 1648.7]
+      },
+      "httpRequests": {
+        "median": 6,
+        "p95": 6,
+        "min": 6,
+        "max": 6,
+        "mean": 6,
+        "samples": [6, 6, 6, 6, 6]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 4551,
+        "p95": 4551,
+        "min": 4551,
+        "max": 4551,
+        "mean": 4551,
+        "samples": [4551, 4551, 4551, 4551, 4551]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2557.0,
+        "p95": 2586.4,
+        "min": 2538.0,
+        "max": 2586.4,
+        "mean": 2560.3,
+        "samples": [2586.4, 2557.0, 2580.9, 2538.0, 2539.0]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 379.5,
+        "p95": 388.4,
+        "min": 373.4,
+        "max": 388.4,
+        "mean": 379.8,
+        "samples": [388.4, 373.4, 379.5, 374.2, 383.7]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2092.8,
+        "p95": 2127.0,
+        "min": 2075.8,
+        "max": 2127.0,
+        "mean": 2093.7,
+        "samples": [2075.8, 2078.0, 2094.8, 2092.8, 2127.0]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 345.3,
+        "p95": 348.3,
+        "min": 334.1,
+        "max": 348.3,
+        "mean": 342.6,
+        "samples": [345.3, 345.4, 348.3, 334.1, 339.9]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 4953.9,
+        "p95": 5089.6,
+        "min": 4886.6,
+        "max": 5089.6,
+        "mean": 4961.2,
+        "samples": [5089.6, 4966.6, 4909.2, 4953.9, 4886.6]
+      },
+      "httpRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 2059,
+        "p95": 2059,
+        "min": 2059,
+        "max": 2059,
+        "mean": 2059,
+        "samples": [2059, 2059, 2059, 2059, 2059]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "gradle",
+      "toolDescription": "Gradle 9 with the private Maven repository and credentials in gradle.properties",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 816.3,
+        "p95": 859.7,
+        "min": 778.4,
+        "max": 859.7,
+        "mean": 818.8,
+        "samples": [834.9, 804.5, 859.7, 816.3, 778.4]
+      },
+      "httpRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 2059,
+        "p95": 2059,
+        "min": 2059,
+        "max": 2059,
+        "mean": 2059,
+        "samples": [2059, 2059, 2059, 2059, 2059]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 3789.7,
+        "p95": 3908.8,
+        "min": 3724.9,
+        "max": 3908.8,
+        "mean": 3796.5,
+        "samples": [3818.2, 3789.7, 3908.8, 3724.9, 3741.0]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 8046,
+        "p95": 8046,
+        "min": 8046,
+        "max": 8046,
+        "mean": 8046,
+        "samples": [8046, 8046, 8046, 8046, 8046]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2240.7,
+        "p95": 2300.8,
+        "min": 2199.7,
+        "max": 2300.8,
+        "mean": 2244.0,
+        "samples": [2240.7, 2217.8, 2300.8, 2261.1, 2199.7]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 8046,
+        "p95": 8046,
+        "min": 8046,
+        "max": 8046,
+        "mean": 8046,
+        "samples": [8046, 8046, 8046, 8046, 8046]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2718.8,
+        "p95": 2825.9,
+        "min": 2670.4,
+        "max": 2825.9,
+        "mean": 2740.4,
+        "samples": [2707.6, 2779.4, 2670.4, 2825.9, 2718.8]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 433.1,
+        "p95": 455.7,
+        "min": 410.5,
+        "max": 455.7,
+        "mean": 433.3,
+        "samples": [437.5, 433.1, 410.5, 455.7, 429.9]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2136.6,
+        "p95": 2166.0,
+        "min": 2125.0,
+        "max": 2166.0,
+        "mean": 2141.1,
+        "samples": [2148.3, 2129.5, 2136.6, 2166.0, 2125.0]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 358.6,
+        "p95": 373.3,
+        "min": 349.3,
+        "max": 373.3,
+        "mean": 359.1,
+        "samples": [373.3, 358.6, 362.0, 352.4, 349.3]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 3229.1,
+        "p95": 3260.6,
+        "min": 3181.8,
+        "max": 3260.6,
+        "mean": 3227.0,
+        "samples": [3208.0, 3229.1, 3255.2, 3260.6, 3181.8]
+      },
+      "httpRequests": {
+        "median": 4,
+        "p95": 4,
+        "min": 4,
+        "max": 4,
+        "mean": 4,
+        "samples": [4, 4, 4, 4, 4]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 3972,
+        "p95": 3972,
+        "min": 3972,
+        "max": 3972,
+        "mean": 3972,
+        "samples": [3972, 3972, 3972, 3972, 3972]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "gradle-composite",
+      "toolDescription": "Gradle 9 with git checkouts of the libraries and includeBuild",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 860.2,
+        "p95": 877.3,
+        "min": 826.1,
+        "max": 877.3,
+        "mean": 853.7,
+        "samples": [826.1, 868.7, 877.3, 860.2, 836.0]
+      },
+      "httpRequests": {
+        "median": 4,
+        "p95": 4,
+        "min": 4,
+        "max": 4,
+        "mean": 4,
+        "samples": [4, 4, 4, 4, 4]
+      },
+      "unauthorizedRequests": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "bytesTransferred": {
+        "median": 3972,
+        "p95": 3972,
+        "min": 3972,
+        "max": 3972,
+        "mean": 3972,
+        "samples": [3972, 3972, 3972, 3972, 3972]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "ingot-cli",
+      "toolDescription": "ingot lock: resolve and fetch sources only, no compilation",
+      "daemon": null,
+      "command": "ingot lock",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1119.2,
+        "p95": 1166.7,
+        "min": 1109.1,
+        "max": 1166.7,
+        "mean": 1125.8,
+        "samples": [1109.1, 1119.4, 1119.2, 1166.7, 1114.5]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 7640,
+        "p95": 7640,
+        "min": 7640,
+        "max": 7640,
+        "mean": 7640,
+        "samples": [7640, 7640, 7640, 7640, 7640]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "ingot-cli",
+      "toolDescription": "ingot lock: resolve and fetch sources only, no compilation",
+      "daemon": null,
+      "command": "ingot lock",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 135.8,
+        "p95": 139.3,
+        "min": 132.3,
+        "max": 139.3,
+        "mean": 135.8,
+        "samples": [132.3, 132.5, 139.3, 139.0, 135.8]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "ingot-cli",
+      "toolDescription": "ingot lock: resolve and fetch sources only, no compilation",
+      "daemon": null,
+      "command": "ingot lock",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 78.7,
+        "p95": 79.0,
+        "min": 77.6,
+        "max": 79.0,
+        "mean": 78.6,
+        "samples": [79.0, 78.7, 78.7, 77.6, 79.0]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "ingot-cli",
+      "toolDescription": "ingot lock: resolve and fetch sources only, no compilation",
+      "daemon": null,
+      "command": "ingot lock",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 905.0,
+        "p95": 929.4,
+        "min": 888.8,
+        "max": 929.4,
+        "mean": 906.2,
+        "samples": [905.0, 899.2, 908.7, 888.8, 929.4]
+      },
+      "httpRequests": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "unauthorizedRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "connections": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "bytesTransferred": {
+        "median": 7585,
+        "p95": 7585,
+        "min": 7585,
+        "max": 7585,
+        "mean": 7585,
+        "samples": [7585, 7585, 7585, 7585, 7585]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 4195.9,
+        "p95": 4323.2,
+        "min": 4123.6,
+        "max": 4323.2,
+        "mean": 4199.1,
+        "samples": [4323.2, 4210.5, 4142.2, 4195.9, 4123.6]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 7640,
+        "p95": 7640,
+        "min": 7640,
+        "max": 7640,
+        "mean": 7640,
+        "samples": [7640, 7640, 7640, 7640, 7640]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2502.6,
+        "p95": 2599.4,
+        "min": 2496.2,
+        "max": 2599.4,
+        "mean": 2521.1,
+        "samples": [2599.4, 2499.8, 2507.7, 2502.6, 2496.2]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 7640,
+        "p95": 7640,
+        "min": 7640,
+        "max": 7640,
+        "mean": 7640,
+        "samples": [7640, 7640, 7640, 7640, 7640]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2889.0,
+        "p95": 3006.7,
+        "min": 2865.1,
+        "max": 3006.7,
+        "mean": 2907.0,
+        "samples": [2889.0, 3006.7, 2891.3, 2882.6, 2865.1]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 500.5,
+        "p95": 514.4,
+        "min": 492.5,
+        "max": 514.4,
+        "mean": 502.0,
+        "samples": [514.4, 506.3, 492.5, 496.3, 500.5]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2165.2,
+        "p95": 2204.3,
+        "min": 2139.2,
+        "max": 2204.3,
+        "mean": 2164.3,
+        "samples": [2166.0, 2204.3, 2165.2, 2146.6, 2139.2]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 347.1,
+        "p95": 348.4,
+        "min": 333.6,
+        "max": 348.4,
+        "mean": 342.3,
+        "samples": [347.1, 333.6, 348.4, 334.5, 348.0]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "cold",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 3946.8,
+        "p95": 4050.8,
+        "min": 3849.2,
+        "max": 4050.8,
+        "mean": 3946.0,
+        "samples": [4050.8, 3948.8, 3849.2, 3934.4, 3946.8]
+      },
+      "httpRequests": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "unauthorizedRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "connections": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "bytesTransferred": {
+        "median": 7585,
+        "p95": 7585,
+        "min": 7585,
+        "max": 7585,
+        "mean": 7585,
+        "samples": [7585, 7585, 7585, 7585, 7585]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "ingot-gradle",
+      "toolDescription": "Gradle 9 with the Ingot settings plugin",
+      "daemon": "warm",
+      "command": "gradle -q compileJava",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1597.2,
+        "p95": 1657.8,
+        "min": 1562.9,
+        "max": 1657.8,
+        "mean": 1602.8,
+        "samples": [1631.7, 1657.8, 1562.9, 1564.3, 1597.2]
+      },
+      "httpRequests": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "unauthorizedRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "connections": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "bytesTransferred": {
+        "median": 7585,
+        "p95": 7585,
+        "min": 7585,
+        "max": 7585,
+        "mean": 7585,
+        "samples": [7585, 7585, 7585, 7585, 7585]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "ingot-maven-3.9",
+      "toolDescription": "Maven 3.9 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2272.9,
+        "p95": 2295.9,
+        "min": 2229.1,
+        "max": 2295.9,
+        "mean": 2271.9,
+        "samples": [2229.1, 2272.9, 2295.9, 2271.4, 2290.0]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 7640,
+        "p95": 7640,
+        "min": 7640,
+        "max": 7640,
+        "mean": 7640,
+        "samples": [7640, 7640, 7640, 7640, 7640]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "ingot-maven-3.9",
+      "toolDescription": "Maven 3.9 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1313.9,
+        "p95": 1347.0,
+        "min": 1289.0,
+        "max": 1347.0,
+        "mean": 1316.2,
+        "samples": [1337.8, 1347.0, 1289.0, 1293.3, 1313.9]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "ingot-maven-3.9",
+      "toolDescription": "Maven 3.9 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1023.2,
+        "p95": 1081.7,
+        "min": 1001.2,
+        "max": 1081.7,
+        "mean": 1038.4,
+        "samples": [1001.2, 1081.7, 1022.4, 1023.2, 1063.6]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "ingot-maven-3.9",
+      "toolDescription": "Maven 3.9 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2030.0,
+        "p95": 2129.6,
+        "min": 1958.3,
+        "max": 2129.6,
+        "mean": 2041.2,
+        "samples": [2109.3, 1978.8, 2030.0, 2129.6, 1958.3]
+      },
+      "httpRequests": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "unauthorizedRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "connections": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "bytesTransferred": {
+        "median": 7585,
+        "p95": 7585,
+        "min": 7585,
+        "max": 7585,
+        "mean": 7585,
+        "samples": [7585, 7585, 7585, 7585, 7585]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "fresh checkout, empty dependency cache (the tool and its own plugins are installed)",
+      "tool": "ingot-maven-4",
+      "toolDescription": "Maven 4 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2297.3,
+        "p95": 2353.3,
+        "min": 2268.0,
+        "max": 2353.3,
+        "mean": 2306.0,
+        "samples": [2353.3, 2274.8, 2268.0, 2336.8, 2297.3]
+      },
+      "httpRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8,
+        "mean": 8,
+        "samples": [8, 8, 8, 8, 8]
+      },
+      "unauthorizedRequests": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "connections": {
+        "median": 2,
+        "p95": 2,
+        "min": 2,
+        "max": 2,
+        "mean": 2,
+        "samples": [2, 2, 2, 2, 2]
+      },
+      "bytesTransferred": {
+        "median": 7640,
+        "p95": 7640,
+        "min": 7640,
+        "max": 7640,
+        "mean": 7640,
+        "samples": [7640, 7640, 7640, 7640, 7640]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "fresh checkout, dependency cache primed with the library",
+      "tool": "ingot-maven-4",
+      "toolDescription": "Maven 4 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1375.3,
+        "p95": 1486.3,
+        "min": 1341.2,
+        "max": 1486.3,
+        "mean": 1405.2,
+        "samples": [1486.3, 1375.3, 1341.2, 1451.5, 1371.6]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "the same build again, nothing changed",
+      "tool": "ingot-maven-4",
+      "toolDescription": "Maven 4 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1042.1,
+        "p95": 1060.0,
+        "min": 1029.7,
+        "max": 1060.0,
+        "mean": 1042.1,
+        "samples": [1045.8, 1033.2, 1029.7, 1042.1, 1060.0]
+      },
+      "httpRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "unauthorizedRequests": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "from the no-op state, one dependency that is in no cache is added, then the build runs",
+      "tool": "ingot-maven-4",
+      "toolDescription": "Maven 4 with the Ingot core extension",
+      "daemon": null,
+      "command": "mvn -B -q compile",
+      "packages": 2,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2071.8,
+        "p95": 2097.5,
+        "min": 2047.5,
+        "max": 2097.5,
+        "mean": 2069.7,
+        "samples": [2049.5, 2082.3, 2071.8, 2047.5, 2097.5]
+      },
+      "httpRequests": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "unauthorizedRequests": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "connections": {
+        "median": 3,
+        "p95": 3,
+        "min": 3,
+        "max": 3,
+        "mean": 3,
+        "samples": [3, 3, 3, 3, 3]
+      },
+      "bytesTransferred": {
+        "median": 7585,
+        "p95": 7585,
+        "min": 7585,
+        "max": 7585,
+        "mean": 7585,
+        "samples": [7585, 7585, 7585, 7585, 7585]
+      }
+    }
+  ]
+}
