@@ -93,6 +93,7 @@ flowchart LR
 | `ingot-gradle-plugin` | Settings plugin that turns packages into source projects | `ingot-core`, Gradle API |
 | `ingot-maven-extension` | Core extension that adds packages as reactor modules, with a workspace reader | `ingot-core` (bundled in its jar), Maven API (provided) |
 | `ingot-lsp` | Language server for `ingot.toml` (`ingot lsp`), with JSON-RPC on the JDK | `ingot-core` |
+| `ingot-bench` | JMH microbenchmarks and git graph scenarios ([benchmarks.md](benchmarks.md)) | `ingot-core`, JMH |
 
 `ingot-core` has **no third-party dependencies** ([ADR-0005](adr/0005-jdk-only-core-and-system-git.md)).
 It is loaded inside Gradle and Maven class loaders, where a second copy of a TOML or
@@ -260,7 +261,8 @@ Speed is measured, not asserted. [ADR-0011](adr/0011-performance-budgets-and-ben
 sets the budgets and the continuous benchmarks; the work that meets them is architectural
 first (lock fast path, parallel resolution, minimal fetch, verify once, the store), and the
 implementation language is reviewed against the same numbers
-([ADR-0010](adr/0010-implementation-language.md)).
+([ADR-0010](adr/0010-implementation-language.md)). The harness, the method and the v0.2.0
+baseline are in [benchmarks.md](benchmarks.md).
 
 ## Credentials
 
@@ -331,7 +333,8 @@ ingot/
 ├── ingot-cli/       the ingot command
 ├── ingot-gradle-plugin/  the Gradle settings plugin (bridge mode)
 ├── ingot-maven-extension/  the Maven core extension (bridge mode)
+├── ingot-bench/     benchmarks (scripts/bench.sh)
 ├── schemas/         JSON Schemas: ingot.toml, ingot.model/1
 ├── docs/            this documentation and the ADRs
-└── scripts/         release, toolchain check, standards scripts
+└── scripts/         release, benchmarks, toolchain check, standards scripts
 ```

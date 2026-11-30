@@ -23,4 +23,5 @@ Task prefix: `ING`. Standards: <https://github.com/romulofebasi/febasi-standards
 ./gradlew check                    # the gate: compile with -Werror and run all tests
 sh scripts/check-versions.sh       # Java pin consistency
 ./gradlew :ingot-cli:installDist   # build/install/ingot/bin/ingot
+sh scripts/bench.sh --quick        # benchmarks, never part of check (docs/benchmarks.md)
 ```
