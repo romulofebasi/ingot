@@ -14,9 +14,13 @@ Last updated: 2026-11-30
 | **v0.3.0** | Gradle bridge and performance | Shipped in v0.5.0 |
 | **v0.4.0** | IDE experience | Shipped in v0.5.0 |
 | **v0.5.0** | Maven bridge, vendoring and trusted export | Tagged |
-| **v0.6.0** | Private libraries in CI and freshness | In progress |
+| **v0.6.0** | Private libraries in CI and freshness | Tagged |
 | **v0.7.0** | Standalone build and native distribution | In progress |
+| **v0.8.0** | Explain and account: `ingot why`, SBOM and licenses | Planned |
+| **v0.9.0** | Supply chain trust: signed tags, trust policy, verified semver | Planned |
 | **v1.0.0** | Stable contracts and public organization | Planned |
+| **v1.1.0** | Agents and everyday fixes: `ingot mcp`, local patches | Planned |
+| **v1.2.0** | Organization scale: dependency index, verified binaries | Planned |
 
 The v0.3.0, v0.4.0 and v0.5.0 milestones were developed together on `main`, so they ship
 as one release, v0.5.0, rather than as three tags whose contents would not match their
@@ -87,10 +91,40 @@ febasi-standards ADR-0004 as commands, and update information without slower bui
 - `ING-34` Maven Central artifacts in standalone mode.
 - `ING-35` Implementation language review against the budgets.
 - `ING-42` Dependency kinds: compile-only, runtime-only and optional.
+- `ING-21` Subdirectory packages and workspaces.
+- `ING-43` Annotation processors by explicit opt-in.
+- `ING-44` Build customization across bridge and standalone modes.
+- `ING-46` Publication to Maven Central and the Gradle Plugin Portal.
+- `ING-47` Dependency updates: Maven API baseline and Gradle actions.
+
+### v0.8.0 - Explain and account
+
+Answers people and auditors ask every week, from the record the lock already keeps
+(ideas and reasoning: [docs/roadmap-ideas.md](docs/roadmap-ideas.md)).
+
+- `ING-48` `ingot why` and `why-not`.
+- `ING-49` SBOM (CycloneDX, SPDX) and license policy ([ADR-0023](docs/adr/0023-sbom-and-license-policy.md)).
+
+### v0.9.0 - Supply chain trust
+
+From "the same code" to "code from the people you trust, with the compatibility it claims".
+
+- `ING-50` Signed tags and a trust policy ([ADR-0022](docs/adr/0022-signed-tags-and-trust-policy.md)).
+- `ING-51` `ingot release`: verified semantic versioning ([ADR-0021](docs/adr/0021-verified-semantic-versioning.md)).
 
 ### v1.0.0 - Stable contracts and public organization
 
 - `ING-18` License, organization and namespace.
 - `ING-19` Prebuilt binary release assets.
 - `ING-20` IntelliJ plugin.
-- `ING-21` Subdirectory packages and workspaces.
+- `ING-45` Workspace and tree follow-ups.
+
+### v1.1.0 - Agents and everyday fixes
+
+- `ING-52` `ingot mcp`: dependency context for agents, with Soma and Synapse ([ADR-0024](docs/adr/0024-dependency-context-for-agents.md)).
+- `ING-53` `ingot patch`: fix a dependency without a fork ([ADR-0025](docs/adr/0025-local-patches.md)).
+
+### v1.2.0 - Organization scale
+
+- `ING-54` Organization dependency index, shown in Eved ([ADR-0026](docs/adr/0026-organization-dependency-index.md)).
+- `ING-55` Verify published binaries against locked sources ([ADR-0022](docs/adr/0022-signed-tags-and-trust-policy.md)).
