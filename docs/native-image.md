@@ -127,6 +127,11 @@ $ ingot-bench/build/install/ingot-bench/bin/ingot-bench --ingot ingot-cli/build/
     --out build/bench/native.json --scenarios no-op --sizes 50 --latencies 0,50 --runs 20
 ```
 
+Measured again for the v0.7.0 language review (ING-35), on the same kind of laptop under
+load: `--version` 5.3 ms native against 55.7 ms on the JVM launcher, and the no-op 11 to 26 ms
+native against about 110 ms on the JVM
+([benchmarks.md](benchmarks.md#language-review-ing-35)).
+
 The continuous benchmarks are ING-24 and ING-26.
 
 ## Platforms
