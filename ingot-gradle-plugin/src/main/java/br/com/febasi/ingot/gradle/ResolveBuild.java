@@ -199,7 +199,7 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
 
         Binary(Path home, Workspace.LockResult r, boolean verify) {
             this.cache = new OutputCache(home, w -> LOGGER.warn("ingot: warning: " + w));
-            this.plan = cache.plan(r.resolution(), r.sources());
+            this.plan = cache.plan(r.resolution(), r.sources(), r.lockfile());
             this.verify = verify;
         }
 

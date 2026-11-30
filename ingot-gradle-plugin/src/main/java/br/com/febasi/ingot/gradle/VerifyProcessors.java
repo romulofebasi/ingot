@@ -16,6 +16,7 @@ import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.TaskAction;
+import org.gradle.work.DisableCachingByDefault;
 
 /**
  * {@code ingotProcessors} of a package that declares annotation processors (ADR-0020): hands the
@@ -27,6 +28,7 @@ import org.gradle.api.tasks.TaskAction;
  * <p>Its inputs are plain values and a provider of the resolved artifacts, so the configuration
  * cache stores it; it keeps no state and runs on every build.
  */
+@DisableCachingByDefault(because = "it checks the processor path against ingot.lock on every build and produces no output")
 public abstract class VerifyProcessors extends DefaultTask {
     /** Separates the fields of one {@link #getJars()} entry; a tab is never part of a coordinate. */
     private static final String FIELD = "\t";
@@ -42,6 +44,10 @@ public abstract class VerifyProcessors extends DefaultTask {
     /** Fail instead of writing {@code ingot.lock} ({@code ingot.locked}). */
     @Input
     public abstract Property<Boolean> getLocked();
+
+    /** The processors the package declares ({@code group:artifact:version}), in order. */
+    @Input
+    public abstract ListProperty<String> getDeclared();
 
     /** {@code artifact<TAB>version<TAB>file} for each jar of the processor path ({@link #describe}). */
     @Input
@@ -85,7 +91,8 @@ public abstract class VerifyProcessors extends DefaultTask {
             jars.add(new Processors.Jar(f[0], f[1], Path.of(f[2])));
         }
         try {
-            if (Processors.verify(Path.of(getRootDirectory().get()), getPackagePath().get(), jars, getLocked().get())) {
+            if (Processors.verify(Path.of(getRootDirectory().get()), getPackagePath().get(), getDeclared().get(), jars,
+                    getLocked().get())) {
                 getLogger().lifecycle("ingot: pinned the annotation processor path of " + getPackagePath().get() + " in "
                         + Path.of(getRootDirectory().get()).resolve("ingot.lock"));
             }

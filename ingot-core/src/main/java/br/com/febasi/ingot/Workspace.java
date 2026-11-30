@@ -7,6 +7,7 @@ import br.com.febasi.ingot.freshness.Freshness;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.lock.ProcessorLockEntry;
+import br.com.febasi.ingot.lock.ProcessorPath;
 import br.com.febasi.ingot.processor.Processors;
 import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
@@ -333,7 +334,11 @@ public final class Workspace {
         members().stream().filter(m -> !m.manifest().build().processors().isEmpty()).forEach(m -> processing.add(m.path()));
         List<ProcessorLockEntry> pinned = existing.map(Lockfile::processors).orElse(List.of()).stream()
                 .filter(e -> processing.contains(e.pkg())).toList();
-        Lockfile next = new Lockfile(entries, "", existing.map(Lockfile::maven).orElse(null), pinned).withInputs(resolutionRoot());
+        // Whole packages go with their records; the entries and records that stay are unchanged,
+        // so a hand edit of them still fails their digest.
+        List<ProcessorPath> paths = existing.map(Lockfile::processorPaths).orElse(List.of()).stream()
+                .filter(r -> processing.contains(r.pkg())).toList();
+        Lockfile next = new Lockfile(entries, "", existing.map(Lockfile::maven).orElse(null), pinned, paths).withInputs(resolutionRoot());
         if (locked) {
             // --locked guards the build list. A lock that only lacks the current inputs digest
             // (written by Ingot 0.2.0, or before a manifest edit that left the build list as

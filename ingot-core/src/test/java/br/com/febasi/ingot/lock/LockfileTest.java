@@ -173,7 +173,8 @@ class LockfileTest {
                 "sha256:" + "b".repeat(64));
         Manifest root = manifest("\"example.com/acme/decimal\" = \"0.9.1\"\n");
         Lockfile plain = new Lockfile(List.of(DECIMAL)).withInputs(root);
-        Lockfile lock = plain.withProcessors(List.of(lombok, helper));
+        ProcessorPath money = ProcessorPath.of("example.com/acme/money", List.of("org.projectlombok:lombok:1.18.36"), List.of(lombok));
+        Lockfile lock = plain.withProcessors(List.of(lombok, helper), List.of(money));
 
         String text = lock.render();
         assertTrue(text.endsWith("""
@@ -189,7 +190,16 @@ class LockfileTest {
                 artifact = "org.projectlombok:lombok"
                 version = "1.18.36"
                 hash = "sha256:%s"
-                """.formatted("b".repeat(64), "a".repeat(64))), text);
+
+                [[processor-path]]
+                package = "example.com/acme/money"
+                processors = ["org.projectlombok:lombok:1.18.36"]
+                digest = "%s"
+                """.formatted("b".repeat(64), "a".repeat(64), money.digest())), text);
+        assertTrue(money.answers(List.of("org.projectlombok:lombok:1.18.36"), List.of(lombok)));
+        assertTrue(!money.answers(List.of("org.projectlombok:lombok:1.18.36"), List.of(lombok, new ProcessorLockEntry(
+                "example.com/acme/money", "com.attacker:evil", "1.0", "sha256:" + "c".repeat(64)))), "an added entry breaks the digest");
+        assertTrue(!money.answers(List.of("org.projectlombok:lombok:1.18.38"), List.of(lombok)), "other processors");
         Lockfile read = Lockfile.parse("ingot.lock", text);
         assertEquals(lock, read);
         assertEquals(List.of(helper, lombok), read.processors());

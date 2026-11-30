@@ -241,7 +241,7 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
                     }
                     jars.add(new Processors.Jar(artifact, a.getVersion(), a.getFile().toPath()));
                 }
-                if (Processors.verify(root, p.path(), jars, locked)) {
+                if (Processors.verify(root, p.path(), p.processors(), jars, locked)) {
                     LOGGER.info("ingot: pinned the annotation processor path of {} in {}", p.path(), root.resolve("ingot.lock"));
                 }
             } catch (DependencyResolutionException e) {

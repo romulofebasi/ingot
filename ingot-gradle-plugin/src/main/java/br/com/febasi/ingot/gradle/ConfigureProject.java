@@ -217,6 +217,7 @@ final class ConfigureProject implements IsolatedAction<Project> {
             t.setDescription("Checks the annotation processor path of " + p.path() + " against ingot.lock.");
             t.doNotTrackState("it checks the processor path against ingot.lock on every build");
             t.getPackagePath().set(p.path());
+            t.getDeclared().set(p.processors());
             t.getRootDirectory().set(rootDirectory);
             t.getLocked().set(locked);
             t.getJars().set(path.getIncoming().getArtifacts().getResolvedArtifacts().map(VerifyProcessors::describe));

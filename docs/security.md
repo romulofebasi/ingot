@@ -112,15 +112,30 @@ the network. Ingot treats it as build-time code from a dependency
 - **Consent.** A package declares its processors; they run only when the root manifest's
   `[allow-processors]` names that package and that processor. There is no wildcard, a
   dependency cannot consent for you, and a new processor in an update needs a new edit of your
-  manifest. Without consent the build fails before anything is downloaded or compiled.
+  manifest. Without consent the build fails before anything is downloaded or compiled; the
+  error shows each processor's version and the package's processor options.
+- **Consent covers the whole processor path.** Allowing a processor allows every jar of its
+  processor path, its own dependencies included, and `javac` runs every processor that any of
+  those jars declares in `META-INF/services`. Review the `[[processor]]` entries a new processor
+  brings, not only its name.
 - **Pinned bytes.** Every jar of a processor path is pinned by SHA-256 in `ingot.lock`. A jar
   with other bytes is refused, never run and never accepted automatically; a new version or a
   new transitive jar is a change of the lock that review sees and a locked build refuses.
+- **A lock edit adds nothing.** Each package's `[[processor-path]]` record names the processors
+  its path was resolved for and a digest of its entries. A lock that does not match it (an entry
+  added, swapped or removed by hand, for a package or for the root) never answers: the path is
+  resolved again from the declared processors, and a locked build fails. The digest is not a
+  signature; an editor who recomputes it is caught by review of the lock diff.
+- **Outputs name their processor bytes.** The key of a compiled package names the SHA-256 of
+  every pinned processor jar, so projects that share `INGOT_HOME` with other processor bytes
+  never share an output, and nothing is stored before the path is pinned.
 - **Resolution runs nothing.** Locking, fetching, the model and the language server never
   download or run a processor.
 - **Explicit processor path.** A package with processors is compiled with exactly its declared
   processor path, so a processor that happens to be on its class path never runs; a package
-  without processors runs none.
+  without processors runs none: binary mode compiles it with `-proc:none`, Gradle gives its
+  project an empty processor path, and the Maven extension sets `<proc>none</proc>` on its
+  module.
 
 What it does not guarantee:
 
@@ -130,6 +145,17 @@ What it does not guarantee:
   trusts the repository that serves it; the lock protects every build after it. In bridge mode
   your Gradle or Maven repositories serve it; in standalone mode pin private groups to their
   repository.
+- **Unlocked bridge builds.** A Gradle or Maven build without `ingot.locked` records the
+  `[[processor]]` entries of a path it resolves for the first time. Build with
+  `-Pingot.locked=true` or `-Dingot.locked=true` in CI, so CI runs only processor bytes that a
+  reviewed lock pins.
+- **The IDE's own compiler.** IntelliJ IDEA can compile Gradle projects itself, and then runs a
+  package project's `annotationProcessor` path without `ingotProcessors` checking it. Set Build
+  and run using Gradle (the default for Gradle projects).
+- **Host caches between check and load.** The bridges check jars in the host tool's caches
+  (`~/.gradle`, `~/.m2`) and the compiler loads them afterwards. A process running as you that
+  rewrites those caches in between can swap a jar; Ingot does not defend against code that
+  already runs as you.
 
 ## CI and private repositories
 

@@ -34,13 +34,17 @@ import java.util.Set;
  * @param processors the {@code [[processor]]} section (ADR-0020): every jar of every package's
  *     annotation processor path, sorted by package, artifact and version. Additive like
  *     {@code maven}, and part of neither digest.
+ * @param processorPaths the {@code [[processor-path]]} records: for each package with entries,
+ *     the processors its path was resolved for and the digest of its entries, sorted by package
  */
-public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, List<ProcessorLockEntry> processors) {
+public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, List<ProcessorLockEntry> processors,
+        List<ProcessorPath> processorPaths) {
     public static final String FILE_NAME = "ingot.lock";
     public static final int FORMAT = 1;
     private static final Set<String> KEYS = Set.of("path", "version", "source", "subdir", "tag", "commit", "hash", "dependencies");
     private static final Set<String> MAVEN_KEYS = Set.of("artifact", "version", "scope", "repository", "hash", "dependencies");
     private static final Set<String> PROCESSOR_KEYS = Set.of("package", "artifact", "version", "hash");
+    private static final Set<String> PROCESSOR_PATH_KEYS = Set.of("package", "processors", "digest");
     /** Names what the inputs digest covers; change it whenever resolution reads something new. */
     private static final String INPUTS_DOMAIN = "ingot.lock inputs 1\n";
     /** Names what {@link #digest()} covers. */
@@ -55,11 +59,14 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
         List<ProcessorLockEntry> pinned = new ArrayList<>(processors == null ? List.of() : processors);
         pinned.sort(ProcessorLockEntry.ORDER);
         processors = List.copyOf(pinned);
+        List<ProcessorPath> paths = new ArrayList<>(processorPaths == null ? List.of() : processorPaths);
+        paths.sort(Comparator.comparing(ProcessorPath::pkg));
+        processorPaths = List.copyOf(paths);
     }
 
     /** A lock without a processor section. */
     public Lockfile(List<LockEntry> entries, String inputs, MavenLock maven) {
-        this(entries, inputs, maven, List.of());
+        this(entries, inputs, maven, List.of(), List.of());
     }
 
     /** A lock without a Maven section. */
@@ -123,17 +130,22 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
 
     /** This lock with its inputs digest recomputed for {@code root}. */
     public Lockfile withInputs(Manifest root) {
-        return new Lockfile(entries, inputs(root, entries), maven, processors);
+        return new Lockfile(entries, inputs(root, entries), maven, processors, processorPaths);
     }
 
     /** This lock with {@code section} as its Maven section. */
     public Lockfile withMaven(MavenLock section) {
-        return new Lockfile(entries, inputs, section, processors);
+        return new Lockfile(entries, inputs, section, processors, processorPaths);
     }
 
-    /** This lock with {@code section} as its processor section. */
-    public Lockfile withProcessors(List<ProcessorLockEntry> section) {
-        return new Lockfile(entries, inputs, maven, section);
+    /** This lock with {@code section} and {@code paths} as its processor section. */
+    public Lockfile withProcessors(List<ProcessorLockEntry> section, List<ProcessorPath> paths) {
+        return new Lockfile(entries, inputs, maven, section, paths);
+    }
+
+    /** The {@code [[processor-path]]} record of {@code pkg}. */
+    public Optional<ProcessorPath> processorPath(String pkg) {
+        return processorPaths.stream().filter(p -> p.pkg().equals(pkg)).findFirst();
     }
 
     public Optional<LockEntry> find(String path) {
@@ -168,6 +180,12 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
             field(sb, "artifact", p.artifact());
             field(sb, "version", p.version());
             field(sb, "hash", p.hash());
+        }
+        for (ProcessorPath p : processorPaths) {
+            sb.append("\n[[processor-path]]\n");
+            field(sb, "package", p.pkg());
+            list(sb, "processors", p.processors());
+            field(sb, "digest", p.digest());
         }
         return sb.toString();
     }
@@ -284,7 +302,20 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
         } else if (pinned != null) {
             throw new TomlException(root.entry("processor").keyPosition(), "processor must be written as [[processor]] tables");
         }
-        return new Lockfile(entries, inputs, new MavenLock(optional(root, "maven-inputs"), maven), processors);
+        List<ProcessorPath> paths = new ArrayList<>();
+        Object records = root.get("processor-path");
+        if (records instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof TomlTable t) {
+                    keys(t, PROCESSOR_PATH_KEYS, "processor-path");
+                    paths.add(new ProcessorPath(required(t, "package", "processor-path"), strings(t, "processors"),
+                            required(t, "digest", "processor-path")));
+                }
+            }
+        } else if (records != null) {
+            throw new TomlException(root.entry("processor-path").keyPosition(), "processor-path must be written as [[processor-path]] tables");
+        }
+        return new Lockfile(entries, inputs, new MavenLock(optional(root, "maven-inputs"), maven), processors, paths);
     }
 
     private static LockEntry entry(TomlTable t) {

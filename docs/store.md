@@ -218,7 +218,7 @@ where `<key>` is the hex SHA-256 of everything the class files depend on: the co
 recipe's version, the JDK that compiles, the options and `--release`, and the path, version,
 commit and content hash of the package and of every package it compiles against, plus the
 Maven artifacts of that closure and the package's annotation processors with their options
-([ADR-0020](adr/0020-annotation-processors.md)). An entry holds:
+and the SHA-256 of every pinned processor jar ([ADR-0020](adr/0020-annotation-processors.md)). An entry holds:
 
 ```
 build/<key>/

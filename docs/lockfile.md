@@ -122,7 +122,23 @@ hash = "sha256:3e5f...91c2"
 | `version` | The resolved version, never a range. |
 | `hash` | `sha256:` and the SHA-256 of the file, computed by Ingot. |
 
-Entries are sorted by package, artifact and version. The host tool resolves the processor path
+Entries are sorted by package, artifact and version. Each package with entries also has a
+record of what its path was resolved for:
+
+```toml
+[[processor-path]]
+package = "github.com/acme/money-java"
+processors = ["org.projectlombok:lombok:1.18.36"]
+digest = "sha256:7a0c...e13f"
+```
+
+`digest` is the SHA-256 of the package, the declared processors in order and its entries. The
+lock answers for a path without resolving it (standalone mode) only when the record names
+exactly the processors the manifest declares now and the digest matches the entries; an entry
+added, swapped or removed by hand therefore makes the path resolve again, and a locked build
+fail.
+
+The host tool resolves the processor path
 (Gradle's `annotationProcessor` configuration, Maven's repository system, `ingot-maven-resolver`
 in standalone mode) and the core checks it before any processor runs:
 
@@ -131,9 +147,10 @@ in standalone mode) and the core checks it before any processor runs:
 | A jar has no entry (a new processor, version or dependency) | Records it | **Fails**: not locked |
 | An entry of the package is no longer on its path | Removes it | **Fails**: not locked |
 | A jar has another SHA-256 than the entry for its artifact and version, for any package | **Fails**; the jar does not run and the lock is unchanged | **Fails** |
+| The `[[processor-path]]` record does not match the declared processors or the entries | Rewrites it | **Fails**: not locked |
 
-- So in bridge mode a build writes these entries, not only `ingot lock`: only the host tool
-  resolves the processor path. The first resolution trusts the repository, as the first
+- So in bridge mode a build without `ingot.locked` writes these entries, not only `ingot lock`:
+  only the host tool resolves the processor path. Build locked in CI. The first resolution trusts the repository, as the first
   `ingot lock` trusts a git host. Review the diff and commit it.
 - A replaced release is never accepted automatically. If the change is legitimate, delete its
   `[[processor]]` entries and build again, so the decision is visible in review.

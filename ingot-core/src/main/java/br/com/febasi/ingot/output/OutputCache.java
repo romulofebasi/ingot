@@ -1,9 +1,11 @@
 package br.com.febasi.ingot.output;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.MavenDependency;
 import br.com.febasi.ingot.manifest.PackageInfo;
+import br.com.febasi.ingot.processor.Processors;
 import br.com.febasi.ingot.resolve.Classpaths;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
@@ -100,6 +102,16 @@ public final class OutputCache {
      *     {@code Workspace.lock} returns them
      */
     public Map<String, Output> plan(Resolution resolution, Map<String, Materialized> sources) {
+        return plan(resolution, sources, null);
+    }
+
+    /**
+     * {@link #plan(Resolution, Map)} with the processor pins of {@code lock} (ADR-0020): the key of
+     * a package with annotation processors names the SHA-256 of every jar of its processor path,
+     * when {@code lock} answers for that path ({@code Processors.pinned}). Without such pins, or
+     * without {@code lock}, the output can be compiled but is never stored.
+     */
+    public Map<String, Output> plan(Resolution resolution, Map<String, Materialized> sources, Lockfile lock) {
         Map<String, ResolvedPackage> byPath = new LinkedHashMap<>();
         for (ResolvedPackage p : resolution.packages()) {
             byPath.put(p.path(), p);
@@ -128,6 +140,9 @@ public final class OutputCache {
             }
             List<String> processors = p.manifest().build().processors().stream().map(ap -> ap.gav()).toList();
             List<String> processorOptions = p.manifest().build().optionArguments();
+            List<String> processorJars = processors.isEmpty() || lock == null ? List.of()
+                    : Processors.pinned(lock, p.path(), processors).orElse(List.of()).stream()
+                            .map(e -> e.gav() + " " + e.hash()).toList();
             List<String> dependencies = new ArrayList<>();
             List<String> kinds = new ArrayList<>();
             classpaths.edges(p.path()).forEach((d, kind) -> dependency(Output.coordinate(d) + ":" + byPath.get(d).version(), kind,
@@ -160,12 +175,15 @@ public final class OutputCache {
             for (String o : processorOptions) {
                 key.add("processor-option " + o);
             }
+            for (String j : processorJars) {
+                key.add("processor-jar " + j);
+            }
             String coordinate = Output.coordinate(p.path());
             int colon = coordinate.indexOf(':');
             out.put(p.path(), new Output(sha256(String.join("\n", key) + "\n"), p.path(), p.version(), p.commit(),
                     coordinate.substring(0, colon), coordinate.substring(colon + 1), release(p),
                     sources.get(p.path()).directory().toAbsolutePath().normalize(), dependencies, List.copyOf(closure), trees,
-                    List.copyOf(artifacts), compiler, kinds, processors, processorOptions));
+                    List.copyOf(artifacts), compiler, kinds, processors, processorOptions, processorJars));
         }
         return out;
     }
@@ -267,9 +285,29 @@ public final class OutputCache {
             throw new IngotException(o.path() + " " + o.version() + " declares annotation processors " + o.processors()
                     + " but its processor path is empty");
         }
-        if (!present(o)) {
-            publish(o, JavaCompilation.compile(o, classpath, processorPath));
+        if (present(o)) {
+            return;
         }
+        if (!o.processors().isEmpty() && !pinnedPath(o, processorPath)) {
+            // The key would not name these processor bytes (ADR-0020, M1 of the ING-43 review): compile
+            // nothing into the shared cache; the host build keeps its own compile.
+            warnings.accept("the compiled output of " + o.path() + " " + o.version() + " is not stored: its annotation processor"
+                    + " path is not pinned in ingot.lock with these bytes yet");
+            return;
+        }
+        publish(o, JavaCompilation.compile(o, classpath, processorPath));
+    }
+
+    /** Whether the files of {@code processorPath} have exactly the SHA-256s {@code o}'s key names. */
+    private static boolean pinnedPath(Output o, List<Path> processorPath) {
+        if (o.processorJars().isEmpty()) {
+            return false;
+        }
+        List<String> expected = new ArrayList<>(o.processorJars().stream().map(j -> j.substring(j.lastIndexOf(' ') + 1)).toList());
+        List<String> actual = new ArrayList<>(processorPath.stream().map(Processors::sha256).toList());
+        expected.sort(null);
+        actual.sort(null);
+        return expected.equals(actual);
     }
 
     /**

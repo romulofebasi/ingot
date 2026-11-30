@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.maven;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import br.com.febasi.ingot.lock.Lockfile;
@@ -215,5 +216,35 @@ class AnnotationProcessorsMavenTest {
         assertTrue(r.output().contains("the annotation processor jar " + GEN + ":1.0.0 of " + LIB + " has " + pinned), r.output());
         assertTrue(r.output().contains("pins " + forged), r.output());
         assertTrue(Files.readString(lock).contains(forged), "a refused jar never changes the lock");
+    }
+
+    @Test
+    void aPackageWithoutProcessorsNeverRunsAProcessorFromItsClassPath() throws Exception {
+        // plain has the processor jar as an ordinary dependency and declares no processors: even a
+        // build that asks every module for -proc:full (as a future default might) runs nothing.
+        GitFixture plain = GitFixture.create(tmp.resolve("plain"));
+        plain.manifest(GitFixture.packageManifest("plain", "\"maven:" + GEN + "\" = \"1.0.0\""));
+        plain.file("src/main/java/com/acme/plain/Plain.java", "package com.acme.plain; public final class Plain {}\n");
+        plain.commit("plain");
+        plain.tag("v1.0.0");
+        write("ingot.toml", "[package]\nname = \"billing\"\n\n[dependencies]\n\"example.com/acme/plain\" = { version = \"1.0.0\", git = \""
+                + plain.url() + "\" }\n");
+        write("src/main/java/com/acme/billing/Main.java", """
+                package com.acme.billing;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println("plain " + com.acme.plain.Plain.class.getSimpleName());
+                    }
+                }
+                """);
+        write("pom.xml", Files.readString(app.resolve("pom.xml")).replace("<artifactId>lib</artifactId>", "<artifactId>plain</artifactId>"));
+
+        Run r = maven("package", "-Dmaven.compiler.proc=full");
+
+        assertEquals(0, r.exit(), r.output());
+        Path classes = app.resolve(".ingot/maven/plain/target/classes/com/acme/plain");
+        assertTrue(Files.isRegularFile(classes.resolve("Plain.class")), r.output());
+        assertFalse(Files.exists(classes.resolve("PlainGen.class")), "a class path processor ran");
     }
 }

@@ -30,6 +30,7 @@ class AnnotationProcessorsTest {
     private static final String LIB = "example.com/acme/lib";
     private static final String MID = "example.com/acme/mid";
     private static final String GEN = ProcessorFixture.GROUP + ":" + ProcessorFixture.ARTIFACT;
+    private static final List<String> DECLARED = List.of(GEN + ":1.0.0");
 
     @TempDir
     Path tmp;
@@ -86,6 +87,8 @@ class AnnotationProcessorsTest {
         assertTrue(e.getMessage().contains(ProcessorFixture.coordinate("1.0.0")), e.getMessage());
         assertTrue(e.getMessage().contains("maven:fixture.other:other-processor:2.0.0"), e.getMessage());
         assertTrue(e.getMessage().contains("run code at build time"), e.getMessage());
+        assertTrue(e.getMessage().contains("with the options gen.greeting=hi"), e.getMessage());
+        assertTrue(e.getMessage().contains("its own dependencies included"), e.getMessage());
         assertTrue(e.getMessage().contains("[allow-processors]\n\"" + LIB + "\" = [\"maven:" + GEN
                 + "\", \"maven:fixture.other:other-processor\"]"), e.getMessage());
     }
@@ -128,14 +131,14 @@ class AnnotationProcessorsTest {
         List<Processors.Jar> path = List.of(new Processors.Jar(GEN, "1.0.0", gen),
                 new Processors.Jar("fixture.gen:helper", "3.1", helper));
 
-        assertTrue(Processors.verify(app, LIB, path, false));
+        assertTrue(Processors.verify(app, LIB, DECLARED, path, false));
         assertEquals(List.of(GEN, "fixture.gen:helper"), pinned().stream().map(ProcessorLockEntry::artifact).toList());
         assertTrue(pinned().stream().allMatch(p -> p.pkg().equals(LIB) && p.hash().startsWith("sha256:")));
-        assertFalse(Processors.verify(app, LIB, path, true), "an unchanged path changes nothing, locked or not");
+        assertFalse(Processors.verify(app, LIB, DECLARED, path, true), "an unchanged path changes nothing, locked or not");
 
         Files.writeString(helper, "helper 3.1, replaced");
         String before = Files.readString(app.resolve("ingot.lock"));
-        IngotException e = assertThrows(IngotException.class, () -> Processors.verify(app, LIB, path, false));
+        IngotException e = assertThrows(IngotException.class, () -> Processors.verify(app, LIB, DECLARED, path, false));
         assertTrue(e.getMessage().contains("fixture.gen:helper:3.1"), e.getMessage());
         assertTrue(e.getMessage().contains(LIB), e.getMessage());
         assertTrue(e.getMessage().contains(pinned().get(1).hash()), e.getMessage());
@@ -145,10 +148,10 @@ class AnnotationProcessorsTest {
     @Test
     void theSameArtifactAndVersionMustHaveTheSameBytesForEveryPackage() throws IOException {
         lock("");
-        Processors.verify(app, LIB, List.of(new Processors.Jar(GEN, "1.0.0", jar("a.jar", "one"))), false);
+        Processors.verify(app, LIB, DECLARED, List.of(new Processors.Jar(GEN, "1.0.0", jar("a.jar", "one"))), false);
 
         IngotException e = assertThrows(IngotException.class,
-                () -> Processors.verify(app, MID, List.of(new Processors.Jar(GEN, "1.0.0", jar("b.jar", "two"))), false));
+                () -> Processors.verify(app, MID, DECLARED, List.of(new Processors.Jar(GEN, "1.0.0", jar("b.jar", "two"))), false));
         assertTrue(e.getMessage().contains(GEN + ":1.0.0"), e.getMessage());
     }
 
@@ -157,30 +160,57 @@ class AnnotationProcessorsTest {
         lock("");
         Path gen = jar("gen.jar", "gen 1.0.0");
         IngotException missing = assertThrows(IngotException.class,
-                () -> Processors.verify(app, LIB, List.of(new Processors.Jar(GEN, "1.0.0", gen)), true));
+                () -> Processors.verify(app, LIB, DECLARED, List.of(new Processors.Jar(GEN, "1.0.0", gen)), true));
         assertTrue(missing.getMessage().contains("not locked"), missing.getMessage());
         assertEquals(List.of(), pinned());
 
-        Processors.verify(app, LIB, List.of(new Processors.Jar(GEN, "1.0.0", gen),
+        Processors.verify(app, LIB, DECLARED, List.of(new Processors.Jar(GEN, "1.0.0", gen),
                 new Processors.Jar("fixture.gen:helper", "3.1", jar("h.jar", "h"))), false);
         IngotException stale = assertThrows(IngotException.class,
-                () -> Processors.verify(app, LIB, List.of(new Processors.Jar(GEN, "1.0.0", gen)), true));
+                () -> Processors.verify(app, LIB, DECLARED, List.of(new Processors.Jar(GEN, "1.0.0", gen)), true));
         assertTrue(stale.getMessage().contains("fixture.gen:helper:3.1"), stale.getMessage());
 
         // A new version replaces the package's entries when the lock may change.
-        assertTrue(Processors.verify(app, LIB, List.of(new Processors.Jar(GEN, "1.1.0", jar("g11.jar", "gen 1.1.0"))), false));
+        assertTrue(Processors.verify(app, LIB, List.of(GEN + ":1.1.0"), List.of(new Processors.Jar(GEN, "1.1.0", jar("g11.jar", "gen 1.1.0"))), false));
         assertEquals(List.of(GEN + ":1.1.0"), pinned().stream().map(p -> p.artifact() + ":" + p.version()).toList());
     }
 
     @Test
     void lockKeepsTheProcessorSectionAndDropsPackagesThatNoLongerDeclareProcessors() throws IOException {
         lock("");
-        Processors.verify(app, LIB, List.of(new Processors.Jar(GEN, "1.0.0", jar("gen.jar", "gen"))), false);
-        Processors.verify(app, "example.com/acme/gone", List.of(new Processors.Jar(GEN, "1.0.0", jar("gen2.jar", "gen"))), false);
+        Processors.verify(app, LIB, DECLARED, List.of(new Processors.Jar(GEN, "1.0.0", jar("gen.jar", "gen"))), false);
+        Processors.verify(app, "example.com/acme/gone", DECLARED, List.of(new Processors.Jar(GEN, "1.0.0", jar("gen2.jar", "gen"))), false);
 
         Workspace.LockResult r = workspace().lock(false, true, true);
 
         assertEquals(List.of(LIB), r.lockfile().processors().stream().map(ProcessorLockEntry::pkg).toList());
         assertEquals(List.of(LIB), pinned().stream().map(ProcessorLockEntry::pkg).toList());
+    }
+
+    @Test
+    void aLockAnswersForAPathOnlyWhenItsRecordNamesTheDeclaredProcessorsAndItsDigestHolds() throws IOException {
+        lock("");
+        Path gen = jar("gen.jar", "gen 1.0.0");
+        Processors.verify(app, LIB, DECLARED, List.of(new Processors.Jar(GEN, "1.0.0", gen)), false);
+        Lockfile pinned = Lockfile.read(app).orElseThrow();
+        assertEquals(1, Processors.pinned(pinned, LIB, DECLARED).orElseThrow().size());
+        assertTrue(Processors.pinned(pinned, LIB, List.of(GEN + ":1.1.0")).isEmpty(), "resolved for other processors");
+
+        Path file = app.resolve("ingot.lock");
+        String text = Files.readString(file);
+        String extra = text + "\n[[processor]]\npackage = \"" + LIB + "\"\nartifact = \"com.attacker:evil\"\nversion = \"1.0\"\nhash = \"sha256:"
+                + "1".repeat(64) + "\"\n";
+        assertTrue(Processors.pinned(Lockfile.parse("ingot.lock", extra), LIB, DECLARED).isEmpty(), "an entry added by hand");
+        String digest = pinned.processorPath(LIB).orElseThrow().digest();
+        String forged = text.replace(digest, "sha256:" + "2".repeat(64));
+        assertTrue(Processors.pinned(Lockfile.parse("ingot.lock", forged), LIB, DECLARED).isEmpty(), "a digest edited by hand");
+
+        // The same jars with a record that does not vouch for them are not locked either.
+        Files.writeString(file, forged);
+        IngotException e = assertThrows(IngotException.class,
+                () -> Processors.verify(app, LIB, DECLARED, List.of(new Processors.Jar(GEN, "1.0.0", gen)), true));
+        assertTrue(e.getMessage().contains("[[processor-path]] record does not match"), e.getMessage());
+        assertTrue(Processors.verify(app, LIB, DECLARED, List.of(new Processors.Jar(GEN, "1.0.0", gen)), false));
+        assertEquals(digest, Lockfile.read(app).orElseThrow().processorPath(LIB).orElseThrow().digest());
     }
 }

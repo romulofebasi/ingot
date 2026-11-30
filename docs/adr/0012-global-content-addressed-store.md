@@ -53,7 +53,7 @@ Amended 2026-11-30 (ING-34), with the reasoning in [ADR-0018](./0018-maven-artif
 
 Amended 2026-11-30 (ING-43), with the reasoning in [ADR-0020](./0020-annotation-processors.md) rules 11 and 12:
 
-- The ING-32 key gains one line per annotation processor a package declares, in processor path order, and one per processor option, sorted; without processors every key is unchanged. A package with processors is compiled with `-proc:full` and its explicit processor path, and the sources processors generate go into its sources jar.
+- The ING-32 key gains one line per annotation processor a package declares, in processor path order, one per processor option, sorted, and one per pinned processor jar with its SHA-256; without processors every key is unchanged. An output whose processor path is not pinned, or whose verified jars differ from the pins its key names, is never stored. A package with processors is compiled with `-proc:full` and its explicit processor path, and the sources processors generate go into its sources jar.
 
 ## Consequences
 

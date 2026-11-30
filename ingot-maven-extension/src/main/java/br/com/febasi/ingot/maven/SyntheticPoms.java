@@ -32,8 +32,8 @@ final class SyntheticPoms {
             """;
 
     /**
-     * The compiler plugin of a package module with annotation processors (ADR-0020), pinned so its
-     * {@code annotationProcessorPaths} mean the same on every Maven version.
+     * The compiler plugin of every package module (ADR-0020), pinned so its
+     * {@code annotationProcessorPaths} and {@code proc} mean the same on every Maven version.
      */
     static final String COMPILER_PLUGIN_VERSION = "3.13.0";
 
@@ -107,12 +107,22 @@ final class SyntheticPoms {
 
     /**
      * ADR-0020: the declared processors as the compiler plugin's {@code annotationProcessorPaths},
-     * which sets {@code -processorpath} so only they run, and each option as {@code -A}. Empty
-     * without processors, so those modules are written as before.
+     * which sets {@code -processorpath} so only they run, and each option as {@code -A}. Without
+     * processors, {@code <proc>none</proc>}: no processor on the module's class path runs, whatever
+     * the compiler plugin's or javac's default, or a {@code maven.compiler.proc} property, says.
      */
     private static String processors(IngotReactor.Package p) {
         if (p.processors().isEmpty()) {
-            return "";
+            return "    <plugins>\n"
+                    + "      <plugin>\n"
+                    + "        <groupId>org.apache.maven.plugins</groupId>\n"
+                    + "        <artifactId>maven-compiler-plugin</artifactId>\n"
+                    + "        <version>" + COMPILER_PLUGIN_VERSION + "</version>\n"
+                    + "        <configuration>\n"
+                    + "          <proc>none</proc>\n"
+                    + "        </configuration>\n"
+                    + "      </plugin>\n"
+                    + "    </plugins>\n";
         }
         StringBuilder paths = new StringBuilder();
         for (String gav : p.processors()) {

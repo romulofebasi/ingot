@@ -195,7 +195,12 @@ class AnnotationProcessorsBuildTest {
         BuildResult again = runner(mode, "run", "-Pingot.locked=true").build();
         assertTrue(again.getOutput().contains("app sees hi from Lib by gen 1.0.0"), again.getOutput());
         if (mode.equals("binary")) {
-            assertNull(again.task(":ingot:lib:compileJava"), "lib is consumed from the output cache now");
+            // The first build pinned the processor path, so its key could not name the jars yet and
+            // nothing was stored; the second stored the output under the pinned key; the third consumes it.
+            assertEquals(1, libOutputs().size());
+            BuildResult third = runner(mode, "run", "-Pingot.locked=true").build();
+            assertTrue(third.getOutput().contains("app sees hi from Lib by gen 1.0.0"), third.getOutput());
+            assertNull(third.task(":ingot:lib:compileJava"), "lib is consumed from the output cache now");
             assertEquals(1, libOutputs().size());
         }
     }
@@ -208,6 +213,7 @@ class AnnotationProcessorsBuildTest {
         Set<String> first = libOutputs();
 
         manifest("1.1.0", true);
+        runner("binary", "run").build();
         BuildResult r = runner("binary", "run").build();
 
         assertTrue(r.getOutput().contains("app sees hi from Lib by gen 1.1.0"), r.getOutput());

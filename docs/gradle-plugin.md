@@ -193,9 +193,13 @@ the error prints the lines to add.
   Gradle to resolve the processor path, so the first build compiles it as a project and
   `ingotCompile` stores Ingot's compile of it, with `-proc:full` and that processor path, as for
   [packages that need Maven artifacts](#binary-mode). Generated sources are in its sources jar.
-  The next build consumes the jar and runs no processor.
-- The processors and options are part of the output's key, so a new processor version is a new
-  output.
+  The key names the SHA-256 of every pinned processor jar, so the build that first pins the path
+  stores nothing; the next one stores the output, and the one after consumes the jar and runs no
+  processor.
+- The processors, their options and their pinned bytes are part of the output's key, so a new
+  processor version, or other bytes for it on another project, is another output.
+- Let IntelliJ IDEA build with Gradle (Build and run using Gradle, the default): its own
+  compiler would run a package project's `annotationProcessor` path without `ingotProcessors`.
 
 ### Forks: `provides`
 

@@ -119,10 +119,22 @@ Three forces shape the design:
    ```
 
    `artifact` has ADR-0018's format (`group:artifact`, then `:extension[:classifier]` for other
-   than a plain jar). Entries are sorted by package, artifact and version. The section is part of
-   neither the `inputs` digest nor the package digest of bundles, `ingot lock` keeps it when it
-   rewrites the git entries and drops the entries of packages that left the build list or no
-   longer declare processors, and Ingot 0.6 and earlier ignore it.
+   than a plain jar). Entries are sorted by package, artifact and version. Each package with
+   entries also has one `[[processor-path]]` record: the processors (`group:artifact:version`, in
+   order) its path was resolved for, and the SHA-256 of the package, those processors and its
+   entries, as `inputs` covers `[[package]]` and `maven-inputs` covers `[[maven]]`:
+
+   ```toml
+   [[processor-path]]
+   package = "github.com/acme/money-java"
+   processors = ["org.projectlombok:lombok:1.18.36"]
+   digest = "sha256:..."
+   ```
+
+   The section is part of neither the `inputs` digest nor the package digest of bundles,
+   `ingot lock` keeps it when it rewrites the git entries and drops the entries and records of
+   packages that left the build list or no longer declare processors (the others stay as they
+   are, so a hand edit still fails its digest), and Ingot 0.6 and earlier ignore it.
 8. Verification, in the core (JDK only): before a package's processors run, the integration
    hands the core the package and its resolved processor path, each jar with its artifact,
    version and file. The core hashes every file with SHA-256 and then:
@@ -131,7 +143,19 @@ Three forces shape the design:
      or the cache was tampered with. Accepting it means deleting the entries by hand, as for a
      moved tag;
    - a jar without an entry is recorded, or with `locked` fails ("not locked");
-   - an entry of the package that the path no longer has is removed, or with `locked` fails.
+   - an entry of the package that the path no longer has is removed, or with `locked` fails;
+   - a record that does not name exactly the declared processors, or whose digest does not
+     match the path, is rewritten, or with `locked` fails.
+
+   The lock answers for a processor path without resolving it (standalone mode's fast path) only
+   when the package's record names exactly the processors the manifest declares now, its digest
+   matches the entries, and every declared processor is an entry. A lock-only edit (an entry
+   added, swapped or removed, for a package or for the root) therefore never puts a jar on a
+   processor path: the path is resolved again from the declared processors, and a `locked`
+   build fails on the difference. The digest is not a signature: an editor who recomputes it is
+   caught by review of the lock diff, as for `inputs` and `maven-inputs`. Consent to a processor
+   covers its whole processor path, its own dependencies included, and javac runs every
+   processor any jar of that path declares in `META-INF/services`.
 
    The update is written atomically under an operating system lock, because Gradle verifies
    several packages in parallel. The first resolution of a processor trusts the repository that
@@ -157,14 +181,18 @@ Three forces shape the design:
       and the top-level project's repositories after the projects are read, hands the files to
       the core, and the synthesized POM lists the coordinates in the `maven-compiler-plugin`'s
       `annotationProcessorPaths` and the options in `compilerArgs`. The compiler plugin resolves
-      the same coordinates from the same repositories into the same local repository.
+      the same coordinates from the same repositories into the same local repository. Every
+      package module pins `maven-compiler-plugin` 3.13.0, and a module without processors sets
+      `<proc>none</proc>`, so no processor on its class path runs whatever the plugin's or
+      javac's defaults, or a `maven.compiler.proc` property, say.
     - **Standalone (ING-16)**: `ingot-maven-resolver` resolves each package's processor path as
       its own graph (the declared processors as direct dependencies, runtime scope, Maven 3
       semantics), from the root's `[maven-repositories]` with their pinned groups, into
       `$INGOT_HOME/maven/repository`; the core verifies it with the same call; a git package is
       compiled with the binary-mode recipe and key below. The root and the members compile with
-      their own `[build]`, without consent; the root's entries use the package key `.`. With `locked` and every entry present and verified,
-      no repository is contacted.
+      their own `[build]`, without consent; the root's entries use the package key `.`. When the
+      lock answers for a path (rule 8) and every file is present with its hash, no repository is
+      contacted.
 
     The cost: the entries record the host's mediation. A processor with dependencies (Dagger)
     can resolve to other transitive versions in Gradle and in Maven, so a project built by both
@@ -175,12 +203,18 @@ Three forces shape the design:
 ### Compile key and outputs (ING-32)
 
 11. The output key gains one `processor group:artifact:version` line per declared processor, in
-    order, and one `processor-option key=value` line per option, sorted. They are absent without
-    processors, so every existing key is unchanged. The key names the declared coordinates, as
-    it does for Maven artifacts on the class path; the bytes are pinned by rule 8 before any
-    compile. A package with processors, and every package that compiles against it, needs the
-    host to resolve the processor path, so in Gradle's binary mode it is built once as a project
-    and stored by `ingotCompile`, like a package with Maven artifacts.
+    order, one `processor-option key=value` line per option, sorted, and one
+    `processor-jar <artifact>:<version> sha256:<hex>` line per jar of the processor path as the
+    lock pins it, when the lock answers for that path (rule 8). They are absent without
+    processors, so every existing key is unchanged. Two projects on one machine whose processor
+    jars differ (a mirror, Gradle against Maven mediation, an accepted replaced release) never
+    share an output. While the path is not pinned the key cannot name its bytes, so the output is
+    compiled but never stored; an output is stored only when the files of the verified
+    processor path have exactly the hashes its key names. A package with processors, and every
+    package that compiles against it, needs the host to resolve the processor path, so in
+    Gradle's binary mode it is built as a project and stored by `ingotCompile`, like a package
+    with Maven artifacts: the first build pins the path, the second stores the output, the third
+    consumes it.
 12. Generated sources are compiled with the package and included in its sources jar under their
     package path: types that processors generate (`AutoValue_Money`, `ImmutableMoney`,
     `MoneyMapperImpl`) are part of what consumers call and what IDEs open. Files a processor
@@ -213,12 +247,17 @@ Three forces shape the design:
 
 - Processors run unsandboxed in the build JVM with the user's permissions. Consent is trust, as
   for any build plugin.
-- In bridge mode a build, not only `ingot lock`, writes `[[processor]]` entries, because only
-  the host tool resolves the processor path.
-- Gradle's binary mode compiles a package with processors twice the first time (as a project,
-  then with Ingot's recipe), as for packages with Maven artifacts.
-- The key names processor coordinates, not bytes: accepting a replaced release by deleting its
-  entries reuses outputs compiled with the old bytes until the cache is pruned.
+- In bridge mode a build without `ingot.locked`, not only `ingot lock`, records `[[processor]]`
+  entries on first use, because only the host tool resolves the processor path. CI must build
+  locked, so the only processor bytes it runs are the ones a reviewed lock pins.
+- Gradle's binary mode builds a package with processors as a project in its first two builds
+  (one pins the path, one stores the output), as for packages with Maven artifacts.
+- Bridges verify jars in the host tool's caches (`~/.gradle`, `~/.m2`) and the compiler then
+  loads them again: a process of the same user that writes those caches between the two can
+  swap a jar. Ingot does not defend against code that already runs as the user.
+- An IDE that builds with its own compiler (IntelliJ without "Build and run using Gradle") can
+  run a package project's `annotationProcessor` path without `ingotProcessors`: delegate builds
+  to Gradle.
 
 ### Risks
 

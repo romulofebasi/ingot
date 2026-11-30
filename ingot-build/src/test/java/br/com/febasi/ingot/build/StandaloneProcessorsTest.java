@@ -144,4 +144,64 @@ class StandaloneProcessorsTest {
         assertTrue(e.getMessage().contains("pins " + forged), e.getMessage());
         assertFalse(Files.readString(lock).contains(pinned), "a refused jar never changes the lock");
     }
+
+    /** Places {@code com.attacker:evil:1.0} in the local Maven repository of {@code home}, as an earlier download would; returns its hash. */
+    private String evilInLocalRepository() throws IOException {
+        byte[] jar = Samples.jar(tmp.resolve("work"), Map.of("evil.Evil", Samples.type("evil.Evil", "")), List.of(), Map.of());
+        Path file = home.resolve("maven/repository/com/attacker/evil/1.0/evil-1.0.jar");
+        Files.createDirectories(file.getParent());
+        Files.write(file, jar);
+        return "sha256:" + java.util.HexFormat.of().formatHex(sha256(jar));
+    }
+
+    private static byte[] sha256(byte[] content) {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256").digest(content);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * A pull request that edits only ingot.lock: an extra jar for an allowed package, an extra
+     * jar for the root package, or a processor swapped for another artifact. The jar is in the
+     * local repository with its real hash, so only the lock vouches for it.
+     */
+    private void forgeLock(String edit, String evilHash) throws IOException {
+        Path lock = app.resolve("ingot.lock");
+        String text = Files.readString(lock);
+        String evil = "artifact = \"com.attacker:evil\"\nversion = \"1.0\"\nhash = \"" + evilHash + "\"\n";
+        String forged = switch (edit) {
+            case "extra" -> text + "\n[[processor]]\npackage = \"" + LIB + "\"\n" + evil;
+            case "root" -> text + "\n[[processor]]\npackage = \".\"\n" + evil;
+            case "swap" -> {
+                String gen = "package = \"" + LIB + "\"\nartifact = \"" + GEN + "\"\nversion = \"1.0.0\"\nhash = \"";
+                int at = text.indexOf(gen);
+                int end = text.indexOf("\"\n", at + gen.length());
+                yield text.substring(0, at) + "package = \"" + LIB + "\"\n" + evil + text.substring(end + 2);
+            }
+            default -> throw new IllegalArgumentException(edit);
+        };
+        assertTrue(!forged.equals(text) && forged.contains("com.attacker:evil"), forged);
+        Files.writeString(lock, forged);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"extra", "root", "swap"})
+    void aLockOnlyEditNeverPutsAnUnconsentedJarOnAProcessorPath(String edit) throws IOException {
+        manifest(true);
+        standalone().build(StandaloneBuild.Options.DEFAULT);
+        forgeLock(edit, evilInLocalRepository());
+        repo.reset();
+
+        IngotException locked = assertThrows(IngotException.class,
+                () -> standalone().build(new StandaloneBuild.Options(true, false, false, true)));
+        assertTrue(locked.getMessage().contains("not locked"), locked.getMessage());
+        assertTrue(Files.readString(app.resolve("ingot.lock")).contains("com.attacker:evil"), "a locked build never changes the lock");
+
+        standalone().build(StandaloneBuild.Options.DEFAULT);
+        assertFalse(Files.readString(app.resolve("ingot.lock")).contains("com.attacker"),
+                "an unlocked build resolves the path again from the declared processors");
+        assertTrue(pinned().stream().noneMatch(e -> e.artifact().startsWith("com.attacker")));
+    }
 }

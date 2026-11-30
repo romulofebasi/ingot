@@ -8,6 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import br.com.febasi.ingot.Workspace;
+import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.lock.ProcessorLockEntry;
+import br.com.febasi.ingot.lock.ProcessorPath;
+import br.com.febasi.ingot.processor.Processors;
 import br.com.febasi.ingot.manifest.AnnotationProcessor;
 import br.com.febasi.ingot.manifest.BuildInfo;
 import br.com.febasi.ingot.manifest.Manifest;
@@ -81,8 +85,18 @@ class ProcessorOutputTest {
         Files.writeString(app.resolve("ingot.toml"), "[package]\nname = \"app\"\n\n[dependencies]\n\"" + BILLING
                 + "\" = { version = \"1.0.0\", git = \"" + billing.url() + "\" }\n");
         Workspace.LockResult r = new Workspace(app, new GitSource(home, new GitRunner(), w -> {})).lock(false, true);
-        return new OutputCache(home, JDK, w -> {}).plan(r.resolution(), r.sources());
+        // The build pins money's processor path, as a bridge or standalone mode does before compiling.
+        String processor = version.equals("1.0.0") ? "1.0.0" : "1.1.0";
+        Processors.verify(app, MONEY, List.of(GEN + ":" + processor), List.of(new Processors.Jar(GEN, processor, processorJar(processor))),
+                false);
+        lastLock = Lockfile.read(app).orElseThrow();
+        lastResult = r;
+        return new OutputCache(home, JDK, w -> {}).plan(r.resolution(), r.sources(), lastLock);
     }
+
+    private static final String GEN = ProcessorFixture.GROUP + ":" + ProcessorFixture.ARTIFACT;
+    private Lockfile lastLock;
+    private Workspace.LockResult lastResult;
 
     private Path processorJar(String version) throws IOException {
         Path p = tmp.resolve("processors").resolve("gen-processor-" + version + ".jar");
@@ -180,5 +194,34 @@ class ProcessorOutputTest {
                 r.sources()).get(MONEY).key(), "another option");
         assertNotEquals(base, cache.plan(withBuild(r.resolution(), MONEY, BuildInfo.EMPTY), r.sources()).get(MONEY).key(),
                 "no processors");
+    }
+
+    @Test
+    void theKeyNamesThePinnedProcessorBytesAndAnUnpinnedOrDifferentPathIsNeverStored() throws IOException {
+        GitFixture money = money();
+        Path home = tmp.resolve("home");
+        Output pinned = plan(home, money, "1.2.0").get(MONEY);
+        assertEquals(List.of(GEN + ":1.1.0 " + Processors.sha256(processorJar("1.1.0"))), pinned.processorJars());
+
+        // Another project on the same machine pins other bytes for the same coordinates (a mirror,
+        // another mediation, an accepted replaced release): another key, so no shared output.
+        List<ProcessorLockEntry> other = lastLock.processors().stream()
+                .map(e -> new ProcessorLockEntry(e.pkg(), e.artifact(), e.version(), "sha256:" + "e".repeat(64))).toList();
+        Lockfile otherLock = lastLock.withProcessors(other, List.of(ProcessorPath.of(MONEY, List.of(GEN + ":1.1.0"), other)));
+        OutputCache cache = new OutputCache(home, JDK, w -> {});
+        Output otherBytes = cache.plan(lastResult.resolution(), lastResult.sources(), otherLock).get(MONEY);
+        assertNotEquals(pinned.key(), otherBytes.key());
+
+        // Without pins the key cannot name the bytes: compiled, never stored.
+        Output unpinned = cache.plan(lastResult.resolution(), lastResult.sources()).get(MONEY);
+        assertEquals(List.of(), unpinned.processorJars());
+        cache.store(unpinned, List.of(), List.of(processorJar("1.1.0")));
+        assertFalse(cache.present(unpinned));
+
+        // A path whose bytes differ from the key's pins is never stored under that key.
+        cache.store(otherBytes, List.of(), List.of(processorJar("1.1.0")));
+        assertFalse(cache.present(otherBytes));
+        cache.store(pinned, List.of(), List.of(processorJar("1.1.0")));
+        assertTrue(cache.present(pinned));
     }
 }

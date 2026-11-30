@@ -114,8 +114,10 @@ public final class MavenResolver {
      * recorded in, the {@code [[processor]]} entries of {@code dir/ingot.lock} by the core
      * ({@link Processors#verify}) before they are returned.
      *
-     * <p>When the lock already pins every declared processor for {@code pkg} and every pinned
-     * file is in the local repository with its hash, nothing is resolved or contacted.
+     * <p>When the lock answers for {@code pkg} ({@link Processors#pinned}: its record names exactly
+     * these processors and its digest matches the entries) and every pinned file is in the local
+     * repository with its hash, nothing is resolved or contacted. Otherwise the path is resolved
+     * again and compared with the lock, which {@code locked} then refuses to change.
      *
      * @param pkg the package path, or {@value #ROOT} for the root package
      * @return the jars, in the order of the lock's entries
@@ -126,16 +128,15 @@ public final class MavenResolver {
         }
         LocalArtifacts local = new LocalArtifacts(mavenHome);
         Lockfile lock = Lockfile.read(dir).orElseThrow(() -> new IngotException("there is no " + Lockfile.FILE_NAME + " in " + dir));
-        List<ProcessorLockEntry> pinned = lock.processors().stream().filter(e -> e.pkg().equals(pkg)).toList();
-        Set<String> declared = new HashSet<>();
-        processors.forEach(ap -> declared.add(ap.gav()));
-        Set<String> have = new HashSet<>();
-        pinned.forEach(e -> have.add(e.gav()));
-        boolean answered = !options.refresh() && have.containsAll(declared)
-                && pinned.stream().allMatch(e -> local.matches(local.file(e.artifact(), e.version()), e.hash(), options.verify()));
+        List<String> declared = processors.stream().map(AnnotationProcessor::gav).toList();
+        // The lock answers only for the path it resolved for exactly these processors, with its
+        // digest intact (ADR-0020 rule 8): an entry added, swapped or removed by hand resolves again.
+        Optional<List<ProcessorLockEntry>> pinned = options.refresh() ? Optional.empty() : Processors.pinned(lock, pkg, declared);
+        boolean answered = pinned.isPresent()
+                && pinned.get().stream().allMatch(e -> local.matches(local.file(e.artifact(), e.version()), e.hash(), options.verify()));
         List<Processors.Jar> jars = new ArrayList<>();
         if (answered) {
-            pinned.forEach(e -> jars.add(new Processors.Jar(e.artifact(), e.version(), local.file(e.artifact(), e.version()))));
+            pinned.get().forEach(e -> jars.add(new Processors.Jar(e.artifact(), e.version(), local.file(e.artifact(), e.version()))));
         } else {
             List<Dependency> dependencies = new ArrayList<>();
             for (AnnotationProcessor ap : processors) {
@@ -157,7 +158,7 @@ public final class MavenResolver {
                 jars.add(new Processors.Jar(key.substring(0, at), key.substring(at + 1), file));
             });
         }
-        Processors.verify(dir, pkg, jars, options.locked());
+        Processors.verify(dir, pkg, declared, jars, options.locked());
         return Lockfile.read(dir).orElseThrow().processors().stream().filter(e -> e.pkg().equals(pkg))
                 .map(e -> local.file(e.artifact(), e.version())).toList();
     }

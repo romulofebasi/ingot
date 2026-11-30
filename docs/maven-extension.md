@@ -130,8 +130,9 @@ prints the lines to add.
 
 - The package's module POM configures `maven-compiler-plugin` 3.13.0 with the declared
   coordinates as `annotationProcessorPaths`, which makes them the only processors that run, and
-  the options as `-Akey=value` in `compilerArgs`. Modules of packages without processors are
-  written as before.
+  the options as `-Akey=value` in `compilerArgs`. A module of a package without processors pins
+  the same plugin with `<proc>none</proc>`, so no processor on its class path runs, whatever
+  the plugin's or javac's defaults, or `-Dmaven.compiler.proc`, say.
 - After the projects are read, the extension resolves the same coordinates with Maven's
   repository system and the repositories of your top-level POM, and hands the jars to the core:
   a jar whose SHA-256 differs from its `[[processor]]` entry in `ingot.lock` fails the build

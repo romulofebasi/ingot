@@ -3,6 +3,7 @@ package br.com.febasi.ingot.processor;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.lock.ProcessorLockEntry;
+import br.com.febasi.ingot.lock.ProcessorPath;
 import br.com.febasi.ingot.manifest.AnnotationProcessor;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.resolve.Resolution;
@@ -36,10 +37,15 @@ public final class Processors {
 
     private Processors() {}
 
-    /** A package of the build list that declares processors its consumer does not allow. */
-    public record Denied(String path, String version, List<AnnotationProcessor> processors) {
+    /**
+     * A package of the build list that declares processors its consumer does not allow.
+     *
+     * @param options the package's processor options ({@code key=value}), which the processors receive
+     */
+    public record Denied(String path, String version, List<AnnotationProcessor> processors, List<String> options) {
         public Denied {
             processors = List.copyOf(processors);
+            options = List.copyOf(options);
         }
     }
 
@@ -59,7 +65,7 @@ public final class Processors {
             List<AnnotationProcessor> missing = p.manifest().build().processors().stream()
                     .filter(ap -> !allowed.contains(ap.coordinate())).toList();
             if (!missing.isEmpty()) {
-                out.add(new Denied(p.path(), p.version(), missing));
+                out.add(new Denied(p.path(), p.version(), missing, p.manifest().build().optionArguments()));
             }
         }
         return out;
@@ -78,11 +84,13 @@ public final class Processors {
         StringBuilder sb = new StringBuilder();
         for (Denied d : denied) {
             sb.append(sb.isEmpty() ? "" : "; ").append(d.path()).append(' ').append(d.version()).append(" declares ")
-                    .append(String.join(", ", d.processors().stream().map(AnnotationProcessor::spelling).toList()));
+                    .append(String.join(", ", d.processors().stream().map(AnnotationProcessor::spelling).toList()))
+                    .append(d.options().isEmpty() ? "" : " with the options " + String.join(", ", d.options()));
         }
         throw new IngotException("annotation processors that ingot.toml does not allow: " + sb
                 + ". Processors run code at build time, with your permissions, so a dependency runs them only when the"
-                + " root manifest allows each one. Review them, and to allow them add to ingot.toml:\n\n"
+                + " root manifest allows each one; allowing a processor allows every jar of its processor path, its own"
+                + " dependencies included. Review them, and to allow them add to ingot.toml:\n\n"
                 + consentLines(root, denied) + "\n(docs/manifest.md#annotation-processors)");
     }
 
@@ -118,23 +126,45 @@ public final class Processors {
      *
      * @return whether {@code ingot.lock} was written
      */
-    public static boolean verify(Path dir, String pkg, List<Jar> jars, boolean locked) {
+    public static boolean verify(Path dir, String pkg, List<String> declared, List<Jar> jars, boolean locked) {
         List<ProcessorLockEntry> path = new ArrayList<>();
         for (Jar j : jars) {
             path.add(new ProcessorLockEntry(pkg, j.artifact(), j.version(), sha256(j.file())));
         }
         if (locked) {
-            return check(dir, pkg, path, true);
+            return check(dir, pkg, declared, path, true);
         }
         MirrorLock guard = MirrorLock.acquire(dir.resolve(".ingot").resolve(Lockfile.FILE_NAME));
         try {
-            return check(dir, pkg, path, false);
+            return check(dir, pkg, declared, path, false);
         } finally {
             guard.close();
         }
     }
 
-    private static boolean check(Path dir, String pkg, List<ProcessorLockEntry> path, boolean locked) {
+    /**
+     * The pinned processor path of {@code pkg}, when {@code lock} answers for it alone: its
+     * {@code [[processor-path]]} record names exactly the {@code declared} processors
+     * ({@code group:artifact:version}, in order), its digest matches the package's
+     * {@code [[processor]]} entries, and every declared processor is one of them. Otherwise empty:
+     * the entries were edited by hand, or written for other processors, and the path must be
+     * resolved again (ADR-0020 rule 8).
+     */
+    public static Optional<List<ProcessorLockEntry>> pinned(Lockfile lock, String pkg, List<String> declared) {
+        List<ProcessorLockEntry> entries = lock.processors().stream().filter(e -> e.pkg().equals(pkg)).toList();
+        Optional<ProcessorPath> record = lock.processorPath(pkg);
+        if (record.isEmpty() || !record.get().answers(declared, entries)) {
+            return Optional.empty();
+        }
+        for (String gav : declared) {
+            if (entries.stream().noneMatch(e -> e.gav().equals(gav))) {
+                return Optional.empty();
+            }
+        }
+        return Optional.of(entries);
+    }
+
+    private static boolean check(Path dir, String pkg, List<String> declared, List<ProcessorLockEntry> path, boolean locked) {
         Optional<Lockfile> read = Lockfile.read(dir);
         if (read.isEmpty()) {
             throw new IngotException("there is no " + Lockfile.FILE_NAME + " in " + dir + " to pin the annotation processors of "
@@ -164,6 +194,11 @@ public final class Processors {
                 problems.add("removes " + e.gav());
             }
         }
+        ProcessorPath record = ProcessorPath.of(pkg, declared, path);
+        if (problems.isEmpty() && !lock.processorPath(pkg).equals(Optional.of(record))) {
+            problems.add("its [[processor-path]] record does not match the entries and the declared processors"
+                    + " (the section was edited by hand, or resolved for other processors)");
+        }
         if (problems.isEmpty()) {
             return false;
         }
@@ -173,7 +208,9 @@ public final class Processors {
         }
         List<ProcessorLockEntry> next = new ArrayList<>(lock.processors().stream().filter(e -> !e.pkg().equals(pkg)).toList());
         next.addAll(path);
-        write(dir, lock.withProcessors(next));
+        List<ProcessorPath> records = new ArrayList<>(lock.processorPaths().stream().filter(e -> !e.pkg().equals(pkg)).toList());
+        records.add(record);
+        write(dir, lock.withProcessors(next, records));
         return true;
     }
 

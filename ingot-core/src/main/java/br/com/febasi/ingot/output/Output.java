@@ -39,10 +39,14 @@ import java.util.Map;
  *     in processor path order (ADR-0020); the host resolves their path, so an output with any
  *     is not {@link #selfContained()}; empty without processors
  * @param processorOptions {@code key=value} of each processor option, sorted, passed as {@code -A}
+ * @param processorJars {@code artifact:version sha256:<hex>} of every jar of the processor path,
+ *     as {@code ingot.lock} pins it (lock order); in the key, so outputs compiled by other
+ *     processor bytes never share an entry. Empty while the path is not pinned: such an output
+ *     is compiled but never stored ({@link OutputCache#store})
  */
 public record Output(String key, String path, String version, String commit, String group, String name, String release,
         Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven, String compiler,
-        List<String> kinds, List<String> processors, List<String> processorOptions) {
+        List<String> kinds, List<String> processors, List<String> processorOptions, List<String> processorJars) {
     public Output {
         dependencies = List.copyOf(dependencies);
         closure = List.copyOf(closure);
@@ -51,6 +55,15 @@ public record Output(String key, String path, String version, String commit, Str
         kinds = List.copyOf(kinds);
         processors = List.copyOf(processors);
         processorOptions = List.copyOf(processorOptions);
+        processorJars = List.copyOf(processorJars);
+    }
+
+    /** An output with processors whose path is not pinned yet. */
+    public Output(String key, String path, String version, String commit, String group, String name, String release,
+            Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven, String compiler,
+            List<String> kinds, List<String> processors, List<String> processorOptions) {
+        this(key, path, version, commit, group, name, release, sources, dependencies, closure, trees, maven, compiler, kinds,
+                processors, processorOptions, List.of());
     }
 
     /** An output without annotation processors. */
@@ -58,7 +71,7 @@ public record Output(String key, String path, String version, String commit, Str
             Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven, String compiler,
             List<String> kinds) {
         this(key, path, version, commit, group, name, release, sources, dependencies, closure, trees, maven, compiler, kinds,
-                List.of(), List.of());
+                List.of(), List.of(), List.of());
     }
 
     /** An output whose dependencies are all {@code compile}. */
@@ -136,6 +149,7 @@ public record Output(String key, String path, String version, String commit, Str
         kinds.forEach(v -> line(sb, "kind", v));
         processors.forEach(v -> line(sb, "processor", v));
         processorOptions.forEach(v -> line(sb, "processor-option", v));
+        processorJars.forEach(v -> line(sb, "processor-jar", v));
         return sb.toString();
     }
 
@@ -150,7 +164,7 @@ public record Output(String key, String path, String version, String commit, Str
     public static Output decode(String text) {
         Map<String, String> single = new LinkedHashMap<>();
         Map<String, List<String>> lists = new LinkedHashMap<>();
-        for (String f : Arrays.asList("dependency", "closure", "tree", "maven", "kind", "processor", "processor-option")) {
+        for (String f : Arrays.asList("dependency", "closure", "tree", "maven", "kind", "processor", "processor-option", "processor-jar")) {
             lists.put(f, new ArrayList<>());
         }
         for (String line : text.split("\n")) {
@@ -172,7 +186,7 @@ public record Output(String key, String path, String version, String commit, Str
         return new Output(field(single, "key"), field(single, "path"), field(single, "version"), field(single, "commit"),
                 field(single, "group"), field(single, "name"), field(single, "release"), Path.of(field(single, "sources")),
                 lists.get("dependency"), lists.get("closure"), lists.get("tree"), lists.get("maven"), single.getOrDefault("compiler", ""), lists.get("kind"),
-                lists.get("processor"), lists.get("processor-option"));
+                lists.get("processor"), lists.get("processor-option"), lists.get("processor-jar"));
     }
 
     private static String field(Map<String, String> fields, String name) {

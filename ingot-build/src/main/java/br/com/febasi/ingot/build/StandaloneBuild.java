@@ -5,6 +5,7 @@ import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.manifest.Dependency;
 import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.GitDependency;
+import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.maven.MavenResolution;
 import br.com.febasi.ingot.maven.MavenResolver;
@@ -125,11 +126,21 @@ public final class StandaloneBuild {
         Processors.requireAllowed(workspace.manifest(), git.resolution());
         MavenResolution maven = new MavenResolver(home, env).lock(workspace.directory(), git.resolution(),
                 new MavenResolver.Options(o.locked(), o.offline(), o.refresh(), o.verify()));
+        // Every processor path is resolved and checked against the lock before anything is
+        // planned, so the keys of packages with processors name their pinned jars (ADR-0020).
+        Map<String, List<Path>> processorPaths = new HashMap<>();
+        for (var pkg : git.resolution().packages()) {
+            List<Path> path = processorPath(pkg.path(), pkg.manifest().build().processors(), o);
+            if (!path.isEmpty()) {
+                processorPaths.put(pkg.path(), path);
+            }
+        }
+        Lockfile pinned = Lockfile.read(workspace.directory()).orElse(git.lockfile());
         OutputCache cache = new OutputCache(home, w -> err.println("warning: " + w));
-        Map<String, Output> plan = cache.plan(git.resolution(), git.sources());
+        Map<String, Output> plan = cache.plan(git.resolution(), git.sources(), pinned);
         Map<String, Path> jars = new LinkedHashMap<>();
         for (Output output : plan.values()) {
-            compiled(output, plan, cache, maven, git.resolution(), o, jars, new HashSet<>());
+            compiled(output, plan, cache, maven, processorPaths, o, jars, new HashSet<>());
         }
         List<Unit> units = units();
         Map<String, Unit> byPath = new HashMap<>();
@@ -142,8 +153,8 @@ public final class StandaloneBuild {
      * alone when it needs no Maven artifact ({@link OutputCache#ensure}), otherwise against the
      * jars of its closure and the compile class path of the Maven graph ({@link OutputCache#store}).
      */
-    private Path compiled(Output o, Map<String, Output> plan, OutputCache cache, MavenResolution maven, Resolution resolution,
-            Options options, Map<String, Path> done, Set<String> visiting) {
+    private Path compiled(Output o, Map<String, Output> plan, OutputCache cache, MavenResolution maven,
+            Map<String, List<Path>> processorPaths, Options options, Map<String, Path> done, Set<String> visiting) {
         boolean verify = options.verify();
         Path known = done.get(o.path());
         if (known != null) {
@@ -154,7 +165,7 @@ public final class StandaloneBuild {
         }
         List<Path> classpath = new ArrayList<>();
         for (String c : o.closure()) {
-            classpath.add(compiled(plan.get(c), plan, cache, maven, resolution, options, done, visiting));
+            classpath.add(compiled(plan.get(c), plan, cache, maven, processorPaths, options, done, visiting));
         }
         boolean present = verify ? cache.verify(o) : cache.present(o);
         if (!present) {
@@ -162,9 +173,7 @@ public final class StandaloneBuild {
                 cache.ensure(o, plan);
             } else {
                 classpath.addAll(maven.classpath(MavenScope.COMPILE));
-                List<Path> processorPath = processorPath(o.path(),
-                        resolution.find(o.path()).orElseThrow().manifest().build().processors(), options);
-                cache.store(o, classpath, processorPath);
+                cache.store(o, classpath, processorPaths.getOrDefault(o.path(), List.of()));
             }
             progress.println("compiled " + o.path() + " " + o.version() + " into the output cache");
         }
