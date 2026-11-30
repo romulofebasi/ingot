@@ -40,6 +40,12 @@ $ ./gradlew check                       # JDK 25+ and git 2.30+ required
   temporary directory. Tests never touch the network or your global git config.
 - Do not assert on source text.
 
+## Benchmarks
+
+`sh scripts/bench.sh` runs the JMH microbenchmarks and the git graph scenarios and writes
+JSON to `build/bench/` ([docs/benchmarks.md](docs/benchmarks.md)). It is never part of
+`./gradlew check`. Use `--quick` while iterating; record numbers only from a full run.
+
 ## Architecture rules
 
 - `ingot-core` uses the JDK only ([ADR-0005](docs/adr/0005-jdk-only-core-and-system-git.md)).

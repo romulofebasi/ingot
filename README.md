@@ -249,6 +249,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [IDE integration](docs/ide-integration.md)
 - [Security model](docs/security.md)
 - [Comparison with existing tools](docs/comparison.md)
+- [Benchmarks](docs/benchmarks.md): method, how to run, the v0.2.0 baseline
 - [Architecture decision records](docs/adr/index.md)
 - [Brand and badges](docs/brand.md)
 
