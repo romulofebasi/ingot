@@ -20,7 +20,7 @@ dependencies {
     }
     implementation("org.apache.maven.resolver:maven-resolver-transport-jdk:$resolverVersion")
     testImplementation(testFixtures(project(":ingot-core")))
-    testRuntimeOnly("org.slf4j:slf4j-nop:2.0.17")
+    testRuntimeOnly("org.slf4j:slf4j-nop:2.0.20")
 }
 
 tasks.withType<JavaCompile>().configureEach {

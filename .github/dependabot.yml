@@ -9,6 +9,11 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    ignore:
+      # gradle/actions v6 puts its caching component under Gradle's proprietary Terms of Use;
+      # upgrading accepts them for Febasi. Kept on v5 until the maintainer decides (ING-47).
+      - dependency-name: "gradle/actions*"
+        versions: [">=6"]
   - package-ecosystem: gradle
     directory: /
     schedule:
@@ -16,3 +21,11 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # The Maven extension compiles against the oldest supported Maven (3.9); newer lines are
+      # covered by the tested versions in ingot-maven-extension/build.gradle.kts (ING-47).
+      - dependency-name: "org.apache.maven:maven-core"
+        versions: [">=3.10"]
+      # 2.x and 3.x moved to Jackson 3; tests only, migrated separately (ING-47).
+      - dependency-name: "com.networknt:json-schema-validator"
+        update-types: ["version-update:semver-major"]

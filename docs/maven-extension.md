@@ -10,7 +10,7 @@ reader serves them to dependency resolution.
 
 ## Requirements
 
-- Maven 3.9 or newer. The functional tests run on Maven 3.9.16 and 4.0.0-rc-5.
+- Maven 3.9 or newer. The extension compiles against the Maven 3.9 API; the functional tests run on Maven 3.9.16, 3.10.2 and 4.0.0-rc-5.
 - Maven runs on JDK 25 or newer, because the extension and the core target Java 25
   ([ADR-0007](adr/0007-own-build-toolchain-and-namespace.md)). Point `JAVA_HOME` at it;
   `mvn --version` shows the Java version Maven uses.
