@@ -10,6 +10,7 @@ import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.manifest.MavenDependency;
 import br.com.febasi.ingot.parallel.Parallel;
+import br.com.febasi.ingot.processor.Processors;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.source.Materialized;
@@ -117,6 +118,8 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                 LOGGER.lifecycle("ingot: wrote " + root.resolve("ingot.lock"));
             }
             providesNoPackageCoordinate(r.resolution());
+            // ADR-0020: a package runs annotation processors only when the root manifest allows each one.
+            Processors.requireAllowed(workspace.manifest(), r.resolution());
             Set<String> fromSource = new TreeSet<>(getParameters().getSourcePackages().get());
             for (String path : fromSource) {
                 if (r.resolution().find(path).isEmpty()) {
@@ -160,9 +163,11 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                         output = Base64.getEncoder().encodeToString(o.encode().getBytes(StandardCharsets.UTF_8));
                     }
                 }
+                List<String> processors = p.manifest().build().processors().stream().map(ap -> ap.gav()).toList();
                 packages.add(new IngotBuild.Package(p.path(), p.manifest().pkg().name(), p.version(), p.commit(),
                         m.directory().toAbsolutePath().normalize().toString(), p.manifest().pkg().java(), p.dependencies(), maven,
-                        p.manifest().pkg().provides(), consumed, repository, output, kinds));
+                        p.manifest().pkg().provides(), consumed, repository, output, kinds, processors,
+                        p.manifest().build().optionArguments()));
             }
             // Workspace members (ADR-0016) are projects of this build; the settings plugin finds or includes them.
             List<IngotBuild.Member> members = workspace.members().stream()

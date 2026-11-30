@@ -50,15 +50,27 @@ final class IngotBuild {
      * @param kinds {@code <label> <target>} for each entry of {@code dependencies} (a package path)
      *     or {@code maven} ({@code group:artifact:version}) that is not {@code compile}, with
      *     {@link DependencyKind#label()} (ADR-0017)
+     * @param processors the annotation processors ({@code group:artifact:version}) the package
+     *     declares, which the root allowed (ADR-0020)
+     * @param processorOptions {@code key=value} of each processor option, passed as {@code -A}
      */
     record Package(String path, String name, String version, String commit, String directory, String java,
             List<String> dependencies, List<String> maven, List<String> provides, String mode, String repository, String output,
-            List<String> kinds) {
+            List<String> kinds, List<String> processors, List<String> processorOptions) {
         Package {
             dependencies = List.copyOf(dependencies);
             maven = List.copyOf(maven);
             provides = List.copyOf(provides);
             kinds = List.copyOf(kinds);
+            processors = List.copyOf(processors);
+            processorOptions = List.copyOf(processorOptions);
+        }
+
+        Package(String path, String name, String version, String commit, String directory, String java,
+                List<String> dependencies, List<String> maven, List<String> provides, String mode, String repository, String output,
+                List<String> kinds) {
+            this(path, name, version, commit, directory, java, dependencies, maven, provides, mode, repository, output, kinds,
+                    List.of(), List.of());
         }
 
         Package(String path, String name, String version, String commit, String directory, String java,
@@ -200,6 +212,8 @@ final class IngotBuild {
             values.addAll(p.maven());
             values.addAll(p.provides());
             values.addAll(p.kinds());
+            values.addAll(p.processors());
+            values.addAll(p.processorOptions());
             for (String v : values) {
                 if (v.indexOf('\t') >= 0 || v.indexOf('\n') >= 0 || v.contains(LIST)) {
                     throw new IllegalArgumentException("a tab, line break or unit separator is not supported in " + v);
@@ -207,7 +221,8 @@ final class IngotBuild {
             }
             sb.append(String.join("\t", p.path(), p.name(), p.version(), p.commit(), p.directory(), p.java(),
                     String.join(LIST, p.dependencies()), String.join(LIST, p.maven()), String.join(LIST, p.provides()),
-                    p.mode(), p.repository(), p.output(), String.join(LIST, p.kinds()))).append('\n');
+                    p.mode(), p.repository(), p.output(), String.join(LIST, p.kinds()), String.join(LIST, p.processors()),
+                    String.join(LIST, p.processorOptions()))).append('\n');
         }
         for (Member m : members.values()) {
             for (String v : List.of(m.path(), m.directory(), m.projectPath())) {
@@ -235,11 +250,11 @@ final class IngotBuild {
                 members.add(new Member(f[1], f[2], f[3]));
                 continue;
             }
-            if (f.length != 13) {
+            if (f.length != 15) {
                 throw new IllegalArgumentException("malformed build list line: " + line);
             }
             out.add(new Package(f[0], f[1], f[2], f[3], f[4], f[5], list(f[6]), list(f[7]), list(f[8]), f[9], f[10], f[11],
-                    list(f[12])));
+                    list(f[12]), list(f[13]), list(f[14])));
         }
         return new IngotBuild(out, members);
 

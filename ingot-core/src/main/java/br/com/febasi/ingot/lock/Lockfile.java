@@ -31,12 +31,16 @@ import java.util.Set;
  * @param maven the Maven section written by ingot-maven-resolver for standalone mode (ING-34),
  *     {@link MavenLock#EMPTY} when there is none. The core keeps it as it is when it rewrites
  *     the git entries; it is part of neither the inputs digest nor {@link #digest()}.
+ * @param processors the {@code [[processor]]} section (ADR-0020): every jar of every package's
+ *     annotation processor path, sorted by package, artifact and version. Additive like
+ *     {@code maven}, and part of neither digest.
  */
-public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven) {
+public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, List<ProcessorLockEntry> processors) {
     public static final String FILE_NAME = "ingot.lock";
     public static final int FORMAT = 1;
     private static final Set<String> KEYS = Set.of("path", "version", "source", "subdir", "tag", "commit", "hash", "dependencies");
     private static final Set<String> MAVEN_KEYS = Set.of("artifact", "version", "scope", "repository", "hash", "dependencies");
+    private static final Set<String> PROCESSOR_KEYS = Set.of("package", "artifact", "version", "hash");
     /** Names what the inputs digest covers; change it whenever resolution reads something new. */
     private static final String INPUTS_DOMAIN = "ingot.lock inputs 1\n";
     /** Names what {@link #digest()} covers. */
@@ -48,6 +52,14 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven) 
         entries = List.copyOf(sorted);
         inputs = inputs == null ? "" : inputs;
         maven = maven == null ? MavenLock.EMPTY : maven;
+        List<ProcessorLockEntry> pinned = new ArrayList<>(processors == null ? List.of() : processors);
+        pinned.sort(ProcessorLockEntry.ORDER);
+        processors = List.copyOf(pinned);
+    }
+
+    /** A lock without a processor section. */
+    public Lockfile(List<LockEntry> entries, String inputs, MavenLock maven) {
+        this(entries, inputs, maven, List.of());
     }
 
     /** A lock without a Maven section. */
@@ -111,12 +123,17 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven) 
 
     /** This lock with its inputs digest recomputed for {@code root}. */
     public Lockfile withInputs(Manifest root) {
-        return new Lockfile(entries, inputs(root, entries), maven);
+        return new Lockfile(entries, inputs(root, entries), maven, processors);
     }
 
     /** This lock with {@code section} as its Maven section. */
     public Lockfile withMaven(MavenLock section) {
-        return new Lockfile(entries, inputs, section);
+        return new Lockfile(entries, inputs, section, processors);
+    }
+
+    /** This lock with {@code section} as its processor section. */
+    public Lockfile withProcessors(List<ProcessorLockEntry> section) {
+        return new Lockfile(entries, inputs, maven, section);
     }
 
     public Optional<LockEntry> find(String path) {
@@ -144,6 +161,13 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven) 
             }
             field(sb, "hash", m.hash());
             list(sb, "dependencies", m.dependencies());
+        }
+        for (ProcessorLockEntry p : processors) {
+            sb.append("\n[[processor]]\n");
+            field(sb, "package", p.pkg());
+            field(sb, "artifact", p.artifact());
+            field(sb, "version", p.version());
+            field(sb, "hash", p.hash());
         }
         return sb.toString();
     }
@@ -247,7 +271,20 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven) 
         } else if (artifacts != null) {
             throw new TomlException(root.entry("maven").keyPosition(), "maven must be written as [[maven]] tables");
         }
-        return new Lockfile(entries, inputs, new MavenLock(optional(root, "maven-inputs"), maven));
+        List<ProcessorLockEntry> processors = new ArrayList<>();
+        Object pinned = root.get("processor");
+        if (pinned instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof TomlTable t) {
+                    keys(t, PROCESSOR_KEYS, "processor");
+                    processors.add(new ProcessorLockEntry(required(t, "package", "processor"), required(t, "artifact", "processor"),
+                            required(t, "version", "processor"), required(t, "hash", "processor")));
+                }
+            }
+        } else if (pinned != null) {
+            throw new TomlException(root.entry("processor").keyPosition(), "processor must be written as [[processor]] tables");
+        }
+        return new Lockfile(entries, inputs, new MavenLock(optional(root, "maven-inputs"), maven), processors);
     }
 
     private static LockEntry entry(TomlTable t) {

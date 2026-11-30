@@ -31,6 +31,12 @@ final class SyntheticPoms {
               <modelVersion>4.0.0</modelVersion>
             """;
 
+    /**
+     * The compiler plugin of a package module with annotation processors (ADR-0020), pinned so its
+     * {@code annotationProcessorPaths} mean the same on every Maven version.
+     */
+    static final String COMPILER_PLUGIN_VERSION = "3.13.0";
+
     private SyntheticPoms() {}
 
     /** Writes every module POM and the aggregator; returns the module POM of each package path. */
@@ -94,8 +100,44 @@ final class SyntheticPoms {
                 + "        <directory>" + xml(src.resolve("src/main/resources").toString()) + "</directory>\n"
                 + "      </resource>\n"
                 + "    </resources>\n"
+                + processors(p)
                 + "  </build>\n"
                 + "</project>\n";
+    }
+
+    /**
+     * ADR-0020: the declared processors as the compiler plugin's {@code annotationProcessorPaths},
+     * which sets {@code -processorpath} so only they run, and each option as {@code -A}. Empty
+     * without processors, so those modules are written as before.
+     */
+    private static String processors(IngotReactor.Package p) {
+        if (p.processors().isEmpty()) {
+            return "";
+        }
+        StringBuilder paths = new StringBuilder();
+        for (String gav : p.processors()) {
+            String[] f = gav.split(":", 3);
+            paths.append("            <path>\n")
+                    .append("              <groupId>").append(xml(f[0])).append("</groupId>\n")
+                    .append("              <artifactId>").append(xml(f[1])).append("</artifactId>\n")
+                    .append("              <version>").append(xml(f[2])).append("</version>\n")
+                    .append("            </path>\n");
+        }
+        StringBuilder args = new StringBuilder();
+        for (String o : p.processorOptions()) {
+            args.append("            <arg>").append(xml("-A" + o)).append("</arg>\n");
+        }
+        return "    <plugins>\n"
+                + "      <plugin>\n"
+                + "        <groupId>org.apache.maven.plugins</groupId>\n"
+                + "        <artifactId>maven-compiler-plugin</artifactId>\n"
+                + "        <version>" + COMPILER_PLUGIN_VERSION + "</version>\n"
+                + "        <configuration>\n"
+                + "          <annotationProcessorPaths>\n" + paths + "          </annotationProcessorPaths>\n"
+                + (args.isEmpty() ? "" : "          <compilerArgs>\n" + args + "          </compilerArgs>\n")
+                + "        </configuration>\n"
+                + "      </plugin>\n"
+                + "    </plugins>\n";
     }
 
     /** A POM for {@code group:artifact:version} that relocates it to the module of {@code target}. */

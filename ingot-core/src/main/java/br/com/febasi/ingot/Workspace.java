@@ -6,6 +6,7 @@ import br.com.febasi.ingot.bundle.Provenance;
 import br.com.febasi.ingot.freshness.Freshness;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.lock.ProcessorLockEntry;
 import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestEdit;
@@ -34,6 +35,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -319,8 +321,14 @@ public final class Workspace {
                         p.commit(), m.hash(), p.dependencies()));
             }
         }
-        // The Maven section belongs to ingot-maven-resolver (ING-34); it is kept as it is.
-        Lockfile next = new Lockfile(entries, "", existing.map(Lockfile::maven).orElse(null)).withInputs(resolutionRoot());
+        // The Maven section belongs to ingot-maven-resolver (ING-34); it is kept as it is. The
+        // processor section (ADR-0020) is written by the builds that resolve processor paths; only
+        // the entries of packages that left the build list or no longer declare processors go.
+        Set<String> processing = new HashSet<>();
+        packages.stream().filter(p -> !p.manifest().build().processors().isEmpty()).forEach(p -> processing.add(p.path()));
+        List<ProcessorLockEntry> pinned = existing.map(Lockfile::processors).orElse(List.of()).stream()
+                .filter(e -> processing.contains(e.pkg())).toList();
+        Lockfile next = new Lockfile(entries, "", existing.map(Lockfile::maven).orElse(null), pinned).withInputs(resolutionRoot());
         if (locked) {
             // --locked guards the build list. A lock that only lacks the current inputs digest
             // (written by Ingot 0.2.0, or before a manifest edit that left the build list as

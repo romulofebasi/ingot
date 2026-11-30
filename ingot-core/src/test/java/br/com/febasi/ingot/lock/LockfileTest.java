@@ -164,4 +164,40 @@ class LockfileTest {
         TomlException e = assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", text));
         assertTrue(e.getMessage().contains("[[maven]] is missing hash"), e.getMessage());
     }
+
+    @Test
+    void theProcessorSectionRoundTripsSortedAndLeavesTheDigestsAlone() {
+        ProcessorLockEntry lombok = new ProcessorLockEntry("example.com/acme/money", "org.projectlombok:lombok", "1.18.36",
+                "sha256:" + "a".repeat(64));
+        ProcessorLockEntry helper = new ProcessorLockEntry("example.com/acme/decimal", "fixture.gen:helper", "3.1",
+                "sha256:" + "b".repeat(64));
+        Manifest root = manifest("\"example.com/acme/decimal\" = \"0.9.1\"\n");
+        Lockfile plain = new Lockfile(List.of(DECIMAL)).withInputs(root);
+        Lockfile lock = plain.withProcessors(List.of(lombok, helper));
+
+        String text = lock.render();
+        assertTrue(text.endsWith("""
+
+                [[processor]]
+                package = "example.com/acme/decimal"
+                artifact = "fixture.gen:helper"
+                version = "3.1"
+                hash = "sha256:%s"
+
+                [[processor]]
+                package = "example.com/acme/money"
+                artifact = "org.projectlombok:lombok"
+                version = "1.18.36"
+                hash = "sha256:%s"
+                """.formatted("b".repeat(64), "a".repeat(64))), text);
+        Lockfile read = Lockfile.parse("ingot.lock", text);
+        assertEquals(lock, read);
+        assertEquals(List.of(helper, lombok), read.processors());
+        assertEquals(plain.inputs(), read.withInputs(root).inputs());
+        assertEquals(plain.digest(), read.digest());
+        assertEquals(List.of(), Lockfile.parse("ingot.lock", plain.render()).processors());
+        assertEquals(read.processors(), read.withMaven(MavenLock.EMPTY).withInputs(root).processors());
+        TomlException e = assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", text.replace("version = \"3.1\"\n", "")));
+        assertTrue(e.getMessage().contains("[[processor]] is missing version"), e.getMessage());
+    }
 }

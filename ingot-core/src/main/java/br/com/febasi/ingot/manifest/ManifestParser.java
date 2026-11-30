@@ -14,7 +14,10 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -23,7 +26,11 @@ import java.util.regex.Pattern;
 public final class ManifestParser {
     public static final String FILE_NAME = "ingot.toml";
 
-    private static final Set<String> TOP_LEVEL = Set.of("package", "dependencies", "dev-dependencies", "workspace", "maven-repositories");
+    private static final Set<String> TOP_LEVEL = Set.of("package", "dependencies", "dev-dependencies", "workspace", "maven-repositories",
+            "build", "allow-processors");
+    private static final Set<String> BUILD_KEYS = Set.of("annotation-processors", "processor-options");
+    /** A {@code javac -A} key: Java identifiers separated by dots. */
+    private static final Pattern OPTION_KEY = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
     private static final Set<String> WORKSPACE_KEYS = Set.of("repository", "members");
     private static final Set<String> PACKAGE_KEYS = Set.of("name", "module", "java", "description", "license", "provides", "transport", "main");
     private static final Set<String> TRANSPORTS = Set.of(PackageInfo.GIT, PackageInfo.VENDOR, PackageInfo.IMPORT);
@@ -58,7 +65,7 @@ public final class ManifestParser {
             if (!TOP_LEVEL.contains(key)) {
                 throw new TomlException(root.entry(key).keyPosition(),
                         "unknown key \"" + key + "\" (expected [package], [dependencies], [dev-dependencies], [workspace]"
-                        + " or [maven-repositories])");
+                        + ", [maven-repositories], [build] or [allow-processors])");
             }
         }
         TomlTable pkg = table(root, "package");
@@ -69,7 +76,125 @@ public final class ManifestParser {
         List<Dependency> deps = dependencies(table(root, "dependencies"), false);
         List<Dependency> dev = dependencies(table(root, "dev-dependencies"), true);
         return new Manifest(source, info, deps, dev, workspace(table(root, "workspace")),
-                repositories(table(root, "maven-repositories")));
+                repositories(table(root, "maven-repositories")), build(table(root, "build")),
+                allowedProcessors(table(root, "allow-processors")));
+    }
+
+    /**
+     * {@code [build]} (ADR-0020): {@code annotation-processors}, each {@code maven:group:artifact:version}
+     * at an exact version and listed once, and {@code processor-options}, an inline table of
+     * strings whose keys are {@code javac -A} keys.
+     */
+    private static BuildInfo build(TomlTable t) {
+        if (t == null) {
+            return BuildInfo.EMPTY;
+        }
+        for (String key : t.keys()) {
+            if (!BUILD_KEYS.contains(key)) {
+                throw new TomlException(t.entry(key).keyPosition(), "unknown key \"" + key + "\" in [build] (expected one of "
+                        + String.join(", ", BUILD_KEYS.stream().sorted().toList()) + ")");
+            }
+        }
+        List<AnnotationProcessor> processors = new ArrayList<>();
+        TomlTable.Entry p = t.entry("annotation-processors");
+        if (p != null) {
+            if (!(p.value() instanceof List<?> list)) {
+                throw new TomlException(p.valuePosition(),
+                        "annotation-processors must be an array of \"maven:group:artifact:version\" strings");
+            }
+            for (Object o : list) {
+                if (!(o instanceof String s)) {
+                    throw new TomlException(p.valuePosition(),
+                            "annotation-processors must be an array of \"maven:group:artifact:version\" strings");
+                }
+                AnnotationProcessor ap = processor(s, p.valuePosition());
+                for (AnnotationProcessor other : processors) {
+                    if (other.coordinate().equals(ap.coordinate())) {
+                        throw new TomlException(p.valuePosition(), "annotation processor \"maven:" + ap.coordinate()
+                                + "\" is listed twice");
+                    }
+                }
+                processors.add(ap);
+            }
+        }
+        Map<String, String> options = new TreeMap<>();
+        TomlTable.Entry o = t.entry("processor-options");
+        if (o != null) {
+            if (!(o.value() instanceof TomlTable table)) {
+                throw new TomlException(o.valuePosition(), "processor-options must be an inline table of strings,"
+                        + " for example { \"mapstruct.defaultComponentModel\" = \"spring\" }");
+            }
+            for (String key : table.keys()) {
+                TomlTable.Entry e = table.entry(key);
+                if (!OPTION_KEY.matcher(key).matches()) {
+                    throw new TomlException(e.keyPosition(), "processor option \"" + key
+                            + "\" must be Java identifiers separated by dots, as javac -A requires");
+                }
+                if (!(e.value() instanceof String value)) {
+                    throw new TomlException(e.valuePosition(), "processor option \"" + key + "\" must be a string");
+                }
+                if (value.chars().anyMatch(c -> c < 0x20 || c == 0x7f)) {
+                    throw new TomlException(e.valuePosition(), "processor option \"" + key
+                            + "\" must not contain line breaks or control characters");
+                }
+                options.put(key, value);
+            }
+        }
+        return new BuildInfo(processors, options);
+    }
+
+    private static AnnotationProcessor processor(String s, Position at) {
+        if (!s.startsWith("maven:")) {
+            throw new TomlException(at, "annotation-processors entries must look like \"maven:group:artifact:version\";"
+                    + " git packages as processors are not supported (ADR-0020), found " + s);
+        }
+        String[] parts = s.substring("maven:".length()).split(":", -1);
+        if (parts.length != 3 || !MAVEN_PART.matcher(parts[0]).matches() || !MAVEN_PART.matcher(parts[1]).matches()
+                || parts[2].isBlank()) {
+            throw new TomlException(at, "annotation-processors entries must look like \"maven:group:artifact:version\", found " + s);
+        }
+        String version = parts[2];
+        String upper = version.toUpperCase(Locale.ROOT);
+        if (!MAVEN_PART.matcher(version).matches() || upper.endsWith("-SNAPSHOT") || upper.equals("LATEST")
+                || upper.equals("RELEASE")) {
+            throw new TomlException(at, "annotation processor \"" + s + "\" needs an exact version: ingot.lock pins its bytes"
+                    + " (no range, snapshot, LATEST or RELEASE)");
+        }
+        return new AnnotationProcessor(parts[0], parts[1], version);
+    }
+
+    /**
+     * {@code [allow-processors]} (ADR-0020): package path to the {@code maven:group:artifact} of
+     * each processor it may run, without a version and without wildcards. Kept in declaration
+     * order; the values lose their {@code maven:} prefix.
+     */
+    private static Map<String, List<String>> allowedProcessors(TomlTable t) {
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        if (t == null) {
+            return out;
+        }
+        for (String path : t.keys()) {
+            TomlTable.Entry e = t.entry(path);
+            String problem = PackagePath.problem(path);
+            if (problem != null) {
+                throw new TomlException(e.keyPosition(), "[allow-processors] \"" + path + "\": " + problem);
+            }
+            if (!(e.value() instanceof List<?> list)) {
+                throw new TomlException(e.valuePosition(), "[allow-processors] \"" + path
+                        + "\" must be an array of \"maven:group:artifact\" strings");
+            }
+            List<String> allowed = new ArrayList<>();
+            for (Object o : list) {
+                String[] ga = o instanceof String s ? mavenCoordinate(s) : null;
+                if (ga == null) {
+                    throw new TomlException(e.valuePosition(), "[allow-processors] entries name a processor without a version,"
+                            + " such as \"maven:org.projectlombok:lombok\", found " + o + "; there is no wildcard");
+                }
+                allowed.add(ga[0] + ":" + ga[1]);
+            }
+            out.put(path, allowed);
+        }
+        return out;
     }
 
     /**

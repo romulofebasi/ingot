@@ -102,7 +102,19 @@ class ManifestSchemaTest {
                         central = "https://nexus.example.com/repository/maven-central/"
                         corp = { url = "http://127.0.0.1:8081/releases", allow-http = true, groups = ["com.acme"] }
                         plain = { url = "https://maven.example.com/releases" }
-                        """.formatted(COMMIT_64)));
+                        """.formatted(COMMIT_64)),
+                Arguments.of("annotation processors and consent", """
+                        [package]
+                        name = "money"
+
+                        [build]
+                        annotation-processors = ["maven:org.projectlombok:lombok:1.18.36", "maven:com.google.dagger:dagger-compiler:2.52"]
+                        processor-options = { "mapstruct.defaultComponentModel" = "spring", "x_1.$y" = "a=b c" }
+
+                        [allow-processors]
+                        "github.com/acme/money-java" = ["maven:org.projectlombok:lombok"]
+                        "github.com/acme/mono/lib" = []
+                        """));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -176,6 +188,20 @@ class ManifestSchemaTest {
             repository no url | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { allow-http = true } | /maven-repositories/corp
             http not allowed  | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { url = "http://m.example.com/", allow-http = false } | /maven-repositories/corp/url
             bad group         | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { url = "https://m.example.com/", groups = ["com/acme"] } | /maven-repositories/corp/groups/0
+            build key         | [package]\\nname = "x"\\n[build]\\nprocessors = []                                  | /build/processors
+            processor string  | [package]\\nname = "x"\\n[build]\\nannotation-processors = "maven:a:b:1"             | /build/annotation-processors
+            processor no ver  | [package]\\nname = "x"\\n[build]\\nannotation-processors = ["maven:a:b"]             | /build/annotation-processors/0
+            processor git     | [package]\\nname = "x"\\n[build]\\nannotation-processors = ["github.com/a/gen"]      | /build/annotation-processors/0
+            processor range   | [package]\\nname = "x"\\n[build]\\nannotation-processors = ["maven:a:b:[1,2)"]       | /build/annotation-processors/0
+            processor snap    | [package]\\nname = "x"\\n[build]\\nannotation-processors = ["maven:a:b:1.0-snapshot"] | /build/annotation-processors/0
+            processor latest  | [package]\\nname = "x"\\n[build]\\nannotation-processors = ["maven:a:b:LATEST"]      | /build/annotation-processors/0
+            option key        | [package]\\nname = "x"\\n[build]\\nprocessor-options = { "-processor" = "x" }        | /build/processor-options/-processor
+            option boolean    | [package]\\nname = "x"\\n[build]\\nprocessor-options = { "a" = true }               | /build/processor-options/a
+            option control    | [package]\\nname = "x"\\n[build]\\nprocessor-options = { "a" = "x\\ty" }          | /build/processor-options/a
+            allow string      | [package]\\nname = "x"\\n[allow-processors]\\n"github.com/a/b" = "maven:x:y"        | /allow-processors/github.com~1a~1b
+            allow version     | [package]\\nname = "x"\\n[allow-processors]\\n"github.com/a/b" = ["maven:x:y:1"]    | /allow-processors/github.com~1a~1b/0
+            allow wildcard    | [package]\\nname = "x"\\n[allow-processors]\\n"github.com/a/b" = ["*"]              | /allow-processors/github.com~1a~1b/0
+            allow bad path    | [package]\\nname = "x"\\n[allow-processors]\\n"acme/b" = ["maven:x:y"]              | /allow-processors/acme~1b
             """)
     void manifestsTheParserRejectsFailAtTheOffendingValue(String name, String input, String pointer) {
         String toml = input.replace("\\n", "\n");

@@ -41,12 +41,20 @@ public abstract class StoreOutput extends DefaultTask {
     @Classpath
     public abstract ConfigurableFileCollection getClasspath();
 
+    /**
+     * The package's annotation processor path, as Gradle resolved it and {@code ingotProcessors}
+     * checked against {@code ingot.lock} (ADR-0020); empty without processors.
+     */
+    @Classpath
+    public abstract ConfigurableFileCollection getProcessorPath();
+
     @TaskAction
     void store() {
         Output o = Output.decode(new String(Base64.getDecoder().decode(getOutput().get()), StandardCharsets.UTF_8));
         List<Path> classpath = getClasspath().getFiles().stream().map(File::toPath).toList();
+        List<Path> processorPath = getProcessorPath().getFiles().stream().map(File::toPath).toList();
         try {
-            new OutputCache(Path.of(getHome().get()), w -> getLogger().warn("ingot: warning: " + w)).store(o, classpath);
+            new OutputCache(Path.of(getHome().get()), w -> getLogger().warn("ingot: warning: " + w)).store(o, classpath, processorPath);
         } catch (IngotException e) {
             throw new GradleException("ingot: " + e.getMessage(), e);
         }

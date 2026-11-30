@@ -29,14 +29,25 @@ public class IngotReactor {
      * @param provides Maven coordinates ({@code group:artifact}) this package replaces
      * @param kinds the kind of each entry of {@code dependencies} and {@code maven} (ADR-0017);
      *     an entry that is absent is {@code compile}
+     * @param processors the annotation processors ({@code group:artifact:version}) the package
+     *     declares and the root allowed, in processor path order (ADR-0020)
+     * @param processorOptions {@code key=value} of each processor option, passed as {@code -A}
      */
     record Package(String path, String name, String version, String commit, Path directory, String java,
-            List<String> dependencies, List<String> maven, List<String> provides, Map<String, DependencyKind> kinds) {
+            List<String> dependencies, List<String> maven, List<String> provides, Map<String, DependencyKind> kinds,
+            List<String> processors, List<String> processorOptions) {
         Package {
             dependencies = List.copyOf(dependencies);
             maven = List.copyOf(maven);
             provides = List.copyOf(provides);
             kinds = Map.copyOf(kinds);
+            processors = List.copyOf(processors);
+            processorOptions = List.copyOf(processorOptions);
+        }
+
+        Package(String path, String name, String version, String commit, Path directory, String java,
+                List<String> dependencies, List<String> maven, List<String> provides, Map<String, DependencyKind> kinds) {
+            this(path, name, version, commit, directory, java, dependencies, maven, provides, kinds, List.of(), List.of());
         }
 
         Package(String path, String name, String version, String commit, Path directory, String java,

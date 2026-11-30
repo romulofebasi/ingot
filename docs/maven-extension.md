@@ -120,6 +120,26 @@ artifact through two paths, its scope comes from the nearer one, as for any POM.
 The kinds of the root `ingot.toml` change nothing in your POMs: you choose the scope of each
 dependency, as before.
 
+### Annotation processors
+
+A package that declares annotation processors under `[build]` runs them only when your
+`ingot.toml` allows them under `[allow-processors]`
+([manifest](manifest.md#annotation-processors), [ADR-0020](adr/0020-annotation-processors.md)).
+Otherwise the build fails when the session starts, before any module is built, and the error
+prints the lines to add.
+
+- The package's module POM configures `maven-compiler-plugin` 3.13.0 with the declared
+  coordinates as `annotationProcessorPaths`, which makes them the only processors that run, and
+  the options as `-Akey=value` in `compilerArgs`. Modules of packages without processors are
+  written as before.
+- After the projects are read, the extension resolves the same coordinates with Maven's
+  repository system and the repositories of your top-level POM, and hands the jars to the core:
+  a jar whose SHA-256 differs from its `[[processor]]` entry in `ingot.lock` fails the build
+  before anything is compiled; a new jar is recorded, or with `-Dingot.locked=true` fails
+  ([lockfile](lockfile.md#annotation-processors)). The compiler plugin then resolves the same
+  artifacts from the same local repository.
+- IDEs that import the POMs under `.ingot/maven` see the processor configuration too.
+
 ### Forks: `provides`
 
 A package that lists a Maven coordinate in `provides` (see

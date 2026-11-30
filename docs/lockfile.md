@@ -47,6 +47,7 @@ dependencies = ["github.com/acme/decimal-java"]
 | `hash` | `sha256:` content hash of the tree at that commit. |
 | `dependencies` | Package paths this version requires, sorted. Maven coordinates are not listed. |
 | `maven-inputs`, `[[maven]]` | Maven artifacts resolved for standalone mode; see [Maven artifacts](#maven-artifacts). Absent in other modes. |
+| `[[processor]]` | Annotation processor jars of packages that declare processors; see [Annotation processors](#annotation-processors). Absent without them. |
 
 ## Maven artifacts
 
@@ -99,6 +100,49 @@ The section is additive, so `lock-version` stays `1`:
 - Ingot 0.5 and earlier ignore it, and drop it when they rewrite the file.
 - A locked version whose file has another SHA-256 is always an error, never an update; accept a
   replaced release only by deleting its entry by hand.
+
+## Annotation processors
+
+A package that declares annotation processors ([manifest](manifest.md#annotation-processors))
+has every jar of its processor path pinned, the declared processors and their own dependencies
+([ADR-0020](adr/0020-annotation-processors.md)):
+
+```toml
+[[processor]]
+package = "github.com/acme/money-java"
+artifact = "org.projectlombok:lombok"
+version = "1.18.36"
+hash = "sha256:3e5f...91c2"
+```
+
+| Field | Meaning |
+| :-- | :-- |
+| `package` | The package whose processor path holds the jar. |
+| `artifact` | `group:artifact`, followed by `:extension[:classifier]` when the file is not a plain jar, as in `[[maven]]`. |
+| `version` | The resolved version, never a range. |
+| `hash` | `sha256:` and the SHA-256 of the file, computed by Ingot. |
+
+Entries are sorted by package, artifact and version. The host tool resolves the processor path
+(Gradle's `annotationProcessor` configuration, Maven's repository system, `ingot-maven-resolver`
+in standalone mode) and the core checks it before any processor runs:
+
+| Situation | A build | A build with `ingot.locked` |
+| :-- | :-- | :-- |
+| A jar has no entry (a new processor, version or dependency) | Records it | **Fails**: not locked |
+| An entry of the package is no longer on its path | Removes it | **Fails**: not locked |
+| A jar has another SHA-256 than the entry for its artifact and version, for any package | **Fails**; the jar does not run and the lock is unchanged | **Fails** |
+
+- So in bridge mode a build writes these entries, not only `ingot lock`: only the host tool
+  resolves the processor path. The first resolution trusts the repository, as the first
+  `ingot lock` trusts a git host. Review the diff and commit it.
+- A replaced release is never accepted automatically. If the change is legitimate, delete its
+  `[[processor]]` entries and build again, so the decision is visible in review.
+- The section is additive, like `[[maven]]`: `lock-version` stays `1`, it is part of neither
+  `inputs` nor the package digest, `ingot lock` keeps it and drops the entries of packages that
+  left the build list or no longer declare processors, and Ingot 0.6 and earlier ignore it.
+- Gradle and Maven mediate a processor's own dependencies with their own rules. A processor with
+  dependencies (Dagger) can therefore resolve to other transitive versions in each, and a project
+  built by both keeps the entries of the last build.
 
 ## The content hash
 

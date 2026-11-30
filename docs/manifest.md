@@ -232,6 +232,71 @@ credentials, a query or a fragment, or a scheme other than `https` (or `http` wi
 `allow-http`), is an error. Only the root manifest's table is used: a dependency cannot add a
 repository to your build.
 
+## Annotation processors
+
+A package whose sources need annotation processors (Lombok, MapStruct, AutoValue, Immutables,
+Dagger) declares them under `[build]`. A processor runs code at build time, so it runs only when
+the consumer's root manifest allows it under `[allow-processors]`
+([ADR-0020](adr/0020-annotation-processors.md)).
+
+```toml
+[package]
+name = "money-java"
+
+[dependencies]
+"maven:org.projectlombok:lombok" = { version = "1.18.36", kind = "compile-only" }
+
+[build]
+annotation-processors = ["maven:org.projectlombok:lombok:1.18.36"]
+processor-options = { "lombok.addLombokGeneratedAnnotation" = "true" }
+```
+
+| Key of `[build]` | Meaning |
+| :-- | :-- |
+| `annotation-processors` | The processors, as `maven:group:artifact:version` with an exact version (no range, snapshot, `LATEST` or `RELEASE`), each `group:artifact` once, in processor path order. Their own dependencies are resolved with them, as a separate graph that never mixes with your class paths. Git packages are not accepted as processors. |
+| `processor-options` | Options passed to the processors as `-Akey=value`, one argument each. A key is Java identifiers separated by dots; a value is a string without line breaks. Nothing else reaches `javac`. |
+
+- The processor path is only for `javac`. The annotations your sources use are an ordinary
+  dependency, usually `compile-only` (Lombok's jar is both; AutoValue's annotations are
+  `auto-value-annotations`).
+- With processors, the package is compiled with `-proc:full` and exactly that processor path, so
+  a processor that happens to be on the class path never runs. Without them nothing changes.
+- Generated sources are part of the package: consumers can call the generated types, and in
+  binary mode they are in the sources jar.
+- `[build]` of the root manifest applies when the root is consumed as a package and in standalone
+  mode. In the Gradle and Maven bridges your own projects are configured in your build files, as
+  for their dependencies.
+- Ingot 0.6 and earlier reject `[build]`: a package that declares processors needs consumers on
+  Ingot 0.7 or newer.
+
+The consumer allows them, per package and per processor, without a version:
+
+```toml
+[package]
+name = "billing"
+
+[dependencies]
+"github.com/acme/money-java" = "1.4.0"
+
+[allow-processors]
+"github.com/acme/money-java" = ["maven:org.projectlombok:lombok"]
+```
+
+- Only the root manifest's `[allow-processors]` counts, for every package of the build list,
+  transitive ones included. A dependency cannot allow processors for you. The root and the
+  members of a workspace need no consent: they are your code.
+- There is no wildcard. A package that declares a processor you did not allow fails the build
+  before anything is compiled, with an error that names the package, its version and its
+  processors and prints the lines to add. Review what a processor does before you allow it: it
+  runs with your permissions in the Gradle daemon, the Maven JVM or `ingot`.
+- A new processor in an update of an allowed package needs a new edit of this table. A new version
+  of an allowed processor, or a new jar on its path, changes the `[[processor]]` entries of
+  `ingot.lock` ([lockfile](lockfile.md#annotation-processors)), so it shows in review, and a
+  locked build fails until the lock is committed.
+- Resolution never runs a processor: `ingot lock`, `fetch` and `model` do not download or check
+  them. The language server reports a package you have not allowed and completes the
+  `[allow-processors]` line for it.
+
 ## `[workspace]`
 
 A repository that holds several packages can build them together. Its root manifest lists

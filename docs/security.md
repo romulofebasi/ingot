@@ -35,9 +35,10 @@ flowchart LR
   an error, never an update.
 - **No credential handling.** Ingot runs the system `git` with prompts disabled. It does
   not read, store, forward or print credentials, and it never puts tokens in URLs.
-- **No build-time code from dependencies.** An Ingot package has no build script. The
-  standalone build (v0.7.0) will run annotation processors only when the consumer
-  enables them per package.
+- **No build-time code from dependencies without consent.** An Ingot package has no build
+  script. A package may declare annotation processors, which run only when the consumer's root
+  manifest allows each one for that package, and only with the jars pinned in `ingot.lock`
+  ([annotation processors](#annotation-processors)).
 
 ## What Ingot does not guarantee
 
@@ -100,6 +101,35 @@ In standalone mode `ingot-maven-resolver` downloads `maven:` artifacts itself
 - **No download size limit.** Maven Resolver offers no cheap cap on the size of a downloaded file,
   so a hostile repository can fill the disk of `$INGOT_HOME`. Downloads happen only on a cold
   resolution or a missing file, from repositories the root manifest names.
+
+## Annotation processors
+
+An annotation processor is code that `javac` runs while it compiles: unsandboxed, with your
+permissions, in the Gradle daemon, the Maven JVM or `ingot`. It can read and write files and use
+the network. Ingot treats it as build-time code from a dependency
+([ADR-0020](adr/0020-annotation-processors.md)):
+
+- **Consent.** A package declares its processors; they run only when the root manifest's
+  `[allow-processors]` names that package and that processor. There is no wildcard, a
+  dependency cannot consent for you, and a new processor in an update needs a new edit of your
+  manifest. Without consent the build fails before anything is downloaded or compiled.
+- **Pinned bytes.** Every jar of a processor path is pinned by SHA-256 in `ingot.lock`. A jar
+  with other bytes is refused, never run and never accepted automatically; a new version or a
+  new transitive jar is a change of the lock that review sees and a locked build refuses.
+- **Resolution runs nothing.** Locking, fetching, the model and the language server never
+  download or run a processor.
+- **Explicit processor path.** A package with processors is compiled with exactly its declared
+  processor path, so a processor that happens to be on its class path never runs; a package
+  without processors runs none.
+
+What it does not guarantee:
+
+- **That a processor is safe.** Consent is trust, as for any build plugin. Read what a processor
+  does before you allow it. Java has no sandbox for it.
+- **The first download.** As for Maven artifacts, the first build that resolves a processor
+  trusts the repository that serves it; the lock protects every build after it. In bridge mode
+  your Gradle or Maven repositories serve it; in standalone mode pin private groups to their
+  repository.
 
 ## CI and private repositories
 

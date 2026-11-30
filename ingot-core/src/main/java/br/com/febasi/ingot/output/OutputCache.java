@@ -121,8 +121,13 @@ public final class OutputCache {
             List<String> trees = new ArrayList<>(List.of(tree(p)));
             for (String c : closure) {
                 artifacts.addAll(gav(compile.get(c).maven()));
+                // ADR-0020: the host resolves the processor path of a package it compiles
+                // against, so this output is built by the host too.
+                byPath.get(c).manifest().build().processors().forEach(ap -> artifacts.add(ap.gav()));
                 trees.add(tree(byPath.get(c)));
             }
+            List<String> processors = p.manifest().build().processors().stream().map(ap -> ap.gav()).toList();
+            List<String> processorOptions = p.manifest().build().optionArguments();
             List<String> dependencies = new ArrayList<>();
             List<String> kinds = new ArrayList<>();
             classpaths.edges(p.path()).forEach((d, kind) -> dependency(Output.coordinate(d) + ":" + byPath.get(d).version(), kind,
@@ -147,12 +152,20 @@ public final class OutputCache {
             for (String k : kinds) {
                 key.add("kind " + k);
             }
+            // ADR-0020: the processors in path order and their options. Absent without
+            // processors, so every key of a package without them is as before.
+            for (String ap : processors) {
+                key.add("processor " + ap);
+            }
+            for (String o : processorOptions) {
+                key.add("processor-option " + o);
+            }
             String coordinate = Output.coordinate(p.path());
             int colon = coordinate.indexOf(':');
             out.put(p.path(), new Output(sha256(String.join("\n", key) + "\n"), p.path(), p.version(), p.commit(),
                     coordinate.substring(0, colon), coordinate.substring(colon + 1), release(p),
                     sources.get(p.path()).directory().toAbsolutePath().normalize(), dependencies, List.copyOf(closure), trees,
-                    List.copyOf(artifacts), compiler, kinds));
+                    List.copyOf(artifacts), compiler, kinds, processors, processorOptions));
         }
         return out;
     }
@@ -232,7 +245,7 @@ public final class OutputCache {
             ensure(d, plan, visiting);
             classpath.add(entry(d).resolve(d.jar()));
         }
-        publish(o, JavaCompilation.compile(o, classpath));
+        publish(o, JavaCompilation.compile(o, classpath, List.of()));
         return true;
     }
 
@@ -241,8 +254,21 @@ public final class OutputCache {
      * the packages of its closure) and publishes it, unless its entry exists.
      */
     public void store(Output o, List<Path> classpath) {
+        store(o, classpath, List.of());
+    }
+
+    /**
+     * {@link #store(Output, List)} with the annotation processor path of {@code o} (ADR-0020),
+     * which the host resolved and the core checked against {@code ingot.lock}
+     * ({@code Processors.verify}) before this call.
+     */
+    public void store(Output o, List<Path> classpath, List<Path> processorPath) {
+        if (!o.processors().isEmpty() && processorPath.isEmpty()) {
+            throw new IngotException(o.path() + " " + o.version() + " declares annotation processors " + o.processors()
+                    + " but its processor path is empty");
+        }
         if (!present(o)) {
-            publish(o, JavaCompilation.compile(o, classpath));
+            publish(o, JavaCompilation.compile(o, classpath, processorPath));
         }
     }
 

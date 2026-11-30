@@ -45,9 +45,46 @@
           "corp": "https://maven.example.com/releases"
         }
       ]
+    },
+    "build": { "$ref": "#/$defs/build" },
+    "allow-processors": {
+      "description": "Consent to run annotation processors (ADR-0020): for each package path of the build list, the processors it may run, as `maven:group:artifact` without a version. Processors run code at build time, so a package that declares a processor not listed here fails the build. Read from the root manifest only; there is no wildcard. Version changes show in the `[[processor]]` entries of ingot.lock.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/packagePath" },
+      "additionalProperties": {
+        "type": "array",
+        "items": { "$ref": "#/$defs/mavenCoordinate" }
+      },
+      "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#annotation-processors" } },
+      "examples": [{ "github.com/acme/money-java": ["maven:org.projectlombok:lombok"] }]
     }
   },
   "$defs": {
+    "build": {
+      "description": "How this package is built (ADR-0020): the annotation processors its sources need. They run only when the consumer's root manifest allows them in `[allow-processors]`.",
+      "type": "object",
+      "additionalProperties": false,
+      "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#annotation-processors" } },
+      "properties": {
+        "annotation-processors": {
+          "description": "Annotation processors as `maven:group:artifact:version`, with an exact version (no range, snapshot, LATEST or RELEASE), in processor path order. Each jar of the processor path is pinned by SHA-256 in ingot.lock. The annotations themselves are an ordinary dependency, usually `kind = \"compile-only\"`. Git packages are not accepted as processors.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^maven:[A-Za-z0-9._-]+:[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$",
+            "not": { "pattern": "(?::[Ll][Aa][Tt][Ee][Ss][Tt]|:[Rr][Ee][Ll][Ee][Aa][Ss][Ee]|-[Ss][Nn][Aa][Pp][Ss][Hh][Oo][Tt])$" }
+          },
+          "examples": [["maven:org.projectlombok:lombok:1.18.36"]]
+        },
+        "processor-options": {
+          "description": "Options for the processors, passed to javac as `-Akey=value`. A key is Java identifiers separated by dots; a value is a string without line breaks.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*$" },
+          "additionalProperties": { "type": "string", "pattern": "^[^\\u0000-\\u001f\\u007f]*$" },
+          "examples": [{ "mapstruct.defaultComponentModel": "spring" }]
+        }
+      }
+    },
     "workspace": {
       "description": "Makes this manifest the root of a workspace: a repository with several packages, each in its own subdirectory with its own `ingot.toml`, resolved together into one `ingot.lock` at the root. Members depend on each other as consumers would, by version and `path`; inside the workspace those requirements are satisfied by the members themselves. Nested workspaces are not supported.",
       "type": "object",

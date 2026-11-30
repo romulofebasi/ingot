@@ -87,7 +87,8 @@ public class IngotSettingsPlugin implements Plugin<Settings> {
         boolean preferProject = settings.getDependencyResolutionManagement().getRepositoriesMode().get()
                 == RepositoriesMode.PREFER_PROJECT;
         settings.getGradle().getLifecycle().beforeProject(
-                new ConfigureProject(encoded, buildRoot.getAbsolutePath(), home.get(), preferProject));
+                new ConfigureProject(encoded, buildRoot.getAbsolutePath(), home.get(), preferProject, rootDir.getAbsolutePath(),
+                        locked.get()));
     }
 
     /**

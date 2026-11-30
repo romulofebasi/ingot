@@ -1,6 +1,8 @@
 package br.com.febasi.ingot.manifest;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -11,13 +13,29 @@ import java.util.Optional;
  * @param workspace the {@code [workspace]} table, or {@code null} when there is none
  * @param mavenRepositories {@code [maven-repositories]} in declaration order; only the root
  *     manifest's are used, by the standalone Maven resolution (ING-34)
+ * @param build the {@code [build]} table: the annotation processors this package's sources need (ADR-0020)
+ * @param allowedProcessors {@code [allow-processors]}: for each package path, the processors
+ *     ({@code group:artifact}) it may run; only the root manifest's table counts (ADR-0020)
  */
 public record Manifest(String source, PackageInfo pkg, List<Dependency> dependencies, List<Dependency> devDependencies,
-        WorkspaceInfo workspace, List<MavenRepository> mavenRepositories) {
+        WorkspaceInfo workspace, List<MavenRepository> mavenRepositories, BuildInfo build,
+        Map<String, List<String>> allowedProcessors) {
     public Manifest {
         dependencies = List.copyOf(dependencies);
         devDependencies = List.copyOf(devDependencies);
         mavenRepositories = mavenRepositories == null ? List.of() : List.copyOf(mavenRepositories);
+        build = build == null ? BuildInfo.EMPTY : build;
+        Map<String, List<String>> allowed = new LinkedHashMap<>();
+        if (allowedProcessors != null) {
+            allowedProcessors.forEach((k, v) -> allowed.put(k, List.copyOf(v)));
+        }
+        allowedProcessors = java.util.Collections.unmodifiableMap(allowed);
+    }
+
+    /** A manifest without {@code [build]} or {@code [allow-processors]}. */
+    public Manifest(String source, PackageInfo pkg, List<Dependency> dependencies, List<Dependency> devDependencies,
+            WorkspaceInfo workspace, List<MavenRepository> mavenRepositories) {
+        this(source, pkg, dependencies, devDependencies, workspace, mavenRepositories, BuildInfo.EMPTY, Map.of());
     }
 
     /** A manifest without {@code [maven-repositories]}. */

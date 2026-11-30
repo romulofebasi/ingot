@@ -7,12 +7,14 @@ import br.com.febasi.ingot.manifest.DependencyKind;
 import java.util.Map;
 import org.gradle.api.IsolatedAction;
 import org.gradle.api.Project;
+import org.gradle.api.artifacts.Configuration;
 import org.gradle.api.artifacts.dsl.DependencyHandler;
 import org.gradle.api.artifacts.dsl.RepositoryHandler;
 import org.gradle.api.artifacts.repositories.ArtifactRepository;
 import org.gradle.api.plugins.JavaLibraryPlugin;
 import org.gradle.api.plugins.JavaPlugin;
 import org.gradle.api.plugins.JavaPluginExtension;
+import org.gradle.api.tasks.TaskProvider;
 import org.gradle.api.tasks.compile.JavaCompile;
 
 /**
@@ -30,6 +32,9 @@ final class ConfigureProject implements IsolatedAction<Project> {
     /** The task of a {@link IngotBuild#PENDING} package that stores Ingot's compile of it. */
     static final String STORE_TASK = "ingotCompile";
 
+    /** The task of a package with annotation processors that checks their path against {@code ingot.lock} (ADR-0020). */
+    static final String VERIFY_TASK = "ingotProcessors";
+
     /** The name prefix of the repositories of compiled packages. */
     static final String REPOSITORY_PREFIX = "ingot ";
 
@@ -37,6 +42,8 @@ final class ConfigureProject implements IsolatedAction<Project> {
     private final String buildRoot;
     private final String home;
     private final boolean projectRepositories;
+    private final String rootDirectory;
+    private final boolean locked;
 
     /**
      * @param encodedBuild {@link IngotBuild#encode()}
@@ -45,12 +52,17 @@ final class ConfigureProject implements IsolatedAction<Project> {
      * @param projectRepositories whether a project that declares repositories ignores the
      *     settings ones (Gradle's {@code PREFER_PROJECT}): such a project gets the repositories of
      *     compiled packages too
+     * @param rootDirectory the directory of {@code ingot.toml} and {@code ingot.lock}
+     * @param locked whether the build may not change {@code ingot.lock} ({@code ingot.locked})
      */
-    ConfigureProject(String encodedBuild, String buildRoot, String home, boolean projectRepositories) {
+    ConfigureProject(String encodedBuild, String buildRoot, String home, boolean projectRepositories, String rootDirectory,
+            boolean locked) {
         this.encodedBuild = encodedBuild;
         this.buildRoot = buildRoot;
         this.home = home;
         this.projectRepositories = projectRepositories;
+        this.rootDirectory = rootDirectory;
+        this.locked = locked;
     }
 
     @Override
@@ -103,7 +115,19 @@ final class ConfigureProject implements IsolatedAction<Project> {
         if (packages.isEmpty() && members.isEmpty()) {
             return;
         }
-        project.getConfigurations().configureEach(c -> c.getResolutionStrategy().dependencySubstitution(s -> {
+        boolean synthesized = build.projects().stream().anyMatch(p -> build.projectPath(p.path()).equals(project.getPath()));
+        project.getConfigurations().configureEach(c -> {
+            // ADR-0020: a package's processor path is its own graph, never the build list's.
+            if (synthesized && c.getName().equals(JavaPlugin.ANNOTATION_PROCESSOR_CONFIGURATION_NAME)) {
+                return;
+            }
+            substitute(c, packages, members, build);
+        });
+    }
+
+    private static void substitute(Configuration c, List<IngotBuild.Package> packages, List<IngotBuild.Member> members,
+            IngotBuild build) {
+        c.getResolutionStrategy().dependencySubstitution(s -> {
             for (IngotBuild.Member m : members) {
                 s.substitute(s.module(IngotBuild.coordinate(m.path())))
                         .using(s.project(m.projectPath()))
@@ -122,7 +146,7 @@ final class ConfigureProject implements IsolatedAction<Project> {
                             .because("ingot: " + p.path() + " " + p.version() + " provides maven:" + provided);
                 }
             }
-        }));
+        });
     }
 
     private void synthesize(Project project, IngotBuild build, IngotBuild.Package p) {
@@ -159,6 +183,8 @@ final class ConfigureProject implements IsolatedAction<Project> {
             deps.add(configuration(p.kindOf(coordinate)), coordinate);
         }
 
+        TaskProvider<VerifyProcessors> verify = p.processors().isEmpty() ? null : processors(project, p);
+
         if (IngotBuild.PENDING.equals(p.mode())) {
             var store = project.getTasks().register(STORE_TASK, StoreOutput.class, t -> {
                 t.setDescription("Compiles " + p.path() + " " + p.version() + " into Ingot's machine-wide output cache.");
@@ -166,9 +192,40 @@ final class ConfigureProject implements IsolatedAction<Project> {
                 t.getOutput().set(p.output());
                 t.getHome().set(home);
                 t.getClasspath().from(java.getSourceSets().getByName("main").getCompileClasspath());
+                if (verify != null) {
+                    t.getProcessorPath().from(project.getConfigurations().named(JavaPlugin.ANNOTATION_PROCESSOR_CONFIGURATION_NAME));
+                    t.dependsOn(verify);
+                }
             });
             project.getTasks().named(JavaPlugin.COMPILE_JAVA_TASK_NAME, t -> t.finalizedBy(store));
         }
+    }
+
+    /**
+     * ADR-0020: the package's declared processors become its {@code annotationProcessor}
+     * dependencies and its options compiler arguments; {@code ingotProcessors} hands the resolved
+     * processor path to the core, which checks it against {@code ingot.lock} before
+     * {@code compileJava} runs any of it.
+     */
+    private TaskProvider<VerifyProcessors> processors(Project project, IngotBuild.Package p) {
+        DependencyHandler deps = project.getDependencies();
+        for (String processor : p.processors()) {
+            deps.add(JavaPlugin.ANNOTATION_PROCESSOR_CONFIGURATION_NAME, processor);
+        }
+        Configuration path = project.getConfigurations().getByName(JavaPlugin.ANNOTATION_PROCESSOR_CONFIGURATION_NAME);
+        TaskProvider<VerifyProcessors> verify = project.getTasks().register(VERIFY_TASK, VerifyProcessors.class, t -> {
+            t.setDescription("Checks the annotation processor path of " + p.path() + " against ingot.lock.");
+            t.doNotTrackState("it checks the processor path against ingot.lock on every build");
+            t.getPackagePath().set(p.path());
+            t.getRootDirectory().set(rootDirectory);
+            t.getLocked().set(locked);
+            t.getJars().set(path.getIncoming().getArtifacts().getResolvedArtifacts().map(VerifyProcessors::describe));
+        });
+        project.getTasks().withType(JavaCompile.class).named(JavaPlugin.COMPILE_JAVA_TASK_NAME, t -> {
+            t.dependsOn(verify);
+            p.processorOptions().forEach(o -> t.getOptions().getCompilerArgs().add("-A" + o));
+        });
+        return verify;
     }
 
     /**

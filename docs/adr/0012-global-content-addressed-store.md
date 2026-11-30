@@ -51,6 +51,10 @@ Amended 2026-11-30 (ING-34), with the reasoning in [ADR-0018](./0018-maven-artif
 
 - Maven artifacts of standalone mode are not store entries. They live in `$INGOT_HOME/maven/repository`, Maven Resolver's local repository in the `maven2` layout, never in `~/.m2`, and class paths name those files. A jar is already one file per coordinate and version, so the store's dedup gains nothing, and class path archives keep their `.jar` names. Each file is checked against the SHA-256 in `ingot.lock` and its verification recorded once, like a tree. Rule 5 does not cover `maven/` yet: it is a cache the lock rebuilds, and a prune by lock reference is a follow-up.
 
+Amended 2026-11-30 (ING-43), with the reasoning in [ADR-0020](./0020-annotation-processors.md) rules 11 and 12:
+
+- The ING-32 key gains one line per annotation processor a package declares, in processor path order, and one per processor option, sorted; without processors every key is unchanged. A package with processors is compiled with `-proc:full` and its explicit processor path, and the sources processors generate go into its sources jar.
+
 ## Consequences
 
 ### Positive

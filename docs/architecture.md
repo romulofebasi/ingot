@@ -221,7 +221,7 @@ Nothing observable depends on the scheduling:
 | History is rewritten under the same commit id | The lock stores a SHA-256 content hash computed from file contents, not from git object ids |
 | A mirror or cache is tampered with | The hash is recomputed when sources are materialized |
 | A Maven repository replaces a released artifact (standalone mode) | The lock stores the SHA-256 of every artifact; a different file fails and is deleted ([maven-artifacts.md](maven-artifacts.md#the-lock)) |
-| A dependency runs code at build time | Ingot packages have no build scripts; annotation processors require an explicit opt-in (v0.7.0) |
+| A dependency runs code at build time | Ingot packages have no build scripts; annotation processors run only when the root manifest allows each one per package, with jars pinned in the lock ([ADR-0020](adr/0020-annotation-processors.md)) |
 
 The content hash is computed over the tree at the commit:
 `sha256( for each file sorted by path: path + "\0" + hex(sha256(content)) + "\n" )`.
