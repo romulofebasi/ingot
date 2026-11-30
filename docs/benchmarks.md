@@ -159,21 +159,55 @@ removes the runner from the comparison instead of trusting it:
   page cache filling) spreads over both sides instead of landing on whichever ran second.
 - **Medians of pooled runs.** One run that hits a pause cannot move the median; it takes
   half of the runs.
-- **A minimum absolute delta.** `no-op` is dominated by the start of a JVM, about 100 ms;
-  a 10% threshold alone would fail a pull request on 11 ms, which is the size of ordinary
-  start-up jitter. Requiring more than 25 ms as well keeps a percentage rule meaningful for
-  short scenarios. For `warm` (several hundred ms), 10% is already above 25 ms and the
-  threshold decides.
+- **A minimum absolute delta.** `no-op` is dominated by the start of a JVM: about 100 ms
+  on a laptop, 150 to 260 ms on hosted runners. A 10% threshold alone would fail a pull
+  request on 15 to 26 ms there, which single rounds exceed routinely (below). Requiring more
+  than 25 ms as well keeps a percentage rule meaningful for short scenarios. For `warm`
+  (600 to 850 ms on hosted runners), 10% is well above 25 ms and the threshold decides.
 - **Confirmation rounds.** A failure must survive more data before it blocks.
+
+A/A data from the first runs of this gate (pull request #56, which changes neither
+`ingot-core` nor `ingot-cli`, so both sides build the same command), 10 packages at 0 ms:
+
+| Run | `no-op` base | `no-op` head | Change | `warm` base | `warm` head | Change |
+| :-- | --: | --: | --: | --: | --: | --: |
+| 1 | 255.2 ms | 253.0 ms | -0.9% | 818.5 ms | 840.2 ms | +2.7% |
+| 2 | 156.4 ms | 152.3 ms | -2.6% | 594.3 ms | 586.2 ms | -1.4% |
+| 3 | 252.8 ms | 248.6 ms | -1.7% | 821.3 ms | 827.3 ms | +0.7% |
+| 4 | 197.8 ms | 196.1 ms | -0.9% | 715.5 ms | 707.5 ms | -1.1% |
+
+- Between runners, the same build differs by up to 63% (`no-op` 156 against 255 ms): a
+  comparison across jobs, or against a stored baseline, could not hold a 10% rule.
+- Inside a job, pooled over 15 runs per side, identical builds stayed within 2.7% and
+  22 ms. That is the margin the limits leave: about 4 times on `warm` and on `no-op`.
+- Single rounds of 3 runs (runs 1 and 4, 10 round pairs) ranged from -35.9% to +11.4% on
+  `no-op` and -4.0% to +5.3% on `warm`; one `no-op` round was 11.4% and 29 ms slower, a
+  false failure if the gate compared one round. Pooling and interleaving are what make the
+  gate usable on hosted runners.
+
+The same pull request carried a deliberate slowdown in one commit, reverted in the next:
+`Main.main` spun for 50 ms before doing anything. The gate failed it, and the
+confirmation rounds kept the failure:
+
+| Rounds | `no-op` base | `no-op` head | Change | `warm` base | `warm` head | Change |
+| :-- | --: | --: | --: | --: | --: | --: |
+| 5 | 206.1 ms | 241.0 ms | +16.9%, regression | 703.1 ms | 745.3 ms | +6.0%, within noise |
+| 9 | 199.1 ms | 241.2 ms | +21.1%, regression | 703.1 ms | 740.5 ms | +5.3%, within noise |
+
+The 50 ms showed as 35 to 42 ms: part of the spin overlaps work the JVM does on other
+threads at start-up. On `warm` the same slowdown is 5% to 6% and passes, as the 10%
+rule intends.
 
 The trade-off, stated plainly:
 
 - **False positives** (a pull request blocked by noise) need the medians of 15 runs per
   side to drift apart by more than 10% and 25 ms, and then still by that much over 27 runs.
-  The A/A runs below show how far apart identical builds land.
+  The A/A data above puts that at about four times the largest difference observed. It
+  is not impossible: a runner whose neighbour starts a heavy job halfway through can still
+  do it, and rerunning the job is then the remedy.
 - **False negatives** (a real regression that passes): a slowdown of 10% or less, or of
-  25 ms or less, passes by design. On `no-op` at about 100 ms that means a regression of
-  up to 25 ms (25%) passes the gate. Larger graphs and real latency are not in the gate,
+  25 ms or less, passes by design. On `no-op` at 150 to 260 ms that means a regression of
+  up to 25 ms (10% to 17%) passes the gate. Larger graphs and real latency are not in the gate,
   so a change that is slow only with many packages or with round trips passes too. Those
   are caught by the history (below): its weekly runs give a trend, and the budgets in
   ADR-0011 are checked against it, not against the gate.
