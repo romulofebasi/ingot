@@ -20,29 +20,24 @@ reader serves them to dependency resolution.
 
 ## Getting the extension
 
-The extension is not published to Maven Central yet. Install it into your local Maven
-repository from a checkout of this repository:
-
-```console
-$ ./gradlew :ingot-maven-extension:publishToMavenLocal
-```
-
-The jar carries `ingot-core` inside it and has no dependencies, so this one artifact is all
-Maven needs. Then register it in `.mvn/extensions.xml` at the root of your project, next to
-`ingot.toml`:
+From v0.7.0 the extension is published to Maven Central. Register it in `.mvn/extensions.xml`
+at the root of your project, next to `ingot.toml`:
 
 ```xml
 <extensions>
   <extension>
     <groupId>br.com.febasi.ingot</groupId>
     <artifactId>ingot-maven-extension</artifactId>
-    <version>0.6.0</version>
+    <version>0.7.0</version>
   </extension>
 </extensions>
 ```
 
-Use the version in `gradle.properties` of the checkout. Once the extension is published,
-the install step goes away and the version becomes a release, such as `0.5.0`.
+The jar carries `ingot-core` inside it and has no dependencies, so this one artifact is all
+Maven needs, from Central or a mirror of it in `settings.xml`. Every artifact is signed with
+the Febasi Releases key in [KEYS](../KEYS); [RELEASING.md](../RELEASING.md#verifying-artifacts)
+shows how to check it. To use an unreleased extension from a checkout of this repository, see
+[CONTRIBUTING.md](../CONTRIBUTING.md#using-a-local-build).
 
 Maven loads core extensions before it reads any POM, so the extension resolves the
 packages first and every module of the build can use them.

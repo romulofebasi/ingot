@@ -91,6 +91,162 @@ the release. Once the tap exists, publishing a release means copying the attache
 into the tap (or automating that with a token scoped to the tap) and checking it with
 `brew install febasi/tap/ingot && brew test ingot`.
 
+## Maven Central and the Gradle Plugin Portal
+
+From v0.7.0 the `v*` tag also publishes the JVM bridges (ING-46), so users add Ingot with one
+line: `id("br.com.febasi.ingot") version "X.Y.Z"` in `settings.gradle.kts`, or
+`br.com.febasi.ingot:ingot-maven-extension:X.Y.Z` in `.mvn/extensions.xml`.
+
+### What is published, and why
+
+| Artifact | Where | Why |
+| :-- | :-- | :-- |
+| `br.com.febasi.ingot:ingot-maven-extension` | Maven Central | The Maven bridge; `.mvn/extensions.xml` names it |
+| `br.com.febasi.ingot:ingot-gradle-plugin` | Gradle Plugin Portal and Maven Central | The Gradle settings plugin |
+| `br.com.febasi.ingot:br.com.febasi.ingot.gradle.plugin` (marker) | Gradle Plugin Portal and Maven Central | Maps the plugin id to the jar, so the plugin resolves from either repository |
+
+Both bridge jars embed `ingot-core` (its classes in the jar, its sources in the sources jar,
+`buildSrc/src/main/kotlin/ingot.embedded-core.gradle.kts`), and their POMs declare no
+dependency. Each is one artifact that works alone: Maven loads the extension into its own
+class realm, and the Plugin Portal and Central each hold everything Gradle needs.
+
+Not published:
+
+- `ingot-core`: no published artifact depends on it, since both bridges embed it. Publishing
+  it alone would make its Java API a compatibility promise on an immutable repository while
+  integrations are meant to read `ingot.model/1` ([ADR-0006](docs/adr/0006-ingot-model-integration-contract.md)).
+  It is published when a third-party integration needs the core API as a library.
+- `ingot-maven-resolver` and `ingot-build`: they run inside the CLI distribution (the
+  standalone build, ING-16), which ships as release archives, not as Maven artifacts.
+- `ingot-cli`, `ingot-lsp`: shipped as the native binary and the JVM distribution.
+- `ingot-bench`: never; benchmarks are not a product.
+
+`scripts/check-bundle.sh` fails a bundle that holds any other component, so a module that
+starts applying `ingot.publish` by mistake is caught before an upload.
+
+### How it is built
+
+`buildSrc/src/main/kotlin/ingot.publish.gradle.kts` gives every published module sources and
+javadoc jars, the POM metadata Central requires (name, description,
+`https://febasi.com.br/products/ingot`, Apache-2.0, Febasi as developer and organization, SCM
+and issues on GitHub), the `LICENSE` and `NOTICE` files in every jar, OpenPGP signatures from
+an in-memory key (`SIGNING_KEY`, `SIGNING_PASSWORD`), and a `staging` repository in
+`build/staging/repository`. The plugin's Plugin Portal metadata (website, VCS URL, display
+name, description, tags) is in `ingot-gradle-plugin/build.gradle.kts`, published by
+`com.gradle.plugin-publish`.
+
+Upload to Central uses the [Central Portal Publisher API](https://central.sonatype.org/publish/publish-portal-api/)
+directly (`scripts/publish-central.sh`): the staged repository is zipped and posted as one
+bundle. No third-party publishing plugin is involved, and the bundle uploaded is exactly the
+directory that was checked and compared.
+
+### The publish job
+
+`release.yml` runs the `publish` job after `native` and `release`, so nothing reaches Central
+unless every native binary built and the GitHub Release exists. It is the only job in the
+`release` environment (restricted to `v*` tags; required reviewers once the repository is
+public), and its secrets are set only on the steps that use them. Pull requests never run it.
+
+1. The tag must match `version=` in `gradle.properties`.
+2. `scripts/publish-stage.sh` stages and signs every publication, runs
+   `scripts/check-bundle.sh` against [KEYS](KEYS) (so the secret key in the environment must
+   be the published one), and rebuilds the tag in a second git worktree without the build
+   cache: every jar, POM and module file must be byte-identical. Gradle 9 archives are
+   reproducible by default (no file timestamps, a fixed entry order), and javadoc carries no
+   timestamp. The bundle is kept as the `maven-bundle` workflow artifact for 30 days.
+3. `scripts/publish-central.sh` uploads the bundle with `publishingType=AUTOMATIC` and waits
+   until Central reports `PUBLISHED`.
+4. `./gradlew :ingot-gradle-plugin:publishPlugins` publishes the plugin to the Plugin Portal
+   from the same build directory.
+
+Steps 3 and 4 skip a version that is already published, so "Re-run failed jobs" after a
+failure in step 4 is safe. Central releases are immutable: a bad release is fixed with a new
+patch version, never by deleting or moving the tag.
+
+Pre-release tags (`-alpha.N`, `-beta.N`, `-rc.N`) publish nothing: Maven's `RELEASE` metadata
+and version ranges would pick a pre-release up, and it could never be removed. They still run
+steps 1 and 2, upload the bundle with `publishingType=USER_MANAGED` so Central validates it
+(signatures against the keyservers, POM rules, checksums) and then drop the deployment, and
+run `publishPlugins --validate-only`. A release candidate therefore proves the credentials
+and the bundle before the final tag.
+
+The first version of a new plugin waits for a one-time approval by the Plugin Portal
+maintainers, which can take a few days; later versions are available at once.
+
+### Dry run
+
+The Publish dry run workflow (`publish-dry-run.yml`) runs on pull requests that change the
+build files, `buildSrc`, `KEYS` or the publishing scripts and workflows, on push to `main` and
+on manual dispatch. It has no secrets and no environment: it generates a throwaway signing
+key, runs `scripts/publish-stage.sh --ephemeral-key` (stage, check, rebuild and compare), and
+then `scripts/publish-smoke.sh` builds a clean Gradle project and a clean Maven project that
+consume Ingot from the staged repository alone. Locally:
+
+```console
+$ sh scripts/publish-stage.sh --ephemeral-key
+$ sh scripts/publish-smoke.sh 0.7.0 --repository build/staging/repository   # needs mvn on PATH
+```
+
+The rebuild is skipped when the working tree has uncommitted changes, since it builds HEAD.
+
+### After the release
+
+Once Central shows the version (usually within an hour) and the Plugin Portal shows the
+plugin, run the Publish smoke workflow (`publish-smoke.yml`, manual dispatch) with the
+version, or locally `sh scripts/publish-smoke.sh X.Y.Z`. It builds a clean Gradle project with
+the plugin from the Plugin Portal, another with Maven Central as its only plugin repository,
+and a clean Maven project with the extension from Central, each consuming a local git
+package.
+
+### Verifying artifacts
+
+Every published file has an `.asc` signature by the Febasi Releases key:
+
+| Key | Value |
+| :-- | :-- |
+| User id | `Febasi Releases <seguranca@febasi.com.br>` |
+| Fingerprint | `EA88 6FC9 A2E9 4030 F43B 22E0 B7F2 5797 003F 852C` |
+| Type | RSA 4096, created 2026-11-30, expires 2028-11-29 22:34 UTC |
+| Published | [KEYS](KEYS), keys.openpgp.org, keyserver.ubuntu.com |
+
+```console
+$ gpg --import KEYS
+$ v=0.7.0; base=https://repo1.maven.org/maven2/br/com/febasi/ingot/ingot-maven-extension/$v
+$ curl -fsS -O "$base/ingot-maven-extension-$v.jar" -O "$base/ingot-maven-extension-$v.jar.asc"
+$ gpg --verify ingot-maven-extension-$v.jar.asc ingot-maven-extension-$v.jar
+```
+
+`gpg` must print `Good signature from "Febasi Releases <seguranca@febasi.com.br>"` and the
+fingerprint above. To check that a published jar is the tag's source, build the tag and
+compare: `git checkout vX.Y.Z && ./gradlew publishAllPublicationsToStagingRepository`, then
+`cmp` the jar in `build/staging/repository` with the downloaded one.
+
+### Signing key renewal
+
+**Renew the signing key before 2028-11-01** (it expires 2028-11-29 22:34 UTC; an expired key
+makes Central reject every upload). Extend the expiry of the same key, so the fingerprint and
+existing signatures stay valid:
+
+```console
+$ gpg --quick-set-expire EA886FC9A2E94030F43B22E0B7F25797003F852C 2y
+$ gpg --keyserver hkps://keys.openpgp.org --send-keys EA886FC9A2E94030F43B22E0B7F25797003F852C
+$ gpg --keyserver hkps://keyserver.ubuntu.com --send-keys EA886FC9A2E94030F43B22E0B7F25797003F852C
+$ gpg --armor --export EA886FC9A2E94030F43B22E0B7F25797003F852C   # replace the key block in KEYS
+```
+
+Then update `SIGNING_KEY` in the `release` environment (an export of the secret key carries the
+new expiry too), and the expiry dates in KEYS and in this section.
+
+### Secrets
+
+Environment `release`, set once by a maintainer:
+
+| Secret | What |
+| :-- | :-- |
+| `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD` | Central Portal user token for the verified namespace `br.com.febasi` |
+| `SIGNING_KEY`, `SIGNING_PASSWORD` | The ASCII-armored secret key above and its passphrase |
+| `GRADLE_PUBLISH_KEY`, `GRADLE_PUBLISH_SECRET` | Gradle Plugin Portal API key of the Febasi account |
+
 ## Notes
 
 - `release.yml` checks out with `fetch-depth: 0`

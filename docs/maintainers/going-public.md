@@ -15,10 +15,16 @@ need a person. Run them in order; each is safe to repeat.
       `gitleaks detect --log-opts="--all"`. A secret in history stays public after a later
       commit removes it.
 - [ ] **Open pull requests** merged or closed; nothing private in their descriptions.
-- [ ] **Publication accounts** for the first published release
+- [x] **Publication accounts** for the first published release
       ([ING-46](https://github.com/romulofebasi/ingot/issues/81)): the Maven Central namespace
-      `br.com.febasi` verified by a DNS TXT record on `febasi.com.br`, a signing key, and a
-      Gradle Plugin Portal account for `br.com.febasi.ingot`.
+      `br.com.febasi` verified by a DNS TXT record on `febasi.com.br`, the Febasi Releases
+      signing key (in [KEYS](../../KEYS)), a Gradle Plugin Portal account for
+      `br.com.febasi.ingot`, and their secrets in the `release` environment
+      ([RELEASING.md](../../RELEASING.md#secrets)).
+- [ ] **First publication** (v0.7.0): the Plugin Portal approves a new plugin once, which
+      can take a few days, so publish before the day and run the Publish smoke workflow
+      ([RELEASING.md](../../RELEASING.md#after-the-release)). Artifacts published before the
+      transfer keep the old repository in their POM SCM; GitHub redirects it.
 
 ## On the day
 
@@ -42,6 +48,9 @@ need a person. Run them in order; each is safe to repeat.
    needs credentials), `docs/security.md` (reports go through private vulnerability
    reporting) and `docs/ci.md` ("Installing Ingot"). Change the "Ask a question" link in
    `.github/ISSUE_TEMPLATE/config.yml` to `https://github.com/febasi-labs/ingot/discussions`.
+   The script also moves the POM SCM and issue URLs (`buildSrc/src/main/kotlin/ingot.publish.gradle.kts`)
+   and the Plugin Portal `vcsUrl` (`ingot-gradle-plugin/build.gradle.kts`); the next release
+   publishes them.
 
 3. **Make it public**:
 
@@ -57,9 +66,11 @@ need a person. Run them in order; each is safe to repeat.
    $ sh scripts/repo-settings.sh febasi-labs/ingot
    ```
 
-   Every line should say `ok`. In the web UI, create the Discussions categories **Q&A**
-   (answerable) and **Ideas** (with upvotes), and pin a welcome post that links the
-   roadmap, CONTRIBUTING.md and GOVERNANCE.md. CodeQL starts on the next push to `main`.
+   Every line should say `ok`. Add the maintainers as required reviewers of the `release`
+   environment (Settings, Environments), which a private repository on this plan cannot do,
+   so a `v*` tag waits for approval before anything is published. In the web UI, create the
+   Discussions categories **Q&A** (answerable) and **Ideas** (with upvotes), and pin a
+   welcome post that links the roadmap, CONTRIBUTING.md and GOVERNANCE.md. CodeQL starts on the next push to `main`.
 
 5. **Label the first issues** `good first issue` and `help wanted` where the scope is small
    and clear.
