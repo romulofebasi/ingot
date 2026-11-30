@@ -67,6 +67,12 @@
           "type": "string",
           "examples": ["Apache-2.0", "MIT", "Apache-2.0 OR MIT"]
         },
+        "transport": {
+          "description": "Where the project may read its locked sources from besides git. `git` (default): only from git. `vendor`: from `vendor/ingot` when it exists (`ingot vendor`). An explicit opt-in, so a change of transport shows in review. Read from the root manifest only.",
+          "type": "string",
+          "enum": ["git", "vendor"],
+          "default": "git"
+        },
         "provides": {
           "description": "Maven coordinates (`maven:group:artifact`) this package replaces in a consumer's graph. Use it for a fork or for the source of a published artifact.",
           "type": "array",

@@ -38,6 +38,16 @@ class ManifestParserTest {
             """.formatted(COMMIT);
 
     @Test
+    void transportIsGitUnlessTheRootOptsIn() {
+        assertEquals(PackageInfo.GIT, ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST).pkg().transport());
+        assertEquals(PackageInfo.VENDOR,
+                ManifestParser.parse("ingot.toml", "[package]\nname = \"x\"\ntransport = \"vendor\"\n").pkg().transport());
+        br.com.febasi.ingot.toml.TomlException e = org.junit.jupiter.api.Assertions.assertThrows(br.com.febasi.ingot.toml.TomlException.class,
+                () -> ManifestParser.parse("ingot.toml", "[package]\nname = \"x\"\ntransport = \"ftp\"\n"));
+        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("transport must be"), e.getMessage());
+    }
+
+    @Test
     void parsesAFullManifest() {
         Manifest m = ManifestParser.parse("ingot.toml", FULL_MANIFEST);
         assertEquals(new PackageInfo("billing", "com.acme.billing", "21", "Billing.", "Apache-2.0", List.of("com.acme:billing")), m.pkg());
@@ -63,7 +73,7 @@ class ManifestParserTest {
             missing package   | [dependencies]                                     | ingot.toml:1:1: missing [package] table
             missing name      | [package]\\njava = "25"                            | ingot.toml:1:1: [package] needs a name, for example name = "money-java"
             unknown top key   | name = "x"                                         | ingot.toml:1:1: unknown key "name" (expected [package], [dependencies] or [dev-dependencies])
-            unknown pkg key   | [package]\\nname = "x"\\nversoin = "1"             | ingot.toml:3:1: unknown key "versoin" in [package] (expected one of description, java, license, module, name, provides)
+            unknown pkg key   | [package]\\nname = "x"\\nversoin = "1"             | ingot.toml:3:1: unknown key "versoin" in [package] (expected one of description, java, license, module, name, provides, transport)
             bad name          | [package]\\nname = "Money"                         | ingot.toml:2:8: name must be lowercase letters, digits and '-', starting with a letter
             bad java          | [package]\\nname = "x"\\njava = "25.0"             | ingot.toml:3:8: java must be a release number such as "25"
             array as dep      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = ["1"] | ingot.toml:4:20: expected a string, an inline table or a version, found an array

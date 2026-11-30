@@ -68,7 +68,7 @@ class VendorTest {
     }
 
     private void manifest(String moneyVersion) throws IOException {
-        Files.writeString(app.resolve("ingot.toml"), "[package]\nname = \"billing\"\n\n[dependencies]\n"
+        Files.writeString(app.resolve("ingot.toml"), "[package]\nname = \"billing\"\ntransport = \"vendor\"\n\n[dependencies]\n"
                 + "\"" + MONEY + "\" = { version = \"" + moneyVersion + "\", git = \"" + money.url() + "\" }\n");
     }
 

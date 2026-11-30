@@ -6,6 +6,15 @@ machine without credentials, uses the vendored copy without contacting a git hos
 the default transport for private libraries in febasi-standards ADR-0004 and
 [ADR-0008](adr/0008-private-libraries-vendor-and-export.md).
 
+Vendoring is an explicit choice in the manifest, so switching a project to vendored sources
+is a visible change in review:
+
+```toml
+[package]
+name = "billing"
+transport = "vendor"
+```
+
 ```console
 $ ingot vendor
 wrote ingot.lock
@@ -23,10 +32,14 @@ verified 2 vendored packages in vendor/ingot
    vendored tree is not read: the sources come from the git hosts or the verified cache,
    so a vendored tree that was edited is replaced, never copied.
 2. Writes every locked package to `vendor/ingot/<package path>@<version>/`, plus
-   `ingot.provenance` and `.gitattributes`, in a temporary directory next to
-   `vendor/ingot`.
-3. Verifies the new tree against the lock, then swaps it in. An interrupted run leaves the
-   previous tree in place.
+   `ingot.provenance` and `.gitattributes`, in a temporary directory under `.ingot/tmp/`
+   (generated, keep `.ingot/` out of version control).
+3. Verifies the new tree against the lock, then swaps it in. If the new tree cannot be
+   moved in, the previous one is moved back, so `vendor/ingot` is never left missing.
+
+`ingot vendor` refuses to run without `transport = "vendor"`, and when `vendor`,
+`vendor/ingot`, `.ingot` or `.ingot/tmp` is a symbolic link: it writes, moves and deletes
+only inside the project.
 
 When the vendored tree already matches the lock, nothing is written and the command
 prints `vendor/ingot is up to date`.
@@ -35,9 +48,11 @@ The format and every check are in [bundles and `ingot.provenance`](bundle.md).
 
 ## How builds use it
 
-When `vendor/ingot/` exists, the CLI, the [Gradle plugin](gradle-plugin.md) and the
-[Maven extension](maven-extension.md) build from it. Nothing has to be configured: each one
-runs the core, and the core serves a locked package from the vendored tree when the tree
+When `vendor/ingot/` exists and the manifest says `transport = "vendor"`, the CLI, the
+[Gradle plugin](gradle-plugin.md) and the [Maven extension](maven-extension.md) build from
+it. A `vendor/ingot/` without that opt-in is an error, never silently used. Nothing else
+has to be configured: each one runs the core, and the core serves a locked package from the
+vendored tree when the tree
 matches `ingot.lock`.
 
 - Every command that builds from the vendored tree verifies all of it first: each file is
@@ -65,11 +80,25 @@ $ ingot lock --locked        # ingot.lock matches the manifest
 `ingot vendor --verify` reads only `ingot.lock` and `vendor/ingot/`; it runs no git
 process.
 
-A pull request that changes a pinned version changes `ingot.lock` and the vendored tree in
-one diff. Review the lock change as you would any dependency update. Vendoring means the
-commits are not checked against the hosts in pull-request CI; run
-`ingot lock --locked --refresh` where credentials are available (the protected branch, or
-a scheduled job) to catch a locked commit that the host does not have or a tag that moved.
+These checks run offline, so they compare the vendored tree with `ingot.lock`, not with the
+hosts. A pull request can change a vendored file and also rewrite its digests, the package
+hash in the record and the hash in `ingot.lock`, so that every offline check agrees. Only
+the hosts can tell. Where credentials are available (the protected branch after merge, or a
+scheduled job), run:
+
+```console
+$ ingot lock --locked --refresh
+```
+
+With `--refresh` no package is read from the vendored tree: every locked commit is fetched
+from its host, its tree is hashed and compared with the hash in `ingot.lock`, and the
+vendored tree is still checked against the lock. A forged hash, a commit the host does not
+have and a moved tag all fail there. `ingot fetch --refresh` does the same without
+resolving.
+
+Review every change to `ingot.lock` as you would any dependency update: a pull request
+that changes it and the vendored tree together builds its own code in pull-request CI until
+the refreshed check runs.
 
 ## Limits
 

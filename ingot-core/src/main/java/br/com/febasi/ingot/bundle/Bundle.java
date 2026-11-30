@@ -204,8 +204,23 @@ public final class Bundle {
         Map<String, String> expected = new HashMap<>();
         e.files().forEach(f -> expected.put(f.path(), f.sha256()));
         Set<String> seen = new HashSet<>();
+        Set<String> parents = new HashSet<>();
+        for (Provenance.FileDigest f : e.files()) {
+            for (int i = f.path().indexOf('/'); i >= 0; i = f.path().indexOf('/', i + 1)) {
+                parents.add(f.path().substring(0, i));
+            }
+        }
         ContentHash hash = new ContentHash();
         walk(dir, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes attrs) {
+                if (!d.equals(dir) && !parents.contains(relative(dir, d))) {
+                    throw unexpected(e.directory() + "/" + relative(dir, d) + "/", "a directory that " + Provenance.FILE_NAME
+                            + " does not list");
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
             @Override
             public FileVisitResult visitFile(Path f, BasicFileAttributes attrs) {
                 String rel = relative(dir, f);
@@ -290,14 +305,16 @@ public final class Bundle {
      * Writes the trees of every package of {@code lock} into a new bundle at {@code target},
      * replacing what was there only after the new bundle verified. {@code trees} maps each
      * package path to a tree already checked against the lock; the copy is hashed again and
-     * must match it.
+     * must match it. Temporary directories go to {@code scratch}, a real directory on the same
+     * file system as {@code target} that the caller checked holds no symbolic link.
      *
      * @param kind {@link Provenance#VENDOR} or {@link Provenance#EXPORT}
      * @param tool the Ingot writing it, recorded in the provenance
      */
-    public static Bundle write(Path target, String label, String kind, String tool, Lockfile lock, Map<String, Path> trees) {
+    public static Bundle write(Path target, Path scratch, String label, String kind, String tool, Lockfile lock,
+            Map<String, Path> trees) {
         Path dest = target.toAbsolutePath().normalize();
-        Path tmp = temporary(dest);
+        Path tmp = temporary(scratch);
         try {
             List<Provenance.Entry> entries = new ArrayList<>();
             for (LockEntry e : lock.entries()) {
@@ -315,7 +332,8 @@ public final class Bundle {
             Files.writeString(tmp.resolve(Provenance.FILE_NAME), p.render(), StandardCharsets.UTF_8);
             Files.writeString(tmp.resolve(GIT_ATTRIBUTES), ATTRIBUTES, StandardCharsets.UTF_8);
             open(tmp, label).verify(lock);
-            replace(tmp, dest);
+            Files.createDirectories(dest.getParent());
+            replace(tmp, dest, scratch);
             tmp = null;
             return open(dest, label);
         } catch (IOException ex) {
@@ -367,28 +385,48 @@ public final class Bundle {
         return Provenance.Entry.of(e, files);
     }
 
-    /** A new empty directory next to {@code dest}, so the final rename stays on one file system. */
-    static Path temporary(Path dest) {
+    /**
+     * A new empty directory in {@code scratch}, which the caller has checked is a real
+     * directory on the same file system as the destination, so the final rename is atomic.
+     */
+    static Path temporary(Path scratch) {
         try {
-            Files.createDirectories(dest.getParent());
-            return Files.createTempDirectory(dest.getParent(), ".ingot-tmp-");
+            Files.createDirectories(scratch);
+            return Files.createTempDirectory(scratch, "bundle-");
         } catch (IOException e) {
-            throw new IngotException("cannot create a directory next to " + dest + ": " + e.getMessage(), e);
+            throw new IngotException("cannot create a directory in " + scratch + ": " + e.getMessage(), e);
         }
     }
 
-    /** Moves {@code tmp} to {@code dest}, moving an existing {@code dest} aside first and deleting it last. */
-    static void replace(Path tmp, Path dest) throws IOException {
+    /**
+     * Moves {@code tmp} to {@code dest}. An existing {@code dest} is first moved aside into
+     * {@code scratch}; when the new tree cannot be moved in, the previous one is moved back
+     * before the failure is reported, so {@code dest} is never left missing. The previous tree
+     * is deleted last.
+     */
+    static void replace(Path tmp, Path dest, Path scratch) throws IOException {
         Path old = null;
         if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
-            old = Files.createTempDirectory(dest.getParent(), ".ingot-old-");
+            old = Files.createTempDirectory(scratch, "previous-");
             Files.delete(old);
             Files.move(dest, old, StandardCopyOption.ATOMIC_MOVE);
         }
         try {
-            Files.move(tmp, dest, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(tmp, dest);
+            try {
+                Files.move(tmp, dest, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, dest);
+            }
+        } catch (IOException | RuntimeException e) {
+            if (old != null) {
+                try {
+                    Files.move(old, dest, StandardCopyOption.ATOMIC_MOVE);
+                    old = null;
+                } catch (IOException restore) {
+                    e.addSuppressed(restore);
+                }
+            }
+            throw e;
         }
         if (old != null) {
             delete(old);

@@ -23,6 +23,8 @@ Amended 2026-11-29 (ING-14): the details of decision 1, and the format decision 
 4. Vendored trees and exported bundles share one format: a directory per package named `<path>@<version>` and an `ingot.provenance` record with the lock entry of each package, a SHA-256 per file, the digest of the lock it was written for, the Ingot version and the time ([bundle.md](../bundle.md)).
 5. A bundle is never trusted; `ingot.lock` is. Every command that builds from a bundle checks it against the lock (commit and content hash), and refuses an unlisted, missing or modified file, a symbolic link anywhere, an unsafe path and a record for another lock. Bundles carry regular files only, so a package with a symbolic link cannot be vendored.
 6. "Resolution prefers vendored trees" means: a vendored tree that matches the lock serves the locked commits, in the CLI and in both bridges, through the core. Tags still come from the hosts. With `--locked` a vendored tree that does not match the lock is an error; without it, `ingot lock` ignores a stale tree with a warning so the lock can move before `ingot vendor` runs again.
+7. A bundle transport is an explicit opt-in in the root manifest (`transport = "vendor"` under `[package]`), so a change of transport shows in the manifest diff. A bundle directory without the opt-in is an error.
+8. `--refresh` never serves a package from a bundle: it reads every locked commit from its host and compares its hash with the lock, and still checks the bundle against the lock.
 
 ## Consequences
 
@@ -38,7 +40,7 @@ Amended 2026-11-29 (ING-14): the details of decision 1, and the format decision 
 ### Risks
 
 - A stale vendored tree. Mitigation: `vendor --verify` compares with the lock in the gate.
-- A pull request that changes the lock and the vendored tree together is not checked against the hosts in credentialless CI. Mitigation: the change is in the reviewed diff, and `ingot lock --locked --refresh` runs with credentials on the protected branch or on a schedule.
+- A pull request that changes the lock and the vendored tree together (a forged hash with matching digests) passes every offline check. Mitigation: the lock change is in the reviewed diff, and `ingot lock --locked --refresh`, which never serves a package from a bundle and compares every locked hash with the tree its host serves, runs with credentials on the protected branch or on a schedule.
 
 ## Alternatives Considered
 

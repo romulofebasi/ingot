@@ -535,6 +535,8 @@ class IngotMavenExtensionTest {
 
     @Test
     void aVendoredProjectBuildsInLockedModeWithoutTheHostsOrTheCache() throws Exception {
+        Path toml = app.resolve("ingot.toml");
+        Files.writeString(toml, Files.readString(toml).replace("name = \"billing\"\n", "name = \"billing\"\ntransport = \"vendor\"\n"));
         new Workspace(app, new GitSource(home, new GitRunner(), w -> {})).vendor("ingot test");
         delete(money.directory());
         delete(decimal.directory());

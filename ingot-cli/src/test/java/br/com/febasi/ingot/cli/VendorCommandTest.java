@@ -47,6 +47,7 @@ class VendorCommandTest {
         Files.writeString(app.resolve("ingot.toml"), """
                 [package]
                 name = "billing"
+                transport = "vendor"
 
                 [dependencies]
                 "example.com/acme/money" = { version = "1.4.0", git = "%s" }

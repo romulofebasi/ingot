@@ -92,8 +92,9 @@ with a message that names the file:
    commit and hash, and `lock` equals the lock's digest. A bundle for a different lock is
    refused, and the message lists each difference.
 5. Each package directory holds exactly the listed files, as regular files with the listed
-   SHA-256. An unlisted file, a missing file, a modified file, a symbolic link or a special
-   file is an error. Files are opened without following links.
+   SHA-256, and no directory that is not the parent of a listed file. An unlisted file or
+   directory, a missing file, a modified file, a symbolic link or a special file is an
+   error. Files are opened without following links.
 6. Outside the package directories only `ingot.provenance` and `.gitattributes` exist.
 
 Steps 1 to 4 read only the record and the lock; step 5 reads every file. A command that
@@ -117,12 +118,15 @@ packages do not need links.
 | A pull request edits a vendored file | Step 5 fails and names the file; CI runs `ingot vendor --verify` or any `--locked` build |
 | A pull request edits the file and its digest in the record | Step 3: the digests no longer add up to the locked hash |
 | A pull request rewrites the record for another commit | Step 4: the record no longer copies `ingot.lock` |
-| A pull request changes `ingot.lock` and the vendored tree together | Visible in review as a lock change. Run `ingot lock --locked --refresh` with credentials on the protected branch or on a schedule, so the locked commits are checked against the hosts |
+| A pull request forges the hash in `ingot.lock` and brings a vendored tree whose digests add up to it | Offline checks cannot tell: the lock is the anchor and it was changed. Visible in review as a lock change, and caught by `ingot lock --locked --refresh` (or `ingot fetch --refresh`) with credentials, which reads every locked commit from its host, compares its hash with the lock, and never serves a package from the bundle |
+| A pull request commits a bundle directory to switch a git project to it | A bundle is used only when the manifest opts in (`transport = "vendor"`); otherwise its presence is an error |
+| `vendor`, `.ingot` or another directory on the way is a symbolic link out of the project | Refused before anything is read, written, moved or deleted; temporary trees live in `.ingot/tmp`, never next to the target |
 | A file added to a package directory or to the bundle root | Step 5 or 6: unexpected file |
 | A path in the record that escapes the tree (`../`, absolute) | Step 2 |
 | A symbolic link that points outside the tree, or a package directory replaced by a link | Steps 1 and 5 |
 | Line-ending conversion by git | `.gitattributes`; any converted file still fails step 5 |
 | A `.gitignore` inside a package that hides vendored files from the consumer's commit | The missing files fail step 5 in CI |
+| A file swapped after verification, while the build reads it (time of check to time of use) | Not defended. Ingot verifies when the command starts; the compiler reads the files later, and `ingot.toml` of a package is read again after the check. Whoever can write the project directory during the build can already change the build itself |
 
 ## Consumers
 
