@@ -28,10 +28,33 @@ $ ./gradlew check                       # JDK 25+ and git 2.30+ required
    feat(ING-12): complete versions from git tags
 
    Refs: ING-12 (#12)
+   Signed-off-by: Your Name <you@example.com>
    ```
+
+   `git commit -s` adds the `Signed-off-by` line ([DCO](#developer-certificate-of-origin)).
 
 4. Open a pull request with the same title format. Fill the Documentation and
    Verification sections of the template.
+
+## Developer Certificate of Origin
+
+Ingot is licensed under the [Apache License 2.0](LICENSE) and copyrighted by Febasi
+([ADR-0019](docs/adr/0019-license-ownership-and-open-source-governance.md)). Contributions are
+accepted under the same license (section 5) with the
+[Developer Certificate of Origin 1.1](https://developercertificate.org): by signing off a
+commit you certify that you wrote it, or otherwise have the right to submit it under that
+license. There is no CLA to sign.
+
+Sign off every commit with `git commit -s`; the `DCO` check fails a pull request with a
+commit that is not signed off by its author. To fix existing commits:
+
+```console
+$ git rebase --signoff origin/main
+$ git push --force-with-lease
+```
+
+How decisions are made and who reviews what: [GOVERNANCE.md](GOVERNANCE.md). The name and
+logos follow [TRADEMARKS.md](TRADEMARKS.md).
 
 ## Tests
 

@@ -331,8 +331,10 @@ the forms. Questions: [SUPPORT.md](SUPPORT.md). Vulnerabilities: [SECURITY.md](S
 
 ## License
 
-Not decided yet. The repository stays private until the license is chosen and it moves
-to the Febasi GitHub organization ([ING-18](https://github.com/romulofebasi/ingot/issues/18)).
+[Apache License 2.0](LICENSE), copyright Febasi. Contributions are welcome under the
+[Developer Certificate of Origin](CONTRIBUTING.md#developer-certificate-of-origin); how the
+project is run is in [GOVERNANCE.md](GOVERNANCE.md). The Ingot name and marks are trademarks
+of Febasi: use them freely to point at the project, as [TRADEMARKS.md](TRADEMARKS.md) describes.
 
 ---
 
