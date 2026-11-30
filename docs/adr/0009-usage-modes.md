@@ -36,6 +36,23 @@ Amended 2026-11-30 (ING-34), with the design in [ADR-0018](./0018-maven-artifact
 
 - Rule 3 is implemented by `ingot-maven-resolver`, which depends on the core and is never a dependency of it. It reads the core's resolution, resolves the `maven:` requests of the build list with Maven Resolver, and pins every artifact by SHA-256 in an additive `[[maven]]` section of `ingot.lock`. Bridges and hybrid mode are unchanged: they still hand `maven:` coordinates to Gradle or Maven.
 
+Amended 2026-11-30 (ING-16), with the design in [standalone.md](../standalone.md):
+
+- Standalone mode is `ingot build`, `test`, `run` and `package` in the `ingot-build` module. Git
+  packages are compiled once per machine into the output cache of binary mode and consumed as
+  jars; the root package and workspace members are compiled with `javax.tools` in the CLI's JVM,
+  with the same recipe, into reproducible jars in `build/`. A unit is skipped when a fingerprint
+  of its sources, resources, class path and recipe is unchanged; members build in parallel once
+  the members they require are built.
+- Tests run on the JUnit Platform console launcher in a forked JVM, resolved like any Maven
+  artifact from the project's `[dev-dependencies]`; Ingot bundles no test framework.
+- Rule 2 holds: no plugins, no build scripts, no hooks. Shading, obfuscation and code generation
+  run on the jars as separate steps. Annotation processors stay off until ING-43 defines
+  consented processors.
+- The persistent javac worker and compile avoidance by ABI hash of rule 2 are not implemented
+  yet: each command is one JVM, and a dependent recompiles when the bytes of a jar it compiles
+  against change. They are follow-ups, measured first.
+
 ## Consequences
 
 ### Positive

@@ -70,5 +70,11 @@ fi
 tar -xzf "$tmp/$archive" -C "$tmp"
 mkdir -p "$dir"
 install -m 0755 "$tmp/ingot-$version-$os-$arch/ingot" "$dir/ingot"
+# The JVM jars of the standalone build commands (ING-16), which the binary looks for in ../lib/ingot.
+if [ -d "$tmp/ingot-$version-$os-$arch/lib" ]; then
+    rm -rf "$dir/../lib/ingot"
+    mkdir -p "$dir/../lib/ingot"
+    cp "$tmp/ingot-$version-$os-$arch/lib/"*.jar "$dir/../lib/ingot/"
+fi
 echo "install: $("$dir/ingot" --version) installed to $dir/ingot"
 case ":$PATH:" in *":$dir:"*) ;; *) echo "install: add $dir to PATH" ;; esac

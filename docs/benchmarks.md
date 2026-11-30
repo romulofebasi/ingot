@@ -776,6 +776,7 @@ What the simulation does not have, so real numbers would be higher for every too
 | `gradle` | Gradle 9.9.3 | Private Maven repository with `credentials(PasswordCredentials::class)`, credentials in `gradle.properties` | `gradle -q compileJava` |
 | `gradle-composite` | Gradle 9.9.3 | git checkouts of `lib-a` and `lib-b` next to the project, `includeBuild` | `gradle -q compileJava` |
 | `ingot-cli` | Ingot CLI | git, `ingot.toml` | `ingot lock` (resolves and fetches sources, **compiles nothing**) |
+| `ingot-build` | Ingot CLI, standalone mode (ING-16) | git, `ingot.toml` | `ingot build` (compiles the libraries into the output cache and the consumer with javac in process, writes its jar) |
 | `ingot-gradle` | Gradle 9.9.3 with the Ingot settings plugin | git, `ingot.toml` | `gradle -q compileJava` |
 | `ingot-maven-3.9` | Maven 3.9.16 with the Ingot core extension | git, `ingot.toml` | `mvn -B -q compile` |
 | `ingot-maven-4` | Maven 4.0.0-rc-5 with the Ingot core extension | git, `ingot.toml` | `mvn -B -q compile` |
@@ -1068,6 +1069,34 @@ setup. In detail, using the 50 ms table:
   0.97 s).
 - `ingot lock` alone takes 79 ms on `no-op` and 136 ms on `warm`: resolution is not where the
   integrations spend their time; JVM start, the build tool and compilation are.
+
+### Standalone build (ING-16)
+
+The `ingot-build` variant, run alone with the three tools it is compared with, on 2026-11-30:
+same laptop and JDK as above (Apple M3 Pro, macOS 26.5.1, Eclipse Adoptium 25.0.5.1+2), the JVM
+distribution of Ingot 0.6.0 plus ING-16, 0 ms added round trip, median of 3 runs after 1 warmup
+(p95 in parentheses), Gradle on a warm daemon, another agent's work on the same machine:
+
+```console
+$ sh scripts/compare.sh --speed-only --runs 3 --warmup 1 --latencies 0 \
+    --variants maven-3.9,gradle,ingot-cli,ingot-build --scenarios cold,warm,no-op --daemons warm
+```
+
+| Variant | Gradle daemon | cold | warm | no-op |
+| :-- | :-- | --: | --: | --: |
+| maven-3.9 |  | 1.38 s (1.55 s) [9] | 1.34 s (1.67 s) [0] | 1.04 s (1.32 s) [0] |
+| gradle | warm | 1.42 s (1.55 s) [6] | 394 ms (408 ms) [0] | 354 ms (355 ms) [0] |
+| ingot-cli |  | 560 ms (563 ms) [8] | 144 ms (145 ms) [0] | 93 ms (95 ms) [0] |
+| ingot-build |  | 814 ms (822 ms) [8] | 345 ms (353 ms) [0] | 115 ms (117 ms) [0] |
+
+`ingot build` is the fastest of the three tools that compile in every scenario of this small task:
+a no-op build is 115 ms (22 ms over `ingot lock`: the fingerprint of the consumer), against 354 ms
+for a warm Gradle daemon and 1.04 s for Maven; `warm` (a fresh checkout with cached dependencies,
+so the consumer compiles) is 345 ms against 394 ms; `cold` (nothing cached, both libraries cloned
+and compiled from source) is 814 ms against about 1.4 s for tools that download jars. It starts a
+fresh JVM every time and has no daemon to warm, so these numbers hold for CI and the first build
+after a reboot, where Gradle's daemon is cold (2.1 to 3 s in the tables above). Three runs on a
+shared laptop: the differences of tens of milliseconds are noise, the factors are not.
 
 ### Not measured
 

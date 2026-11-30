@@ -123,6 +123,12 @@
           "enum": ["git", "vendor", "import"],
           "default": "git"
         },
+        "main": {
+          "description": "The fully qualified main class of the package, for example `com.acme.Main`. `ingot run` starts it, and `ingot build` writes it as `Main-Class` in the jar's manifest (standalone mode, docs/standalone.md). Bridges ignore it.",
+          "type": "string",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+$",
+          "examples": ["com.acme.Main"]
+        },
         "provides": {
           "description": "Maven coordinates (`maven:group:artifact`) this package replaces in a consumer's graph. Use it for a fork or for the source of a published artifact.",
           "type": "array",

@@ -7,9 +7,21 @@ plugins {
 
 description = "The ingot command-line interface."
 
+// The standalone build (ING-16) compiles with javac, which a native image cannot run, and
+// brings Maven Resolver. It is on the JVM distribution's class path only: the native image is
+// built from runtimeClasspath, which does not hold it, and hands `ingot build`, `test`, `run`
+// and `package` to a JVM (docs/native-image.md). Main loads it by name.
+val standalone: Configuration by configurations.creating {
+    isCanBeConsumed = false
+}
+
 dependencies {
     implementation(project(":ingot-core"))
     implementation(project(":ingot-lsp"))
+    standalone(project(":ingot-build"))
+    // Maven Resolver logs through SLF4J; without a provider SLF4J prints a warning on every run.
+    standalone("org.slf4j:slf4j-nop:2.0.17")
+    testImplementation(project(":ingot-build"))
     testImplementation(testFixtures(project(":ingot-core")))
     // Test only: validates `ingot outdated --format json` against schemas/ingot.outdated-1.schema.json.
     testImplementation("com.networknt:json-schema-validator:1.5.6")
@@ -24,6 +36,15 @@ tasks.test {
 application {
     applicationName = "ingot"
     mainClass = "br.com.febasi.ingot.cli.Main"
+}
+
+val standaloneOnly = objects.fileCollection().from(standalone).minus(objects.fileCollection().from(configurations.runtimeClasspath))
+tasks.startScripts { classpath = classpath!! + standaloneOnly }
+tasks.named<JavaExec>("run") { classpath(standaloneOnly) }
+distributions.main {
+    contents {
+        into("lib") { from(standaloneOnly) }
+    }
 }
 
 // Expose the build version to `ingot --version` without hard-coding it.
@@ -73,6 +94,13 @@ graalvmNative {
     }
 }
 
+// The JVM jars next to the native binary, as the release archive ships them.
+val copyNativeLib by tasks.registering(Sync::class) {
+    from(tasks.named("installDist").map { (it as Sync).destinationDir.resolve("lib") })
+    dependsOn("installDist")
+    into(layout.buildDirectory.dir("native/nativeCompile/lib"))
+}
+
 // Runs the native binary through real commands, so missing reachability metadata fails here
 // and not on a user's machine. Fixture repositories are built with the system git.
 tasks.register<Exec>("nativeSmokeTest") {
@@ -83,6 +111,9 @@ tasks.register<Exec>("nativeSmokeTest") {
     val script = rootProject.layout.projectDirectory.file("scripts/native-smoke.sh")
     val v = project.version.toString()
     dependsOn(image)
+    // The native binary hands standalone build commands to a JVM with the jars in lib/ next to
+    // it, as the release archive lays them out (scripts/native-smoke.sh runs `ingot build`).
+    dependsOn(copyNativeLib)
     inputs.file(script)
     executable = "sh"
     argumentProviders.add(CommandLineArgumentProvider {

@@ -3,6 +3,7 @@
 // ADR-0013), and the CLI does not bundle it until the standalone build (ING-16) needs it.
 plugins {
     id("ingot.java")
+    `java-test-fixtures`
 }
 
 description = "Resolves maven: coordinates for standalone mode with Maven Resolver, pinned in ingot.lock."

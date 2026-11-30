@@ -1,5 +1,7 @@
 .gradle/
 build/
+# Source packages named build (br.com.febasi.ingot.build) are not build outputs.
+!**/src/**/build/
 .kotlin/
 *.class
 .idea/

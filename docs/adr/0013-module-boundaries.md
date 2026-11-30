@@ -38,6 +38,13 @@ Amended 2026-11-30 (ING-33): cache directories (`br.com.febasi.ingot.CacheTransp
 
 Amended 2026-11-30 (ING-34): `ingot-maven-resolver` is created as planned ([ADR-0018](./0018-maven-artifacts-in-standalone-mode.md)). It is the only module with Maven Resolver on its class path and depends on `ingot-core` (`api`); the core gained only data: the `[maven-repositories]` table of the manifest and the `[[maven]]` section of the lock, which it parses, validates and keeps without resolving. The CLI does not depend on the module yet, so neither the JVM distribution nor the native image (ING-17) carries Maven Resolver; the standalone build (ING-16) decides how the command loads it.
 
+Amended 2026-11-30 (ING-16): `ingot-build` is created. It depends on `ingot-maven-resolver`, so
+it cannot live in the core, and the CLI loads it by name from the JVM distribution only, so the
+native image carries neither module and hands the standalone commands to a JVM
+([native-image.md](../native-image.md#what-runs-native-what-runs-on-a-jvm)). The compile recipe
+and output cache of binary mode stay in the core: `ingot-build` consumes them through
+`OutputCache`, and `ingot store prune` still needs them.
+
 Rules: the core keeps no runtime dependency outside the JDK (ADR-0005); a module with third-party dependencies is never required by the core; bridges depend on the core API or on `ingot.model/1`.
 
 ## Consequences

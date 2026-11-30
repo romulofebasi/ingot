@@ -36,17 +36,31 @@ architecture.
 
 ## What runs native, what runs on a JVM
 
-Every `ingot` command runs in the native image: `init`, `resolve`, `lock`, `fetch` (with
-`--export` and `--import`), `vendor`, `tree`, `model`, `outdated`, `update`, `lsp`,
-`ide sync`, `store status` and `store prune`. None of them needs a JVM at run time.
+Every `ingot` command except the standalone build runs in the native image: `init`, `resolve`,
+`lock`, `fetch` (with `--export` and `--import`), `vendor`, `tree`, `model`, `outdated`,
+`update`, `lsp`, `ide sync`, `store status` and `store prune`. None of them needs a JVM at run
+time.
 
-Compiling Java is not a CLI command. Binary mode (ING-32) compiles packages with
-`javax.tools` into the output cache, and only the Gradle settings plugin and the Maven core
-extension do that, inside the build tool's own JVM, which is always a full JDK. The native
-CLI only reads and removes compiled packages (`store status`, `store prune`), which needs no
-compiler. `javax.tools` inside a native image has no system compiler, so a future CLI command
-that compiles must stay on a JVM or call one; the compile code already fails with a clear
-"run the build on a JDK" error in that case instead of crashing.
+The standalone build commands (`build`, `test`, `run`, `package`, ING-16,
+[standalone.md](standalone.md)) compile Java, and `javax.tools` inside a native image has no
+system compiler. They also need Maven Resolver (`ingot-maven-resolver`), about 3.5 MB of
+reflective code that the image would have to describe. So the image does not contain them:
+`ingot-build` is on the JVM distribution's class path only (the `standalone` configuration of
+`ingot-cli`), and `Main` loads it by name. When the class is absent, the native binary hands the
+whole command line to a JVM:
+
+- the JVM jars are the `lib/` directory next to the binary (the release archive's layout) or
+  `../lib/ingot` relative to it (where `scripts/install.sh` and the Homebrew formula put them);
+- the JVM is `JAVA_HOME/bin/java`, or `java` on `PATH`; it must be a JDK, since it compiles;
+- `ingot -C <dir> <command> <args>` runs there with the same standard streams and environment,
+  and its exit code is the binary's; `INGOT_DELEGATED=1` keeps it from delegating again.
+
+The hand-off costs one JVM start-up (71 ms for `ingot --version` on the JVM launcher in the
+table below) on top of what the JVM distribution measures in
+[standalone.md](standalone.md#measurements); it was not measured through a native binary for
+ING-16, whose native build runs in CI. Binary mode
+(ING-32) also compiles with `javax.tools`, inside Gradle's or Maven's JVM. The native CLI only
+reads and removes compiled packages (`store status`, `store prune`), which needs no compiler.
 
 ## Reachability metadata
 
@@ -87,8 +101,10 @@ Review the diff: an entry for an Ingot class means new reflection, which ADR-000
 `resolve` and `resolve --json`, `tree`, `fetch` with `--verify`, `--refresh`, `--export` and
 `--import`, `model` and `model --no-fetch`, `vendor` and `vendor --verify`, `ide sync`, the
 three store link modes, `store status`, `store prune`, `outdated` in text, JSON and
-`--exit-code`, `update`, and an `lsp` session with `didOpen`, completion and hover) against
-git repositories it builds in a temporary directory. A new command belongs in that script.
+`--exit-code`, `update`, an `lsp` session with `didOpen`, completion and hover, and the
+standalone `build`, a no-op `build --locked`, `run` with its exit code, `package` and `test`,
+which go through the JVM hand-off with the jars `nativeSmokeTest` copies to
+`build/native/nativeCompile/lib`) against git repositories it builds in a temporary directory. A new command belongs in that script.
 
 ## Start-up budget
 

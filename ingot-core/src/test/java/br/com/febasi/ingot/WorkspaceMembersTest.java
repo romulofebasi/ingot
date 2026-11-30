@@ -182,4 +182,14 @@ class WorkspaceMembersTest {
         assertTrue(Files.readString(mono.directory().resolve("lib/ingot.toml")).contains("version = \"1.1.0\""));
         assertEquals("1.1.0", Lockfile.read(mono.directory()).orElseThrow().find(DECIMAL).orElseThrow().version());
     }
+
+    @Test
+    void theResolutionRootKeepsTheMavenRepositoriesOfTheWorkspaceRoot() {
+        mono.manifest("[package]\nname = \"mono\"\n\n[workspace]\nrepository = \"" + MONO + "\"\nmembers = [\"lib\"]\n\n"
+                + "[maven-repositories]\ncentral = { url = \"https://repo.example.com/maven/\" }\n");
+        Workspace w = workspace(mono.directory());
+        assertEquals(List.of("https://repo.example.com/maven/"),
+                w.resolutionRoot().mavenRepositories().stream().map(r -> r.url()).toList(),
+                "the standalone Maven resolution reads the repositories from the resolution root");
+    }
 }

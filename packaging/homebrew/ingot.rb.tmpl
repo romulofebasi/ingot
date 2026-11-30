@@ -31,6 +31,8 @@ class Ingot < Formula
 
   def install
     bin.install "ingot"
+    # The JVM jars of `ingot build`, `test`, `run` and `package`, found at ../lib/ingot.
+    (lib/"ingot").install Dir["lib/*.jar"] if File.directory?("lib")
   end
 
   test do

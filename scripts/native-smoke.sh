@@ -155,4 +155,21 @@ expect "$out" '"id": 3' "lsp completion"
 expect "$out" '"id": 4' "lsp hover"
 expect "$out" '"id": 2' "lsp shutdown"
 
+step "build, build (no-op), run, package, test (standalone mode on a JDK)"
+# The native binary hands these to a JVM with the jars in lib/ next to it and the JDK of
+# JAVA_HOME or PATH (docs/native-image.md); the JVM launcher runs them itself.
+mkdir -p "$tmp/standalone/src/main/java/smoke"
+printf '[package]\nname = "standalone"\nmain = "smoke.Main"\n\n[dependencies]\n' > "$tmp/standalone/ingot.toml"
+printf 'package smoke;\npublic class Main { public static void main(String[] a) { System.out.println("standalone " + String.join(",", a)); System.exit(a.length); } }\n' \
+    > "$tmp/standalone/src/main/java/smoke/Main.java"
+expect "$("$bin" -C "$tmp/standalone" build)" "compiled standalone (1 source)" "build"
+[ -f "$tmp/standalone/build/libs/standalone.jar" ] || fail "build wrote no build/libs/standalone.jar"
+expect "$("$bin" -C "$tmp/standalone" build --locked)" "standalone is up to date" "build (no-op)"
+status=0
+out=$("$bin" -C "$tmp/standalone" run -- a b 2>/dev/null) || status=$?
+[ "$status" = 2 ] || fail "run exited with $status, expected the program's 2"
+[ "$out" = "standalone a,b" ] || fail "run printed \"$out\", expected \"standalone a,b\""
+expect "$("$bin" -C "$tmp/standalone" package)" "wrote build/dist/standalone.jar" "package"
+expect "$("$bin" -C "$tmp/standalone" test)" "no tests" "test"
+
 step "ok"

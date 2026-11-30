@@ -99,6 +99,12 @@ replaced.
     `MavenResolution.classpath(COMPILE | RUNTIME | TEST)`, with options `locked`, `offline`,
     `refresh` and `verify`.
 
+Amended 2026-11-30 (ING-16): the CLI loads the module through `ingot-build`, on the JVM
+distribution's class path only; the native image does not contain it and runs the standalone
+commands on a JVM. A workspace's members request their `maven:` dependencies through the
+resolution root, so a workspace has one Maven graph and one `[[maven]]` section, resolved with
+the root's `[maven-repositories]`.
+
 ## Consequences
 
 ### Positive
