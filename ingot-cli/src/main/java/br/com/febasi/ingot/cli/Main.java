@@ -7,6 +7,7 @@ import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.freshness.Freshness;
 import br.com.febasi.ingot.json.Json;
 import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.model.ModelBuilder;
 import br.com.febasi.ingot.parallel.Parallel;
@@ -564,27 +565,34 @@ public final class Main {
         allow(options, "tree");
         Resolution res = workspace(dir).resolve();
         out.println(res.root().pkg().name());
-        record Top(String path, boolean dev) {}
+        // Each edge is marked [dev], or with its kind when it is not compile (ADR-0017).
+        record Top(String path, String mark) {}
         List<Top> top = new ArrayList<>();
-        res.root().gitDependencies().forEach(d -> top.add(new Top(d.path(), false)));
-        res.root().gitDevDependencies().forEach(d -> top.add(new Top(d.path(), true)));
+        res.root().gitDependencies().forEach(d -> top.add(new Top(d.path(), mark(d.kind()))));
+        res.root().gitDevDependencies().forEach(d -> top.add(new Top(d.path(), " [dev]")));
         top.sort((a, b) -> a.path().compareTo(b.path()));
         for (int i = 0; i < top.size(); i++) {
-            branch(res, top.get(i).path(), "", i == top.size() - 1, top.get(i).dev(), new HashSet<>());
+            branch(res, top.get(i).path(), "", i == top.size() - 1, top.get(i).mark(), new HashSet<>());
         }
         return OK;
     }
 
-    private void branch(Resolution res, String path, String indent, boolean last, boolean dev, Set<String> ancestors) {
+    private static String mark(DependencyKind kind) {
+        return kind == DependencyKind.COMPILE ? "" : " [" + kind.label() + "]";
+    }
+
+    private void branch(Resolution res, String path, String indent, boolean last, String mark, Set<String> ancestors) {
         ResolvedPackage p = res.find(path).orElseThrow();
         out.println(indent + (last ? "└── " : "├── ") + path + " " + p.version() + " (" + p.commit().substring(0, 7) + ")"
-                + (dev ? " [dev]" : "") + (ancestors.contains(path) ? " (cycle)" : ""));
+                + mark + (ancestors.contains(path) ? " (cycle)" : ""));
         if (!ancestors.add(path)) {
             return;
         }
         List<String> children = p.dependencies();
+        Map<String, DependencyKind> kinds = res.edges(p);
         for (int i = 0; i < children.size(); i++) {
-            branch(res, children.get(i), indent + (last ? "    " : "│   "), i == children.size() - 1, false, new HashSet<>(ancestors));
+            branch(res, children.get(i), indent + (last ? "    " : "│   "), i == children.size() - 1,
+                    mark(kinds.getOrDefault(children.get(i), DependencyKind.COMPILE)), new HashSet<>(ancestors));
         }
     }
 

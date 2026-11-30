@@ -11,13 +11,22 @@ import br.com.febasi.ingot.version.Requirement;
  * @param git an explicit URL, or {@code null} for the default {@code https://<repository>.git}
  * @param subdir the subdirectory of the repository that holds the package, or empty for the
  *     repository root
+ * @param kind how it reaches the class paths (ADR-0017); {@link DependencyKind#COMPILE} unless
+ *     the manifest says otherwise
  */
-public record GitDependency(String path, Requirement requirement, String git, String subdir) implements Dependency {
+public record GitDependency(String path, Requirement requirement, String git, String subdir, DependencyKind kind)
+        implements Dependency {
     public GitDependency {
         subdir = subdir == null ? "" : subdir;
+        kind = kind == null ? DependencyKind.COMPILE : kind;
     }
 
-    /** A package at the root of its repository. */
+    /** A {@link DependencyKind#COMPILE} dependency. */
+    public GitDependency(String path, Requirement requirement, String git, String subdir) {
+        this(path, requirement, git, subdir, DependencyKind.COMPILE);
+    }
+
+    /** A {@link DependencyKind#COMPILE} dependency on a package at the root of its repository. */
     public GitDependency(String path, Requirement requirement, String git) {
         this(path, requirement, git, "");
     }

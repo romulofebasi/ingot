@@ -23,7 +23,13 @@
     },
     "dev-dependencies": {
       "$ref": "#/$defs/dependencies",
-      "description": "Dependencies used to compile and run the package's own tests. They are not inherited by consumers. Keys and values follow the same rules as `[dependencies]`.",
+      "description": "Dependencies used to compile and run the package's own tests. They are not inherited by consumers. Keys and values follow the same rules as `[dependencies]`, without `kind` and `optional`.",
+      "additionalProperties": {
+        "properties": {
+          "kind": false,
+          "optional": false
+        }
+      },
       "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#dependencies-and-dev-dependencies" } }
     },
     "workspace": { "$ref": "#/$defs/workspace" }
@@ -156,7 +162,7 @@
       "examples": ["1.4.0", "1.5.0-rc.1"]
     },
     "gitRequirement": {
-      "description": "A git package requirement: a minimum version string, or an inline table with exactly one of `version`, `tag` or `rev`, and optionally `git` and `path`.",
+      "description": "A git package requirement: a minimum version string, or an inline table with exactly one of `version`, `tag` or `rev`, and optionally `git`, `path`, `kind` and `optional`.",
       "oneOf": [
         { "$ref": "#/$defs/semver" },
         {
@@ -188,8 +194,12 @@
               "type": "string",
               "pattern": "\\S",
               "examples": ["git@github.com:acme/money-java.git"]
-            }
+            },
+            "kind": { "$ref": "#/$defs/kind" },
+            "optional": { "$ref": "#/$defs/optional" }
           },
+          "if": { "required": ["kind"], "properties": { "kind": { "not": { "const": "compile" } } } },
+          "then": { "properties": { "optional": { "const": false } } },
           "oneOf": [
             { "required": ["version"] },
             { "required": ["tag"] },
@@ -199,11 +209,26 @@
             { "version": "1.4.0" },
             { "tag": "v1.4.0" },
             { "version": "1.4.0", "git": "git@github.com:acme/money-java.git" },
-            { "version": "1.2.0", "path": "lib" }
+            { "version": "1.2.0", "path": "lib" },
+            { "version": "4.0.0", "kind": "compile-only" },
+            { "version": "2.0.0", "optional": true }
           ]
 
         }
       ]
+    },
+    "kind": {
+      "description": "How the dependency reaches class paths (ADR-0017). `compile` (default): the package compiles and runs with it, and so do its consumers. `compile-only`: the package compiles against it, the runtime provides it, and consumers never inherit it (Maven `provided`, Gradle `compileOnly`). `runtime-only`: the package and its consumers run with it but never compile against it (Maven `runtime`, Gradle `runtimeOnly`). Every kind is resolved and locked; kinds never change selected versions. Not accepted in `[dev-dependencies]`.",
+      "type": "string",
+      "enum": ["compile", "compile-only", "runtime-only"],
+      "default": "compile",
+      "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#dependency-kinds" } }
+    },
+    "optional": {
+      "description": "`true`: the package compiles and runs with it, but consumers do not inherit it and declare it themselves to use the integration (Maven `<optional>`). Only for `compile` dependencies; not accepted in `[dev-dependencies]`.",
+      "type": "boolean",
+      "default": false,
+      "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#dependency-kinds" } }
     },
     "mavenVersion": {
       "description": "The version handed to Gradle or Maven as written, so a range or a BOM-managed version follows the host tool's rules.",
@@ -212,7 +237,7 @@
       "examples": ["2.0.16", "[2.0,3.0)"]
     },
     "mavenRequirement": {
-      "description": "A published artifact: a version string, or an inline table with `version`.",
+      "description": "A published artifact: a version string, or an inline table with `version` and optionally `kind` and `optional`.",
       "oneOf": [
         { "$ref": "#/$defs/mavenVersion" },
         {
@@ -220,9 +245,13 @@
           "required": ["version"],
           "additionalProperties": false,
           "properties": {
-            "version": { "$ref": "#/$defs/mavenVersion" }
+            "version": { "$ref": "#/$defs/mavenVersion" },
+            "kind": { "$ref": "#/$defs/kind" },
+            "optional": { "$ref": "#/$defs/optional" }
           },
-          "examples": [{ "version": "5.11.4" }]
+          "if": { "required": ["kind"], "properties": { "kind": { "not": { "const": "compile" } } } },
+          "then": { "properties": { "optional": { "const": false } } },
+          "examples": [{ "version": "5.11.4" }, { "version": "6.1.0", "kind": "compile-only" }, { "version": "2.0.16", "kind": "runtime-only" }]
         }
       ]
     }

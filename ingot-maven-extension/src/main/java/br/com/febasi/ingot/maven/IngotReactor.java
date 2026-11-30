@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.maven;
 
+import br.com.febasi.ingot.manifest.DependencyKind;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -26,13 +27,26 @@ public class IngotReactor {
      * @param dependencies package paths this version requires, sorted
      * @param maven Maven coordinates with version ({@code group:artifact:version}), passed through
      * @param provides Maven coordinates ({@code group:artifact}) this package replaces
+     * @param kinds the kind of each entry of {@code dependencies} and {@code maven} (ADR-0017);
+     *     an entry that is absent is {@code compile}
      */
     record Package(String path, String name, String version, String commit, Path directory, String java,
-            List<String> dependencies, List<String> maven, List<String> provides) {
+            List<String> dependencies, List<String> maven, List<String> provides, Map<String, DependencyKind> kinds) {
         Package {
             dependencies = List.copyOf(dependencies);
             maven = List.copyOf(maven);
             provides = List.copyOf(provides);
+            kinds = Map.copyOf(kinds);
+        }
+
+        Package(String path, String name, String version, String commit, Path directory, String java,
+                List<String> dependencies, List<String> maven, List<String> provides) {
+            this(path, name, version, commit, directory, java, dependencies, maven, provides, Map.of());
+        }
+
+        /** The kind of an entry of {@code dependencies} or {@code maven}. */
+        DependencyKind kindOf(String target) {
+            return kinds.getOrDefault(target, DependencyKind.COMPILE);
         }
 
         /** {@code group:artifact} of the module that stands for this package. */

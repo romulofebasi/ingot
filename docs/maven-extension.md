@@ -92,7 +92,8 @@ version of the coordinate with a relocation POM to the selected one.
 ### Maven dependencies of packages
 
 A package's `maven:` dependencies are written into its module POM unchanged, in the
-`compile` scope, so its consumers get them transitively. Maven resolves them with its own
+`compile` scope unless their [kind](#dependency-kinds) says otherwise, so its consumers get
+them transitively. Maven resolves them with its own
 repositories, mirrors and version rules. A package module uses the repositories of the
 top-level project of the build, which include those of `settings.xml`, so declare
 repositories where you already do.
@@ -100,6 +101,29 @@ repositories where you already do.
 The `maven:` entries of the root `ingot.toml` are recorded in the lock and the model but are
 not added to any POM: the root is your own build, so declare its Maven dependencies in
 `pom.xml` as usual.
+
+### Dependency kinds
+
+The [kinds](manifest.md#dependency-kinds) a package gives its dependencies, package paths and
+`maven:` coordinates alike, become scopes in its module POM
+([ADR-0017](adr/0017-dependency-kinds.md)):
+
+| Kind in the package's `ingot.toml` | Module POM |
+| :-- | :-- |
+| `compile` (default) | no `<scope>` (Maven's `compile`) |
+| `compile-only` | `<scope>provided</scope>` |
+| `runtime-only` | `<scope>runtime</scope>` |
+| `optional = true` | no `<scope>`, `<optional>true</optional>` |
+
+The package's module compiles against its compile-only and optional dependencies, which are
+modules of the reactor or artifacts from your repositories like any other, and Maven applies
+its own rules to its consumers: `provided` and optional dependencies are not inherited, and
+`runtime` ones are on a consumer's runtime class path only. To use an optional integration,
+declare the same dependency in your POM. Where Maven's nearest-wins mediation meets one
+artifact through two paths, its scope comes from the nearer one, as for any POM.
+
+The kinds of the root `ingot.toml` change nothing in your POMs: you choose the scope of each
+dependency, as before.
 
 ### Forks: `provides`
 

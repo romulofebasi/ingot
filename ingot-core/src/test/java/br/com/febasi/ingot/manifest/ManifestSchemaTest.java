@@ -68,6 +68,23 @@ class ManifestSchemaTest {
                         [dev-dependencies]
                         "github.com/acme/test-kit" = "2.0.0"
                         """.formatted(COMMIT_64)),
+                Arguments.of("dependency kinds", """
+                        [package]
+                        name = "web-lib"
+
+                        [dependencies]
+                        "github.com/acme/api" = { version = "4.0.0", kind = "compile-only" }
+                        "github.com/acme/binding" = { version = "1.0.0", kind = "runtime-only" }
+                        "github.com/acme/plugin" = { tag = "v2.0.0", optional = true }
+                        "github.com/acme/plain" = { version = "1.0.0", kind = "compile", optional = false }
+                        "github.com/acme/mono/lib" = { version = "1.0.0", path = "lib", kind = "compile-only" }
+                        "maven:jakarta.servlet:jakarta.servlet-api" = { version = "6.1.0", kind = "compile-only" }
+                        "maven:org.slf4j:slf4j-simple" = { version = "2.0.16", kind = "runtime-only", optional = false }
+                        "maven:com.acme:integration" = { version = "1.0", kind = "compile", optional = true }
+
+                        [dev-dependencies]
+                        "maven:org.junit.jupiter:junit-jupiter" = { version = "5.11.4" }
+                        """),
                 Arguments.of("a workspace root with subdirectory packages", """
                         [package]
                         name = "mono"
@@ -139,6 +156,13 @@ class ManifestSchemaTest {
             workspace key     | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = ["l"]\\nexclude = ["x"] | /workspace/exclude
             member dot dot    | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = ["../x"] | /workspace/members/0
             no members        | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = []  | /workspace/members
+            unknown kind      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { version = "1.0.0", kind = "provided" } | /dependencies/github.com~1a~1b/kind
+            maven kind        | [package]\\nname = "x"\\n[dependencies]\\n"maven:a:b" = { version = "1", kind = "test" } | /dependencies/maven:a:b/kind
+            optional string   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { version = "1.0.0", optional = "yes" } | /dependencies/github.com~1a~1b/optional
+            optional only     | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { version = "1.0.0", kind = "compile-only", optional = true } | /dependencies/github.com~1a~1b/optional
+            optional runtime  | [package]\\nname = "x"\\n[dependencies]\\n"maven:a:b" = { version = "1", kind = "runtime-only", optional = true } | /dependencies/maven:a:b/optional
+            kind in dev       | [package]\\nname = "x"\\n[dev-dependencies]\\n"maven:a:b" = { version = "1", kind = "runtime-only" } | /dev-dependencies/maven:a:b/kind
+            optional in dev   | [package]\\nname = "x"\\n[dev-dependencies]\\n"github.com/a/b" = { version = "1.0.0", optional = false } | /dev-dependencies/github.com~1a~1b/optional
 
             """)
     void manifestsTheParserRejectsFailAtTheOffendingValue(String name, String input, String pointer) {

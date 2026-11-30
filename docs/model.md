@@ -40,8 +40,11 @@ from the lock when the locked commit matches. `ingot resolve --json` prints the 
       "hash": "sha256:41d7...9b3c",
       "source": "https://github.com/acme/money-java.git",
       "directory": "/Users/me/.ingot/src/github.com/acme/money-java@1.4.2-a91f3c0b2d4e",
-      "dependencies": ["github.com/acme/decimal-java"],
-      "maven": [],
+      "dependencies": ["github.com/acme/decimal-java", "github.com/acme/servlet-api"],
+      "dependencyKinds": { "github.com/acme/servlet-api": { "kind": "compile-only" } },
+      "maven": [
+        { "coordinate": "org.slf4j:slf4j-simple", "version": "2.0.16", "scope": "main", "providedBy": null, "kind": "runtime-only" }
+      ],
       "provides": ["maven:com.acme:money"]
     }
   ]
@@ -65,6 +68,15 @@ from the lock when the locked commit matches. `ingot resolve --json` prints the 
   package instead, so the fork and the published artifact never share a class path. The
   core guarantees at most one provider per coordinate. Added in 0.3.0: a document from an
   earlier version has no `providedBy`, which means `null`.
+- `dependencyKinds` (on `root`, every package and every member) maps a path of `dependencies`
+  to its [kind](manifest.md#dependency-kinds) when it is not a plain compile dependency:
+  `{ "kind": "compile-only" }`, `{ "kind": "runtime-only" }` or `{ "optional": true }`. A path
+  that is absent is compile, and the field is absent when every dependency is compile.
+  `maven[]` entries carry the same `kind` and `optional` fields, under the same rule. Both
+  describe edges as the manifests declare them; the build list does not depend on them, and a
+  consumer computes class paths from them as [ADR-0017](adr/0017-dependency-kinds.md) rule 7
+  says (in Java, `br.com.febasi.ingot.resolve.Classpaths`). A consumer that ignores them
+  treats every edge as compile, as before. Added in 0.7.0.
 - `packages[].subdir` is the repository subdirectory that holds the package, for a package in
   a subdirectory ([manifest](manifest.md#packages-in-subdirectories)); its `directory` holds
   that subdirectory only and its `tag` has the prefix (`lib/v1.2.0`). Absent for a package at

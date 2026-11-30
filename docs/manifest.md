@@ -67,6 +67,7 @@ A path is a host followed by at least two segments: `github.com/acme/money-java`
 | `{ rev = "a91f3c0e..." }` | A full 40 or 64 character commit, reachable from a branch or tag of that repository; a commit that only a fork holds is refused, even when the host serves it through this URL. Only allowed in the root manifest, for validating an unreleased change; replace it with a version before release. |
 | `{ version = "1.4.0", git = "git@github.com:acme/money-java.git" }` | Override the URL. Any key also accepts `git`. |
 | `{ version = "1.2.0", path = "lib" }` | The package in the subdirectory `lib` of the repository. The key ends with `/lib`. Any form also accepts `path`. See [packages in subdirectories](#packages-in-subdirectories). |
+| `{ version = "4.0.0", kind = "compile-only" }`, `{ version = "2.0.0", optional = true }` | How the dependency reaches class paths and consumers. Any form also accepts `kind` and `optional`. See [dependency kinds](#dependency-kinds). |
 
 Versions are written without the `v`; tags are `vMAJOR.MINOR.PATCH` with an optional
 pre-release (`v1.5.0-rc.1`). A pre-release is only selected when a manifest asks for it
@@ -121,7 +122,56 @@ $ git push origin lib/v1.2.0
 `"maven:group:artifact" = "version"` declares a published artifact. Ingot records it in
 the model and hands it to Gradle or Maven, which resolve it with their usual
 repositories. The version is passed as written, so a range or a BOM-managed version
-follows the host tool's rules.
+follows the host tool's rules. `{ version = "...", kind = "...", optional = ... }` is the same
+with a [kind](#dependency-kinds).
+
+### Dependency kinds
+
+By default a dependency is compiled against, run with, and inherited by consumers for both.
+`kind` and `optional` say otherwise, for package paths and Maven coordinates alike
+([ADR-0017](adr/0017-dependency-kinds.md)):
+
+```toml
+[package]
+name = "web-lib"
+
+[dependencies]
+"github.com/acme/money-java"                = "1.4.0"
+"github.com/acme/servlet-api"               = { version = "4.0.0", kind = "compile-only" }
+"github.com/acme/log-binding"               = { version = "1.0.0", kind = "runtime-only" }
+"github.com/acme/metrics-adapter"           = { version = "2.0.0", optional = true }
+"maven:jakarta.servlet:jakarta.servlet-api" = { version = "6.1.0", kind = "compile-only" }
+"maven:org.slf4j:slf4j-simple"              = { version = "2.0.16", kind = "runtime-only" }
+```
+
+| Spelling | The package compiles against it | The package runs with it | Consumers compile against it | Consumers run with it | Use it for |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| `kind = "compile"` (the default) | yes | yes | yes | yes | Everything else |
+| `kind = "compile-only"` | yes | no; its tests do | no | no | An API the runtime provides: a servlet container, an application server |
+| `kind = "runtime-only"` | no | yes | no | yes | A logging binding, a JDBC driver |
+| `optional = true` | yes | yes | no | no | An integration consumers enable by declaring the same dependency themselves |
+
+- `optional = true` applies to `compile` dependencies only. A compile-only dependency is never
+  inherited already, and an optional runtime-only one would reach no class path of a
+  consumer.
+- `[dev-dependencies]` accept neither key: they are never inherited, and they are on the test
+  compile and test runtime class paths.
+- **Every kind is resolved and locked.** The kind decides which class paths a package is on,
+  never which version is selected: a package is compiled in the build that consumes it, so
+  what it compiles against is part of that build. A compile-only requirement on
+  `servlet-api 4.1.0` raises a consumer's own `4.0.0` requirement to `4.1.0`, the version the
+  package was compiled against. `ingot.lock` records no kind, and changing a kind does not
+  make the lock out of date.
+- **A class path is a union.** A package reached through any edge that qualifies is on it: a
+  consumer whose dependency needs a package at run time runs with it, whatever kind the
+  consumer gave it.
+- In the Gradle and Maven bridges, the root manifest's kinds do not change your own build:
+  declare its dependencies in `build.gradle.kts` or `pom.xml` with the configurations or
+  scopes you want. They apply when the root is consumed as a package. The kinds of packages
+  become Gradle configurations and variants ([Gradle plugin](gradle-plugin.md#dependency-kinds))
+  and Maven scopes ([Maven extension](maven-extension.md#dependency-kinds)).
+- Ingot 0.6 and earlier reject `kind` and `optional`; a package that uses them needs consumers
+  on Ingot 0.7 or newer.
 
 ### Forks and `provides`
 
@@ -135,6 +185,11 @@ Resolution fails with an error that names the packages involved when two package
 build list provide the same coordinate, or when a package provides a coordinate that its
 own `[dependencies]` also require. `provides` of the root manifest has no effect on the
 root's own build; it applies when the package is consumed by another project.
+
+A `maven:` dependency on a provided coordinate keeps its [kind](#dependency-kinds): it is an
+edge to the providing package with that kind. When the same manifest also requires that
+package by its path, the two kinds must be equal, or one must be `compile`, which wins;
+otherwise resolution fails and names both.
 
 ## `[workspace]`
 

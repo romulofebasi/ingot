@@ -141,6 +141,27 @@ class MainTest {
     }
 
     @Test
+    void treeMarksEveryEdgeThatIsNotCompile() throws Exception {
+        money.manifest(GitFixture.packageManifest("money",
+                "\"example.com/acme/decimal\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\", kind = \"compile-only\" }"));
+        money.commit("compile-only decimal");
+        money.tag("v1.5.0");
+        Files.writeString(app.resolve("ingot.toml"), """
+                [package]
+                name = "billing"
+
+                [dependencies]
+                "example.com/acme/money" = { version = "1.5.0", git = "%s", optional = true }
+                """.formatted(money.url()));
+
+        Run r = run(app, "tree");
+        assertEquals(0, r.code(), r.err());
+        assertEquals("billing\n"
+                + "└── example.com/acme/money 1.5.0 (" + shortCommit(money, "v1.5.0") + ") [optional]\n"
+                + "    └── example.com/acme/decimal 0.9.1 (" + shortCommit(decimal, "v0.9.1") + ") [compile-only]\n", r.out());
+    }
+
+    @Test
     void resolvePrintsTheBuildListAndMavenPassthrough() {
         Run r = run(app, "resolve");
         assertEquals(0, r.code(), r.err());

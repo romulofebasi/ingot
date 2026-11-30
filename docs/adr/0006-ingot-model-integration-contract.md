@@ -19,6 +19,8 @@ Ingot will be consumed by a CLI, a Gradle plugin, a Maven extension, editor tool
 3. Within `/1` fields are only added. A breaking change publishes `/2` alongside `/1` for at least one minor release.
 4. IDE integration is ordered by cost: bridges, schema, generated project files, LSP, then a native plugin.
 
+Amended 2026-11-30 (ING-42): the model describes the kind of each edge (`dependencyKinds`, and `kind` and `optional` on `maven[]` entries), written only when it is not a plain compile dependency, so earlier documents keep their meaning ([ADR-0017](./0017-dependency-kinds.md)). The class paths those kinds give are computed once in the core (`Classpaths`); integrations map kinds to their own scopes and never re-resolve.
+
 ## Consequences
 
 ### Positive

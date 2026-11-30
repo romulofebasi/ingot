@@ -2,6 +2,7 @@ package br.com.febasi.ingot.maven;
 
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.Workspace;
+import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.resolve.Resolution;
@@ -94,9 +95,13 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
                 Materialized m = r.sources().get(p.path());
                 List<String> maven = p.manifest().mavenDependencies().stream()
                         .map(d -> d.coordinate() + ":" + d.version()).toList();
+                // ADR-0017: the kind of each edge, as the package's manifest declares it.
+                Map<String, DependencyKind> kinds = new HashMap<>();
+                p.manifest().gitDependencies().forEach(d -> kinds.put(d.path(), d.kind()));
+                p.manifest().mavenDependencies().forEach(d -> kinds.put(d.coordinate() + ":" + d.version(), d.kind()));
                 packages.add(new IngotReactor.Package(p.path(), p.manifest().pkg().name(), p.version(), p.commit(),
                         m.directory().toAbsolutePath().normalize(), p.manifest().pkg().java(), p.dependencies(), maven,
-                        p.manifest().pkg().provides()));
+                        p.manifest().pkg().provides(), kinds));
             }
             providesNoPackageCoordinate(r.resolution());
             List<IngotReactor.Member> members = workspace.members().stream()

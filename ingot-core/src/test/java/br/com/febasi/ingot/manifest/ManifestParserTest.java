@@ -93,6 +93,28 @@ class ManifestParserTest {
     }
 
     @Test
+    void readsDependencyKindsForPackagesAndMavenArtifacts() {
+        Manifest m = ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST + """
+                [dependencies]
+                "github.com/acme/api" = { version = "4.0.0", kind = "compile-only" }
+                "github.com/acme/binding" = { version = "1.0.0", kind = "runtime-only" }
+                "github.com/acme/plugin" = { version = "2.0.0", optional = true }
+                "github.com/acme/plain" = { version = "1.0.0", kind = "compile", optional = false }
+                "github.com/acme/short" = "1.0.0"
+                "maven:jakarta.servlet:jakarta.servlet-api" = { version = "6.1.0", kind = "compile-only" }
+                "maven:org.slf4j:slf4j-simple" = { version = "2.0.16", kind = "runtime-only" }
+                "maven:com.acme:integration" = { version = "1.0", optional = true }
+                "maven:com.acme:plain" = "1.0"
+                """);
+        assertEquals(List.of(DependencyKind.COMPILE_ONLY, DependencyKind.RUNTIME_ONLY, DependencyKind.OPTIONAL,
+                DependencyKind.COMPILE, DependencyKind.COMPILE), m.gitDependencies().stream().map(GitDependency::kind).toList());
+        assertEquals(List.of(DependencyKind.COMPILE_ONLY, DependencyKind.RUNTIME_ONLY, DependencyKind.OPTIONAL,
+                DependencyKind.COMPILE), m.mavenDependencies().stream().map(MavenDependency::kind).toList());
+        assertEquals(new GitDependency("github.com/acme/short", new Requirement.Minimum(Version.parse("1.0.0")), null),
+                m.gitDependencies().get(4), "a dependency without kind is compile, as before kinds existed");
+    }
+
+    @Test
     void defaultsJavaAndOptionalFields() {
 
         Manifest m = ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST);
@@ -116,7 +138,7 @@ class ManifestParserTest {
             maven no prefix   | [package]\\nname = "x"\\n[dependencies]\\n"org.slf4j:slf4j-api" = "2.0.0" | ingot.toml:4:1: "org.slf4j:slf4j-api": a package path needs a host and at least two segments, for example github.com/acme/money-java (Maven coordinates start with "maven:")
             two forms         | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { version = "1.0.0", tag = "v1.0.0" } | ingot.toml:4:20: "github.com/a/b" needs exactly one of version, tag or rev
             short rev         | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { rev = "a91f3c0" } | ingot.toml:4:28: rev must be a full lowercase commit id (40 or 64 hex digits)
-            unknown dep key   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { branch = "main" } | ingot.toml:4:22: unknown key "branch" for "github.com/a/b" (expected one of git, path, rev, tag, version)
+            unknown dep key   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { branch = "main" } | ingot.toml:4:22: unknown key "branch" for "github.com/a/b" (expected one of git, kind, optional, path, rev, tag, version)
             path dot dot      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/lib" = { version = "1.0.0", path = "../lib" } | ingot.toml:4:52: path: invalid segment ".." in subdirectory "../lib": use letters, digits, '.', '_' and '-', and no '.' or '..' segments
             path inner dots   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/lib" = { version = "1.0.0", path = "x/../lib" } | ingot.toml:4:52: path: invalid segment ".." in subdirectory "x/../lib": use letters, digits, '.', '_' and '-', and no '.' or '..' segments
             path absolute     | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/lib" = { version = "1.0.0", path = "/lib" } | ingot.toml:4:52: path: a subdirectory is relative to the repository root and separated by '/'
@@ -131,6 +153,13 @@ class ManifestParserTest {
             member twice      | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = ["lib", "lib"] | ingot.toml:5:11: member "lib" is listed twice
             member nested     | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = ["lib", "lib/core"] | ingot.toml:5:11: member "lib/core" and member "lib" are nested; a member cannot contain another
             bad provides      | [package]\\nname = "x"\\nprovides = ["com.acme:x"] | ingot.toml:3:12: provides entries must look like "maven:group:artifact", found com.acme:x
+            unknown kind      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { version = "1.0.0", kind = "provided" } | ingot.toml:4:48: kind must be "compile", "compile-only" or "runtime-only" (for Maven's provided scope write "compile-only")
+            kind not string   | [package]\\nname = "x"\\n[dependencies]\\n"maven:a:b" = { version = "1", kind = true } | ingot.toml:4:39: kind must be a string
+            optional string   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { version = "1.0.0", optional = "yes" } | ingot.toml:4:52: optional must be true or false
+            optional only     | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { version = "1.0.0", kind = "compile-only", optional = true } | ingot.toml:4:75: optional = true applies to compile dependencies; a compile-only dependency is never inherited by consumers already
+            optional runtime  | [package]\\nname = "x"\\n[dependencies]\\n"maven:a:b" = { version = "1", kind = "runtime-only", optional = true } | ingot.toml:4:66: optional = true applies to compile dependencies; an optional runtime-only dependency would reach no class path of a consumer, so declare it as runtime-only in the project that runs it
+            kind in dev       | [package]\\nname = "x"\\n[dev-dependencies]\\n"maven:a:b" = { version = "1", kind = "runtime-only" } | ingot.toml:4:39: kind and optional are not accepted in [dev-dependencies]: they are never inherited, and they are on the test compile and test runtime class paths
+            optional in dev   | [package]\\nname = "x"\\n[dev-dependencies]\\n"github.com/a/b" = { version = "1.0.0", optional = false } | ingot.toml:4:52: kind and optional are not accepted in [dev-dependencies]: they are never inherited, and they are on the test compile and test runtime class paths
             """)
     void rejectsInvalidManifestsWithPositions(String name, String input, String message) {
         TomlException e = assertThrows(TomlException.class, () -> ManifestParser.parse("ingot.toml", input.replace("\\n", "\n")));

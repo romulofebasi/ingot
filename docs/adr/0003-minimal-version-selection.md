@@ -20,6 +20,8 @@ The JVM class path holds one version of each class. Maven picks the nearest decl
 4. Two majors of one package in the graph is an error that shows a requirement path to each.
 5. Pre-releases are selected only when a manifest requires one explicitly.
 
+Amended 2026-11-30 (ING-42): rule 2 traverses every dependency of a reached manifest whatever its kind (`compile-only`, `runtime-only`, `optional`), and every such requirement takes part in selection, because each package of the build list is compiled in the build that consumes it. Kinds only decide which class paths a selected package is on ([ADR-0017](./0017-dependency-kinds.md)).
+
 ## Consequences
 
 ### Positive

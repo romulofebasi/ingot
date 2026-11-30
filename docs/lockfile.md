@@ -107,9 +107,9 @@ call**: no `ls-remote`, no `fetch`, no `clone`.
    requirement, URL and, when there is one, subdirectory, sorted; in a workspace, of every
    member's manifest too, except requirements on members), and the `[[package]]` entries of the file as Ingot
 
-   renders them. Maven dependencies, comments, ordering and `[package]` fields are not
-   inputs of git resolution, so they do not count; the model reads them from
-   `ingot.toml` directly.
+   renders them. Maven dependencies, [dependency kinds](manifest.md#dependency-kinds),
+   comments, ordering and `[package]` fields are not inputs of git resolution, so they do
+   not count; the model reads them from `ingot.toml` directly.
 2. The cache (`$INGOT_HOME/git`) holds every locked commit.
 
 Dependency manifests need no digest of their own: each is read at its locked commit,

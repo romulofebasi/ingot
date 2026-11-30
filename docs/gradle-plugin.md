@@ -118,9 +118,10 @@ whichever mode it is in. It is what makes the two modes interchangeable per pack
 
 ### Maven dependencies of packages
 
-A package's `maven:` dependencies reach its consumers transitively: in binary mode they are
-listed in the POM and Gradle module metadata of the compiled package, in source mode they
-are added to its project unchanged, as `api` dependencies. Either way Gradle resolves them
+A package's `maven:` dependencies reach its consumers transitively, as their
+[kind](#dependency-kinds) allows: in binary mode they are listed in the POM and Gradle module
+metadata of the compiled package, in source mode they are added to its project unchanged, as
+`api` dependencies (or the configuration of their kind). Either way Gradle resolves them
 with its own repositories, mirrors and version conflict rules; Ingot never downloads a Maven
 artifact. A synthesized project has no build script, so declare the repositories once in
 `settings.gradle.kts`, where every project of the build uses them:
@@ -136,6 +137,29 @@ dependencyResolutionManagement {
 The `maven:` entries of the root `ingot.toml` are recorded in the lock and the model but
 are not added to any project: the root is your own build, so declare its Maven
 dependencies in `build.gradle.kts` as usual.
+
+### Dependency kinds
+
+The [kinds](manifest.md#dependency-kinds) a package gives its dependencies become Gradle's own
+configurations and variants ([ADR-0017](adr/0017-dependency-kinds.md)), for package paths and
+`maven:` coordinates alike:
+
+| Kind in the package's `ingot.toml` | Source mode: configuration of its project | Binary mode: variants of its module metadata | POM scope |
+| :-- | :-- | :-- | :-- |
+| `compile` (default) | `api` | `apiElements` and `runtimeElements` | `compile` |
+| `compile-only` | `compileOnly` | neither | `provided` |
+| `runtime-only` | `runtimeOnly` | `runtimeElements` | `runtime` |
+| `optional = true` | `compileOnly` | neither | `compile`, `<optional>true</optional>` |
+
+So a consumer's `compileClasspath` holds what a package exports to compiles, its
+`runtimeClasspath` adds the runtime-only dependencies, and neither holds a compile-only or
+optional dependency of a package, in both modes. The package itself still compiles against
+them: every kind is resolved and locked, and in binary mode they are on its compile class
+path. To use an optional integration, declare the same dependency in your build, with
+`ingot("<path>")` or its Maven coordinate.
+
+The kinds of the root `ingot.toml` change nothing in your build: you choose the configuration
+of each dependency in `build.gradle.kts`, as before.
 
 ### Forks: `provides`
 
@@ -228,8 +252,9 @@ IDE sync therefore sees jars at its first import. A build whose outputs are all 
 checks one directory per package; the configuration cache is reused as before, and a pruned
 output is compiled again by the next build without invalidating it.
 
-**What is compiled.** The package's `src/main/java` against the jars of the packages it
-requires, transitively, with `javac --release <java> -g -proc:none -encoding UTF-8`, where
+**What is compiled.** The package's `src/main/java` against the jars of its compile class
+path: the packages it requires except runtime-only ones, and what they export to compiles,
+transitively ([ADR-0017](adr/0017-dependency-kinds.md)), with `javac --release <java> -g -proc:none -encoding UTF-8`, where
 `<java>` is the package's `java` key (default 25), as in source mode. Annotation processors
 do not run, as in source mode, where a package's processor path is empty. `src/main/resources`
 goes into the jar. Jars have sorted entries and a fixed time, so the same inputs on the same
@@ -238,7 +263,10 @@ JDK give the same bytes. Tests of a package are not compiled.
 **The key.** An output is identified by the SHA-256 of: the version of Ingot's compile
 recipe; the vendor and version of the JDK that compiles (the daemon's); the options and the
 release; the package's path, version, commit and content hash; the same for every package it
-compiles against, transitively; and the Maven artifacts of that closure. A package compiled
+compiles against, transitively, compile-only and optional dependencies included; the Maven
+artifacts of that closure; and, for each dependency that is not `compile`, its kind and
+selected version, which its metadata states (a runtime-only dependency enters the key only
+this way). A package compiled
 against another version of one of its dependencies, or by another JDK, is another output. So:
 
 - Two projects that select the same versions share every output. A project that selects
@@ -264,9 +292,10 @@ selected in this build, and its `maven:` artifacts as declared. Gradle resolves 
 from your repositories with correct transitive metadata, exactly as in source mode.
 
 **Packages that need Maven artifacts to compile.** Ingot does not resolve Maven artifacts
-(ADR-0009 rule 3), so a package whose closure has a `maven:` dependency that no package
-`provides` cannot be compiled during configuration. The first build that needs it (and every
-package that depends on it) builds it as a source project, and its `ingotCompile` task, which
+(ADR-0009 rule 3), so a package whose compile class path, or that of a package it compiles
+against, has a `maven:` dependency that no package `provides` cannot be compiled during
+configuration. A runtime-only `maven:` dependency does not count: nothing is compiled against
+it. The first build that needs it (and every package that compiles against it) builds it as a source project, and its `ingotCompile` task, which
 runs after `compileJava`, compiles it again with Ingot's recipe against the class path Gradle
 resolved and stores the output. The next build of any project consumes the jar. The key uses
 the declared Maven coordinates, so a package compiled by a project whose platform or
@@ -317,7 +346,9 @@ For a build list with `github.com/acme/money-java` and `github.com/acme/decimal-
 - `javac --release` is the package's `java` key (default 25).
 - Dependencies between packages come from the resolution graph and are `api`
   dependencies, because a package has no api and implementation split: a consumer that
-  depends on `money-java` also compiles against `decimal-java`. A dependency compiled in
+  depends on `money-java` also compiles against `decimal-java`. A compile-only or optional
+  dependency is `compileOnly` and a runtime-only one `runtimeOnly`
+  ([dependency kinds](#dependency-kinds)). A dependency compiled in
   binary mode is a module dependency on its coordinate and selected version. `maven:` dependencies of a
   package are passed to Gradle unchanged, also as `api` (see
   [Maven dependencies of packages](#maven-dependencies-of-packages)).

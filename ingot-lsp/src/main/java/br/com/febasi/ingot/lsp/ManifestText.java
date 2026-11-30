@@ -37,7 +37,7 @@ final class ManifestText {
      * A {@code key = value} line of a dependency table.
      *
      * @param value the string after {@code =}, when the value is a plain string
-     * @param fields the string fields of an inline table ({@code version}, {@code tag}, {@code git}, {@code rev}, {@code path})
+     * @param fields the string fields of an inline table ({@code version}, {@code tag}, {@code git}, {@code rev}, {@code path}, {@code kind})
      */
     record Dependency(int line, String table, String key, int keyStart, int keyEnd, Str value, Map<String, Str> fields) {
         boolean isMaven() {

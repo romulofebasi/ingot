@@ -1,8 +1,10 @@
 package br.com.febasi.ingot.output;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.MavenDependency;
 import br.com.febasi.ingot.manifest.PackageInfo;
+import br.com.febasi.ingot.resolve.Classpaths;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.source.Materialized;
@@ -102,29 +104,31 @@ public final class OutputCache {
         for (ResolvedPackage p : resolution.packages()) {
             byPath.put(p.path(), p);
         }
-        Map<String, List<String>> direct = new LinkedHashMap<>();
-        Map<String, List<String>> maven = new LinkedHashMap<>();
+        // ADR-0017: a package compiles against its compile class path, not every package it
+        // reaches; without kinds that class path is the transitive closure, as before.
+        Classpaths classpaths = new Classpaths(resolution);
+        Map<String, Classpaths.Classpath> compile = new LinkedHashMap<>();
         for (ResolvedPackage p : resolution.packages()) {
-            Set<String> deps = new TreeSet<>(p.dependencies());
-            List<String> artifacts = new ArrayList<>();
-            for (MavenDependency m : p.manifest().mavenDependencies()) {
-                // A Maven artifact a package of the build list provides is that package.
-                resolution.providerOf(m.coordinate()).ifPresentOrElse(deps::add,
-                        () -> artifacts.add(m.coordinate() + ":" + m.version()));
-            }
-            direct.put(p.path(), List.copyOf(deps));
-            maven.put(p.path(), artifacts);
+            compile.put(p.path(), classpaths.compile(p.path()));
         }
         Map<String, Output> out = new LinkedHashMap<>();
         for (ResolvedPackage p : resolution.packages()) {
-            Set<String> closure = new TreeSet<>();
-            closure(p.path(), direct, closure);
+            Set<String> closure = new TreeSet<>(compile.get(p.path()).packages());
             closure.remove(p.path());
-            Set<String> artifacts = new TreeSet<>(maven.get(p.path()));
+            // What the host must resolve to build this output: the artifacts its own compile sees,
+            // and those of every package it compiles against, which are built first.
+            Set<String> artifacts = new TreeSet<>(gav(compile.get(p.path()).maven()));
             List<String> trees = new ArrayList<>(List.of(tree(p)));
             for (String c : closure) {
-                artifacts.addAll(maven.get(c));
+                artifacts.addAll(gav(compile.get(c).maven()));
                 trees.add(tree(byPath.get(c)));
+            }
+            List<String> dependencies = new ArrayList<>();
+            List<String> kinds = new ArrayList<>();
+            classpaths.edges(p.path()).forEach((d, kind) -> dependency(Output.coordinate(d) + ":" + byPath.get(d).version(), kind,
+                    dependencies, kinds));
+            for (MavenDependency m : classpaths.mavenPassedThrough(p.path())) {
+                dependency(m.coordinate() + ":" + m.version(), m.kind(), dependencies, kinds);
             }
             List<String> key = new ArrayList<>();
             key.add(Output.SCHEMA);
@@ -138,27 +142,30 @@ public final class OutputCache {
             for (String a : artifacts) {
                 key.add("maven " + a);
             }
-            List<String> dependencies = new ArrayList<>();
-            for (String d : direct.get(p.path())) {
-                dependencies.add(Output.coordinate(d) + ":" + byPath.get(d).version());
+            // The kinds shape the metadata, and a runtime-only dependency's selected version is in
+            // it although no class file depends on it. Absent without kinds: keys stay as before.
+            for (String k : kinds) {
+                key.add("kind " + k);
             }
-            dependencies.addAll(maven.get(p.path()));
             String coordinate = Output.coordinate(p.path());
             int colon = coordinate.indexOf(':');
             out.put(p.path(), new Output(sha256(String.join("\n", key) + "\n"), p.path(), p.version(), p.commit(),
                     coordinate.substring(0, colon), coordinate.substring(colon + 1), release(p),
                     sources.get(p.path()).directory().toAbsolutePath().normalize(), dependencies, List.copyOf(closure), trees,
-                    List.copyOf(artifacts), compiler));
+                    List.copyOf(artifacts), compiler, kinds));
         }
         return out;
     }
 
-    private static void closure(String path, Map<String, List<String>> direct, Set<String> out) {
-        for (String d : direct.getOrDefault(path, List.of())) {
-            if (out.add(d)) {
-                closure(d, direct, out);
-            }
+    private static void dependency(String gav, DependencyKind kind, List<String> dependencies, List<String> kinds) {
+        dependencies.add(gav);
+        if (kind != DependencyKind.COMPILE) {
+            kinds.add(kind.label() + " " + gav);
         }
+    }
+
+    private static List<String> gav(List<MavenDependency> maven) {
+        return maven.stream().map(m -> m.coordinate() + ":" + m.version()).toList();
     }
 
     private static String tree(ResolvedPackage p) {

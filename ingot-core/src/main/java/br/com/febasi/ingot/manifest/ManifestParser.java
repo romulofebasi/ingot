@@ -24,8 +24,8 @@ public final class ManifestParser {
     private static final Set<String> WORKSPACE_KEYS = Set.of("repository", "members");
     private static final Set<String> PACKAGE_KEYS = Set.of("name", "module", "java", "description", "license", "provides", "transport");
     private static final Set<String> TRANSPORTS = Set.of(PackageInfo.GIT, PackageInfo.VENDOR, PackageInfo.IMPORT);
-    private static final Set<String> GIT_KEYS = Set.of("version", "tag", "rev", "git", "path");
-    private static final Set<String> MAVEN_KEYS = Set.of("version");
+    private static final Set<String> GIT_KEYS = Set.of("version", "tag", "rev", "git", "path", "kind", "optional");
+    private static final Set<String> MAVEN_KEYS = Set.of("version", "kind", "optional");
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
     private static final Pattern MODULE = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
     private static final Pattern JAVA = Pattern.compile("[1-9][0-9]*");
@@ -59,8 +59,8 @@ public final class ManifestParser {
             throw new TomlException(new Position(source, 1, 1), "missing [package] table");
         }
         PackageInfo info = packageInfo(pkg);
-        List<Dependency> deps = dependencies(table(root, "dependencies"));
-        List<Dependency> dev = dependencies(table(root, "dev-dependencies"));
+        List<Dependency> deps = dependencies(table(root, "dependencies"), false);
+        List<Dependency> dev = dependencies(table(root, "dev-dependencies"), true);
         return new Manifest(source, info, deps, dev, workspace(table(root, "workspace")));
     }
 
@@ -180,16 +180,55 @@ public final class ManifestParser {
         throw new TomlException(e.valuePosition(), key + " must be a string");
     }
 
-    private static List<Dependency> dependencies(TomlTable table) {
+    private static List<Dependency> dependencies(TomlTable table, boolean dev) {
         List<Dependency> out = new ArrayList<>();
         if (table == null) {
             return out;
         }
         for (String key : table.keys()) {
             TomlTable.Entry e = table.entry(key);
-            out.add(key.startsWith("maven:") ? maven(key, e) : git(key, e));
+            out.add(key.startsWith("maven:") ? maven(key, e, dev) : git(key, e, dev));
         }
         return out;
+    }
+
+    /**
+     * {@code kind} and {@code optional} of an inline table (ADR-0017): {@code compile} unless
+     * written. {@code optional = true} applies to {@code compile} only, and neither key is
+     * accepted in {@code [dev-dependencies]}, which consumers never inherit.
+     */
+    private static DependencyKind kind(TomlTable t, boolean dev) {
+        if (dev) {
+            for (String k : List.of("kind", "optional")) {
+                if (t.has(k)) {
+                    throw new TomlException(t.entry(k).valuePosition(), "kind and optional are not accepted in [dev-dependencies]:"
+                            + " they are never inherited, and they are on the test compile and test runtime class paths");
+                }
+            }
+            return DependencyKind.COMPILE;
+        }
+        String kind = string(t, "kind");
+        if (kind != null && DependencyKind.of(kind, false).isEmpty()) {
+            throw new TomlException(t.entry("kind").valuePosition(), "kind must be \"compile\", \"compile-only\" or \"runtime-only\""
+                    + (kind.equals("provided") ? " (for Maven's provided scope write \"compile-only\")"
+                    : kind.equals("runtime") ? " (for Maven's runtime scope write \"runtime-only\")" : ""));
+        }
+        boolean optional = false;
+        TomlTable.Entry o = t.entry("optional");
+        if (o != null) {
+            if (!(o.value() instanceof Boolean b)) {
+                throw new TomlException(o.valuePosition(), "optional must be true or false");
+            }
+            optional = b;
+        }
+        DependencyKind base = DependencyKind.of(kind == null ? DependencyKind.COMPILE.key() : kind, false).orElseThrow();
+        if (optional && base != DependencyKind.COMPILE) {
+            throw new TomlException(o.valuePosition(), "optional = true applies to compile dependencies; " + (base == DependencyKind.COMPILE_ONLY
+                    ? "a compile-only dependency is never inherited by consumers already"
+                    : "an optional runtime-only dependency would reach no class path of a consumer, so declare it as runtime-only"
+                    + " in the project that runs it"));
+        }
+        return optional ? DependencyKind.OPTIONAL : base;
     }
 
     /** Returns {@code [group, artifact]} for {@code maven:group:artifact}, or {@code null}. */
@@ -204,12 +243,13 @@ public final class ManifestParser {
         return parts;
     }
 
-    private static MavenDependency maven(String key, TomlTable.Entry e) {
+    private static MavenDependency maven(String key, TomlTable.Entry e, boolean dev) {
         String[] ga = mavenCoordinate(key);
         if (ga == null) {
             throw new TomlException(e.keyPosition(), "\"" + key + "\" is not a Maven coordinate; write \"maven:group:artifact\"");
         }
         String version;
+        DependencyKind kind = DependencyKind.COMPILE;
         if (e.value() instanceof String s) {
             version = s;
         } else if (e.value() instanceof TomlTable t) {
@@ -218,16 +258,17 @@ public final class ManifestParser {
             if (version == null) {
                 throw new TomlException(t.position(), "\"" + key + "\" needs a version");
             }
+            kind = kind(t, dev);
         } else {
             throw new TomlException(e.valuePosition(), "expected a version string or an inline table for \"" + key + "\"");
         }
         if (version.isBlank()) {
             throw new TomlException(e.valuePosition(), "\"" + key + "\" needs a version");
         }
-        return new MavenDependency(ga[0], ga[1], version);
+        return new MavenDependency(ga[0], ga[1], version, kind);
     }
 
-    private static GitDependency git(String key, TomlTable.Entry e) {
+    private static GitDependency git(String key, TomlTable.Entry e, boolean dev) {
         String problem = PackagePath.problem(key);
         if (problem != null) {
             throw new TomlException(e.keyPosition(), "\"" + key + "\": " + problem
@@ -267,7 +308,7 @@ public final class ManifestParser {
         if (git != null && git.isBlank()) {
             throw new TomlException(t.entry("git").valuePosition(), "git must be a URL");
         }
-        return new GitDependency(key, req, git, subdir);
+        return new GitDependency(key, req, git, subdir, kind(t, dev));
     }
 
     /**

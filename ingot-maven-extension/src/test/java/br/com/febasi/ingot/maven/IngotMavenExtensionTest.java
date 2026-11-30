@@ -695,4 +695,158 @@ class IngotMavenExtensionTest {
         assertTrue(Files.isDirectory(app.resolve(".ingot/maven/money/target/classes/com/acme/money")), output);
         assertFalse(Files.exists(home.resolve("git")), "no mirror was created: git was never needed");
     }
+
+    // ING-42 (ADR-0017): dependency kinds become Maven scopes in the synthesized module POMs.
+
+    private static String capital(String s) {
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    private static String simpleClass(String name) {
+        return "package com.acme." + name + "; public final class " + capital(name) + " { public static String hi() { return \"" + name
+                + "\"; } }\n";
+    }
+
+    private GitFixture simplePackage(String name, String java, String... deps) {
+        GitFixture f = GitFixture.create(tmp.resolve(name));
+        f.manifest(GitFixture.packageManifest(name, deps));
+        f.file("src/main/java/com/acme/" + name + "/" + capital(name) + ".java", java);
+        f.commit(name);
+        f.tag("v1.0.0");
+        return f;
+    }
+
+    /** {@code com.acme:<name>:1.0.0} in the file repository: a jar with one class {@code com.acme.<name>.<Name>}, and its POM. */
+    private void publishClass(String name) throws Exception {
+        Path dir = tmp.resolve("maven-repo").resolve("com/acme/" + name + "/1.0.0");
+        Files.createDirectories(dir);
+        Path src = tmp.resolve(name + "-src/com/acme/" + name + "/" + capital(name) + ".java");
+        Files.createDirectories(src.getParent());
+        Files.writeString(src, simpleClass(name));
+        Path classes = tmp.resolve(name + "-classes");
+        assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", classes.toString(), src.toString()));
+        String entry = "com/acme/" + name + "/" + capital(name) + ".class";
+        try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(dir.resolve(name + "-1.0.0.jar")))) {
+            jar.putNextEntry(new JarEntry(entry));
+            jar.write(Files.readAllBytes(classes.resolve(entry)));
+            jar.closeEntry();
+        }
+        Files.writeString(dir.resolve(name + "-1.0.0.pom"), """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                  <modelVersion>4.0.0</modelVersion>
+                  <groupId>com.acme</groupId>
+                  <artifactId>%s</artifactId>
+                  <version>1.0.0</version>
+                </project>
+                """.formatted(name), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * lib requires api (compile-only), binding (runtime-only), plugin (optional), and the Maven
+     * artifacts servlet (compile-only) and logbind (runtime-only); lib's code uses api, plugin
+     * and servlet, so its module compiles only if they are on its compile class path. The
+     * consumer requires lib alone and runs Main, which reports the classes it can load.
+     */
+    private void kindsGraph(String main) throws Exception {
+        publishClass("servlet");
+        publishClass("logbind");
+        GitFixture api = simplePackage("api", simpleClass("api"));
+        GitFixture binding = simplePackage("binding", simpleClass("binding"));
+        GitFixture plugin = simplePackage("plugin", simpleClass("plugin"));
+        GitFixture lib = simplePackage("lib", """
+                package com.acme.lib;
+
+                public final class Lib {
+                    private Lib() {}
+
+                    public static String hi() {
+                        return "lib";
+                    }
+
+                    public static String uses() {
+                        return com.acme.api.Api.hi() + com.acme.plugin.Plugin.hi() + com.acme.servlet.Servlet.hi();
+                    }
+                }
+                """,
+                "\"example.com/acme/api\" = { version = \"1.0.0\", git = \"" + api.url() + "\", kind = \"compile-only\" }",
+                "\"example.com/acme/binding\" = { version = \"1.0.0\", git = \"" + binding.url() + "\", kind = \"runtime-only\" }",
+                "\"example.com/acme/plugin\" = { version = \"1.0.0\", git = \"" + plugin.url() + "\", optional = true }",
+                "\"maven:com.acme:servlet\" = { version = \"1.0.0\", kind = \"compile-only\" }",
+                "\"maven:com.acme:logbind\" = { version = \"1.0.0\", kind = \"runtime-only\" }");
+        manifest("\"example.com/acme/lib\" = { version = \"1.0.0\", git = \"" + lib.url() + "\" }\n");
+        pom(dependency("example.com.acme", "lib", "1.0.0"));
+        write("src/main/java/com/acme/billing/Main.java", main);
+    }
+
+    @Test
+    void kindsBecomeScopesSoTheConsumerRunsOnlyWithWhatLibExports() throws Exception {
+        kindsGraph("""
+                package com.acme.billing;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println("hi from " + com.acme.lib.Lib.hi());
+                        for (String c : new String[] {"com.acme.api.Api", "com.acme.binding.Binding", "com.acme.plugin.Plugin",
+                                "com.acme.servlet.Servlet", "com.acme.logbind.Logbind"}) {
+                            System.out.println(c + " " + present(c));
+                        }
+                    }
+
+                    private static boolean present(String c) {
+                        try {
+                            Class.forName(c);
+                            return true;
+                        } catch (ClassNotFoundException e) {
+                            return false;
+                        }
+                    }
+                }
+                """);
+
+        Run r = maven("package").succeeded();
+
+        assertTrue(r.says("hi from lib"), r.output());
+        assertTrue(r.says("com.acme.api.Api false"), "compile-only: provided scope, not inherited\n" + r.output());
+        assertTrue(r.says("com.acme.servlet.Servlet false"), r.output());
+        assertTrue(r.says("com.acme.plugin.Plugin false"), "optional: not inherited\n" + r.output());
+        assertTrue(r.says("com.acme.binding.Binding true"), "runtime-only: runtime scope, inherited for running\n" + r.output());
+        assertTrue(r.says("com.acme.logbind.Logbind true"), r.output());
+    }
+
+    @Test
+    void aRuntimeOnlyDependencyOfAPackageIsNotOnTheConsumersCompileClassPath() throws Exception {
+        kindsGraph("""
+                package com.acme.billing;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println(com.acme.binding.Binding.hi());
+                    }
+                }
+                """);
+
+        Run r = maven("package").failed();
+
+        assertTrue(r.says("package com.acme.binding does not exist"), r.output());
+        assertTrue(Files.isRegularFile(app.resolve(".ingot/maven/lib/target/lib-1.0.0.jar")),
+                "lib itself compiled against its compile-only and optional dependencies\n" + r.output());
+    }
+
+    @Test
+    void aCompileOnlyOrOptionalDependencyOfAPackageIsNotOnTheConsumersCompileClassPath() throws Exception {
+        kindsGraph("""
+                package com.acme.billing;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println(com.acme.api.Api.hi() + com.acme.plugin.Plugin.hi());
+                    }
+                }
+                """);
+
+        Run r = maven("package").failed();
+
+        assertTrue(r.says("package com.acme.api does not exist"), r.output());
+        assertTrue(r.says("package com.acme.plugin does not exist"), r.output());
+    }
 }

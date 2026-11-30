@@ -86,6 +86,7 @@ febasi-standards ADR-0004 as commands, and update information without slower bui
 - `ING-17` Native image and installer.
 - `ING-34` Maven Central artifacts in standalone mode.
 - `ING-35` Implementation language review against the budgets.
+- `ING-42` Dependency kinds: compile-only, runtime-only and optional.
 
 ### v1.0.0 - Stable contracts and public organization
 
