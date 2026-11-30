@@ -26,6 +26,8 @@ Amended 2026-11-29 (ING-14): the details of decision 1, and the format decision 
 7. A bundle transport is an explicit opt-in in the root manifest (`transport = "vendor"` under `[package]`), so a change of transport shows in the manifest diff. A bundle directory without the opt-in is an error.
 8. `--refresh` never serves a package from a bundle: it reads every locked commit from its host and compares its hash with the lock, and still checks the bundle against the lock.
 
+Amended 2026-11-30 (ING-15): `ingot fetch --import <dir>` runs no git process, verifies the bundle against the checkout's own `ingot.lock` with the rules of decision 5, copies only the listed files into `.ingot/import/`, and verifies the copy before it replaces an earlier import. Builds then use `.ingot/import` as they use a vendored tree; a project has one or the other. Importing needs `transport = "import"` in the root manifest, and builds use `.ingot/import` only with the import record that `ingot fetch --import` writes under `INGOT_HOME`, so a committed `.ingot/import` is never used. Export never reads a bundle: it reads git and compares every tree with its locked hash. Trusted export protects the credential, not the confidentiality of the sources from pull-request code; it is not for public repositories or fork pull requests unless the libraries may be disclosed. The worker exports the lock of the protected branch, so a pull request that changes `ingot.lock` has no bundle until it merges.
+
 ## Consequences
 
 ### Positive
@@ -49,5 +51,6 @@ Amended 2026-11-29 (ING-14): the details of decision 1, and the format decision 
 
 ## References
 
+- [Trusted export](../trusted-export.md), [vendoring](../vendor.md), [bundle format](../bundle.md)
 - Tracking: [ING-14](https://github.com/romulofebasi/ingot/issues/14), [ING-15](https://github.com/romulofebasi/ingot/issues/15)
 - [Architecture](../architecture.md)

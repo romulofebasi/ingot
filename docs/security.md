@@ -60,6 +60,16 @@ request. For private dependencies in CI, follow
 [ADR-0008](adr/0008-private-libraries-vendor-and-export.md): vendor the sources, or let a
 protected worker export a verified bundle to the credentialless job.
 
+With the trusted export, the pull-request job holds no credential (it can still read the
+imported sources, so it is not for public repositories or fork pull requests unless the
+libraries may be disclosed), and
+`ingot fetch --import` checks the bundle against the checkout's `ingot.lock` before anything
+builds from it ([trusted-export.md](trusted-export.md#threat-model)).
+
+On self-hosted runners that run both pull-request and protected-branch jobs, pull-request
+code can write `~/.ingot` (verification records, import records, mirrors) and poison later
+jobs: give each kind of job its own `INGOT_HOME`, or use ephemeral runners.
+
 A vendored tree is in the repository, so a pull request can change it. It is verified
 against `ingot.lock` file by file on every build, and a changed, added or missing file, a
 symbolic link or a record for another lock fails the build

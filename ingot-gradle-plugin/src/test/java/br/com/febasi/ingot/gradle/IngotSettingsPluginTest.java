@@ -575,4 +575,24 @@ class IngotSettingsPluginTest {
         String failed = gradle("compileJava", "-Pingot.locked=true").buildAndFail().getOutput();
         assertTrue(failed.contains(MONEY + "@1.4.0/src/main/java/com/acme/money/Money.java was modified"), failed);
     }
+
+    @Test
+    void anImportedBundleBuildsInLockedModeWithoutTheHostsOrTheCache() throws Exception {
+        Path toml = app.resolve("ingot.toml");
+        Files.writeString(toml, Files.readString(toml).replace("name = \"billing\"\n", "name = \"billing\"\ntransport = \"import\"\n"));
+        Workspace worker = new Workspace(app, new GitSource(home, new GitRunner(), w -> {}));
+        worker.lock(false, true);
+        Path bundle = tmp.resolve("bundle");
+        worker.export(bundle, "ingot test");
+        delete(money.directory());
+        delete(decimal.directory());
+        delete(home);
+        assertEquals(2, new Workspace(app, new GitSource(home, new GitRunner(), w -> {})).importBundle(bundle));
+
+        String output = gradle("run", "-Pingot.locked=true").build().getOutput();
+
+        assertTrue(output.contains("total: 12.50 BRL"), output);
+        assertTrue(Files.isDirectory(app.resolve("build/ingot/money/classes/java/main/com/acme/money")), output);
+        assertFalse(Files.exists(home.resolve("git")), "no mirror was created: git was never needed");
+    }
 }

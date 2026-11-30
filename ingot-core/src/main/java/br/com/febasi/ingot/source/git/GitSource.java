@@ -113,6 +113,11 @@ public final class GitSource implements PackageSource {
     }
 
     @Override
+    public Optional<Path> home() {
+        return Optional.of(home);
+    }
+
+    @Override
     public Optional<PackageSource> offline() {
         return Optional.of(offline ? this : new GitSource(home, git, warnings, true, trustRecords));
     }

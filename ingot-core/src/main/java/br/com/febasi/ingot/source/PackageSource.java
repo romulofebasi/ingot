@@ -57,4 +57,13 @@ public interface PackageSource {
     default Optional<PackageSource> offline() {
         return Optional.empty();
     }
+
+    /**
+     * The Ingot home ({@code INGOT_HOME}) this source caches in, where commands keep state that
+     * belongs to this machine and never to a checkout, such as import records
+     * (docs/trusted-export.md). Empty for a source without one.
+     */
+    default Optional<java.nio.file.Path> home() {
+        return Optional.empty();
+    }
 }

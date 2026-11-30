@@ -39,7 +39,7 @@ setup.
 | `java` | no | Java release the package targets, as `javac --release`. Default `25`. |
 | `description` | no | One sentence. |
 | `license` | no | SPDX expression. |
-| `transport` | no | Where this project may read its locked sources from besides git: `git` (default) or `vendor` ([vendoring](vendor.md)). An explicit opt-in, so switching a project to vendored sources is a visible manifest change. Read from the root manifest only. |
+| `transport` | no | Where this project may read its locked sources from besides git: `git` (default), `vendor` ([vendoring](vendor.md)) or `import` ([trusted export](trusted-export.md)). An explicit opt-in, so switching a project to vendored sources is a visible manifest change. Read from the root manifest only. |
 | `provides` | no | Maven coordinates (`maven:group:artifact`) this package replaces in a consumer's graph. Use it for a fork or for the source of a published artifact. See [Forks and `provides`](#forks-and-provides). |
 
 Unknown keys are errors, so a typo never becomes a silently ignored setting.

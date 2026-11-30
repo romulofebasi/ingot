@@ -191,7 +191,7 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 | `ingot init` | Write an `ingot.toml` for the current directory |
 | `ingot resolve` | Print the build list without writing anything |
 | `ingot lock` | Resolve and write `ingot.lock` |
-| `ingot fetch` | Download and verify the sources of every locked package |
+| `ingot fetch` | Download and verify the sources of every locked package; `--export <dir>` writes them as a bundle, `--import <dir>` checks a bundle against `ingot.lock` and uses it |
 | `ingot vendor` | Copy the locked sources into `vendor/ingot` with a provenance record; `--verify` checks them offline |
 | `ingot tree` | Show the dependency graph with resolved versions and commits |
 | `ingot model` | Emit `ingot.model/1` JSON for bridges and tools |
@@ -246,6 +246,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [Lockfile](docs/lockfile.md): format and verification rules
 - [`ingot.model/1`](docs/model.md): the integration contract
 - [Vendoring](docs/vendor.md): `ingot vendor`, builds without credentials
+- [Trusted export](docs/trusted-export.md): private packages in credentialless pull-request CI, with a GitHub Actions example
 - [Bundles and `ingot.provenance`](docs/bundle.md): the format and its verification
 - [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
 - [Maven core extension](docs/maven-extension.md): setup, coordinates, locked mode, IDE check

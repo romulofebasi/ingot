@@ -1,7 +1,10 @@
 # Bundles and `ingot.provenance`
 
 A **bundle** is a directory of locked package trees with a provenance record at its root.
-`ingot vendor` writes one into `vendor/ingot/` ([vendoring](vendor.md)). Both transports of
+`ingot vendor` writes one into `vendor/ingot/` ([vendoring](vendor.md)); a trusted worker
+writes one with `ingot fetch --export <dir>`, and a credentialless job checks it and copies
+it into `.ingot/import/` with `ingot fetch --import <dir>` ([trusted export](trusted-export.md)).
+Both transports of
 [ADR-0008](adr/0008-private-libraries-vendor-and-export.md) use this one format, so the
 same code writes it and the same rules verify it.
 
@@ -119,13 +122,16 @@ packages do not need links.
 | A pull request edits the file and its digest in the record | Step 3: the digests no longer add up to the locked hash |
 | A pull request rewrites the record for another commit | Step 4: the record no longer copies `ingot.lock` |
 | A pull request forges the hash in `ingot.lock` and brings a vendored tree whose digests add up to it | Offline checks cannot tell: the lock is the anchor and it was changed. Visible in review as a lock change, and caught by `ingot lock --locked --refresh` (or `ingot fetch --refresh`) with credentials, which reads every locked commit from its host, compares its hash with the lock, and never serves a package from the bundle |
-| A pull request commits a bundle directory to switch a git project to it | A bundle is used only when the manifest opts in (`transport = "vendor"`); otherwise its presence is an error |
+| A pull request commits a bundle directory to switch a git project to it | A bundle is used only when the manifest opts in (`transport = "vendor"` or `transport = "import"`); otherwise its presence is an error. An `.ingot/import` is used only with this machine's import record in `INGOT_HOME`, which a commit cannot provide ([trusted-export.md](trusted-export.md#why-an-import-record)) |
 | `vendor`, `.ingot` or another directory on the way is a symbolic link out of the project | Refused before anything is read, written, moved or deleted; temporary trees live in `.ingot/tmp`, never next to the target |
 | A file added to a package directory or to the bundle root | Step 5 or 6: unexpected file |
 | A path in the record that escapes the tree (`../`, absolute) | Step 2 |
 | A symbolic link that points outside the tree, or a package directory replaced by a link | Steps 1 and 5 |
 | Line-ending conversion by git | `.gitattributes`; any converted file still fails step 5 |
 | A `.gitignore` inside a package that hides vendored files from the consumer's commit | The missing files fail step 5 in CI |
+| An exported bundle altered in transit, or swapped for one made for another lock | Import runs steps 1 to 6 against the checkout's `ingot.lock`, copies only listed files, and runs them again on the copy before it replaces an earlier import |
+| A worker exports a vendored or forged tree | Export never reads a bundle: it reads git and compares every tree with its locked hash |
+| A project with both `vendor/ingot` and `.ingot/import` | An error: one transport per project |
 | A file swapped after verification, while the build reads it (time of check to time of use) | Not defended. Ingot verifies when the command starts; the compiler reads the files later, and `ingot.toml` of a package is read again after the check. Whoever can write the project directory during the build can already change the build itself |
 
 ## Consumers
@@ -133,6 +139,6 @@ packages do not need links.
 The core reads bundles; integrations do not read them directly
 ([ADR-0006](adr/0006-ingot-model-integration-contract.md)). `Workspace`, which the CLI, the
 Gradle plugin and the Maven extension all use, serves each locked package from the bundle
-when the bundle matches the lock, and its directories then appear in `ingot.model/1`, as
+when the bundle (`vendor/ingot` or `.ingot/import`) matches the lock, and its directories then appear in `ingot.model/1`, as
 Gradle project directories and as Maven source directories. Tags are never read from a
 bundle: resolution that has to read tags still asks the hosts.

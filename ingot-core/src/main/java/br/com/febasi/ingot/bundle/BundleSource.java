@@ -84,6 +84,11 @@ public final class BundleSource implements PackageSource {
         return Optional.of(new BundleSource(bundle, fallback.offline().orElse(NOWHERE)));
     }
 
+    @Override
+    public Optional<java.nio.file.Path> home() {
+        return fallback.home();
+    }
+
     private static String abbreviate(String commit) {
         return commit.length() > 12 ? commit.substring(0, 12) : commit;
     }
