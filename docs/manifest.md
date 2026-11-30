@@ -214,7 +214,7 @@ name = "billing"
 
 [maven-repositories]
 central = "https://nexus.example.com/repository/maven-central/"
-corp = "https://maven.example.com/releases"
+corp = { url = "https://maven.example.com/releases", groups = ["com.acme"] }
 local-dev = { url = "http://127.0.0.1:8081/releases", allow-http = true }
 ```
 
@@ -223,6 +223,7 @@ local-dev = { url = "http://127.0.0.1:8081/releases", allow-http = true }
 | `id = "https://..."` | A repository in the `maven2` layout, tried after Maven Central in declaration order. |
 | `id = { url = "http://...", allow-http = true }` | Accepts plain `http` for this repository. Credentials still go over `http` only to a loopback address. |
 | `central = "..."` | Replaces Maven Central's URL, for a mirror or a proxy. |
+| `id = { url = "https://...", groups = ["com.acme"] }` | Pins group ids to this repository: artifacts of `com.acme` and the groups below it are requested from it only, never from Central. Pin every private group ([dependency confusion](security.md#maven-artifacts-in-standalone-mode)). |
 
 The id is letters, digits, `.`, `_` and `-`; it names the repository's
 [credentials](maven-artifacts.md#credentials), which never go in the manifest. A URL with

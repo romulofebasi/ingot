@@ -94,13 +94,12 @@ public final class MavenResolver {
             Lockfile next = lock.withMaven(MavenLock.EMPTY);
             return new MavenResolution(next, !next.equals(lock), before.equals(MavenLock.EMPTY), List.of());
         }
-        String digest = requests.digest();
         LocalArtifacts local = new LocalArtifacts(mavenHome);
         Credentials credentials = new Credentials(env, mavenHome);
-        if (!options.refresh() && digest.equals(before.inputs()) && complete(requests, before)) {
+        if (!options.refresh() && before.inputs().equals(requests.digest(before.artifacts())) && complete(requests, before)) {
             return fromLock(requests, lock, local, credentials, options);
         }
-        return resolveGraph(requests, digest, resolution, lock, local, credentials, options);
+        return resolveGraph(requests, resolution, lock, local, credentials, options);
     }
 
     /** Whether the locked graph holds every request and every dependency it names. */
@@ -163,7 +162,7 @@ public final class MavenResolver {
     }
 
     /** Resolves the graph with Maven Resolver, then checks it against the lock. */
-    private MavenResolution resolveGraph(Requests requests, String digest, Resolution resolution, Lockfile lock, LocalArtifacts local,
+    private MavenResolution resolveGraph(Requests requests, Resolution resolution, Lockfile lock, LocalArtifacts local,
             Credentials credentials, Options options) {
         List<Exclusion> exclusions = new ArrayList<>();
         for (String coordinate : requests.provided().keySet()) {
@@ -176,20 +175,21 @@ public final class MavenResolver {
         for (Requests.Root r : requests.roots()) {
             dependencies.add(new Dependency(new DefaultArtifact(r.group(), r.artifact(), "jar", r.version()), r.scope(), false, exclusions));
         }
-        DependencyNode root;
+        ResolverSession.Resolved resolved;
         try (ResolverSession session = new ResolverSession(local.repository(), requests.repositories(), credentials, options.offline())) {
             try {
-                root = session.resolve(dependencies);
+                resolved = session.resolve(dependencies);
             } catch (IngotException e) {
                 throw new IngotException("cannot resolve the Maven artifacts of " + resolution.root().source() + ": " + e.getMessage(), e);
             }
         }
 
         Map<String, MavenLockEntry> entries = new LinkedHashMap<>();
-        for (DependencyNode child : root.getChildren()) {
-            visit(child, entries, lock.maven(), local);
+        for (DependencyNode child : resolved.root().getChildren()) {
+            visit(child, entries, lock.maven(), local, resolved.repositories());
         }
-        MavenLock after = new MavenLock(digest, new ArrayList<>(entries.values()));
+        List<MavenLockEntry> artifacts = new MavenLock("", new ArrayList<>(entries.values())).artifacts();
+        MavenLock after = new MavenLock(requests.digest(artifacts), artifacts);
         if (options.locked()) {
             if (!lock.maven().artifacts().equals(after.artifacts())) {
                 throw outOfDate(lock.maven(), after);
@@ -201,11 +201,12 @@ public final class MavenResolver {
     }
 
     /** Records {@code node} and, in preorder, everything below it; a node off the class path ({@code pom}) passes its children up. */
-    private static void visit(DependencyNode node, Map<String, MavenLockEntry> entries, MavenLock before, LocalArtifacts local) {
+    private static void visit(DependencyNode node, Map<String, MavenLockEntry> entries, MavenLock before, LocalArtifacts local,
+            Map<String, String> repositories) {
         Artifact a = node.getArtifact();
         if (!onClassPath(a)) {
             for (DependencyNode child : node.getChildren()) {
-                visit(child, entries, before, local);
+                visit(child, entries, before, local, repositories);
             }
             return;
         }
@@ -227,9 +228,10 @@ public final class MavenResolver {
         }
         List<String> children = new ArrayList<>();
         childKeys(node, children);
-        entries.put(key, new MavenLockEntry(key, a.getVersion(), scope, hash, children));
+        String served = repositories.getOrDefault(key + ":" + a.getVersion(), "");
+        entries.put(key, new MavenLockEntry(key, a.getVersion(), scope, served, hash, children));
         for (DependencyNode child : node.getChildren()) {
-            visit(child, entries, before, local);
+            visit(child, entries, before, local, repositories);
         }
     }
 

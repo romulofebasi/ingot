@@ -131,11 +131,11 @@ class ManifestParserTest {
 
                 [maven-repositories]
                 central = "https://nexus.example.com/repository/maven-central/"
-                corp = { url = "http://127.0.0.1:8081/releases", allow-http = true }
+                corp = { url = "http://127.0.0.1:8081/releases", allow-http = true, groups = ["com.acme", "org.acme.tools"] }
                 """);
         assertEquals(List.of(
                 new MavenRepository("central", "https://nexus.example.com/repository/maven-central/", false),
-                new MavenRepository("corp", "http://127.0.0.1:8081/releases", true)), m.mavenRepositories());
+                new MavenRepository("corp", "http://127.0.0.1:8081/releases", true, List.of("com.acme", "org.acme.tools"))), m.mavenRepositories());
         assertEquals(List.of(), ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST).mavenRepositories());
     }
 
@@ -181,9 +181,11 @@ class ManifestParserTest {
             ftp repository    | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = "ftp://maven.example.com/" | ingot.toml:4:8: maven repository "corp" must use https; plain http needs { url = "http://...", allow-http = true }
             repository query  | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = "https://maven.example.com/r?token=1" | ingot.toml:4:8: maven repository "corp" must be a plain URL without query or fragment
             repository id     | [package]\\nname = "x"\\n[maven-repositories]\\n"a b" = "https://maven.example.com/" | ingot.toml:4:1: maven repository id "a b" must be letters, digits, '.', '_' and '-'
-            repository key    | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { url = "https://m.example.com/", user = "x" } | ingot.toml:4:42: unknown key "user" for maven repository "corp" (expected one of allow-http, url)
+            repository key    | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { url = "https://m.example.com/", user = "x" } | ingot.toml:4:42: unknown key "user" for maven repository "corp" (expected one of allow-http, groups, url)
             repository no url | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { allow-http = true } | ingot.toml:4:8: maven repository "corp" needs a url
             repository array  | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = ["https://m.example.com/"] | ingot.toml:4:8: maven repository "corp" must be a URL string or an inline table with url
+            bad group         | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { url = "https://m.example.com/", groups = ["com/acme"] } | ingot.toml:4:51: groups entries must be group ids such as "com.acme", found com/acme
+            group pinned twice | [package]\\nname = "x"\\n[maven-repositories]\\na = { url = "https://a.example.com/", groups = ["com.acme"] }\\nb = { url = "https://b.example.com/", groups = ["com.acme.billing"] } | ingot.toml:5:48: group "com.acme.billing" is also pinned to maven repository "a"; a group can be pinned to one repository only
             """)
     void rejectsInvalidManifestsWithPositions(String name, String input, String message) {
         TomlException e = assertThrows(TomlException.class, () -> ManifestParser.parse("ingot.toml", input.replace("\\n", "\n")));

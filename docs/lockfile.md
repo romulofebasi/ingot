@@ -66,6 +66,7 @@ path = "github.com/acme/money-java"
 artifact = "com.fasterxml.jackson.core:jackson-annotations"
 version = "2.18.2"
 scope = "compile"
+repository = "central"
 hash = "sha256:7b12...a4c9"
 dependencies = []
 
@@ -73,16 +74,18 @@ dependencies = []
 artifact = "com.fasterxml.jackson.core:jackson-databind"
 version = "2.18.2"
 scope = "compile"
+repository = "central"
 hash = "sha256:6e3a...c01d"
 dependencies = ["com.fasterxml.jackson.core:jackson-annotations", "com.fasterxml.jackson.core:jackson-core"]
 ```
 
 | Field | Meaning |
 | :-- | :-- |
-| `maven-inputs` | Digest of the repositories, the reconciled `maven:` requests (coordinate, version, scope, in order) and the coordinates packages provide. While it matches, the lock answers alone. |
+| `maven-inputs` | Digest of the repositories (with pinned groups), the reconciled `maven:` requests (coordinate, version, scope, in order), the coordinates packages provide and the `[[maven]]` entries themselves. While it matches, the lock answers alone; a hand-edited entry never matches. |
 | `artifact` | `group:artifact`, followed by `:extension[:classifier]` when the artifact is not a plain jar. Entries are sorted by it. |
 | `version` | The resolved version, never a range. |
 | `scope` | Effective Maven scope: `compile`, `runtime`, `provided` or `test`. |
+| `repository` | Id of the repository that served the file (`central` or a key of `[maven-repositories]`). |
 | `hash` | `sha256:` and the SHA-256 of the file, computed by Ingot. The repository's SHA-1 is checked during the download but not recorded. |
 | `dependencies` | The `artifact` keys of its dependencies in the resolved graph, in class path order (not sorted). Class paths are a preorder walk from the requests. |
 

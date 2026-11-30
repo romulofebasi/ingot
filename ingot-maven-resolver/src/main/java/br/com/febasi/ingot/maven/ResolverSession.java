@@ -26,6 +26,12 @@ import org.eclipse.aether.resolution.ArtifactRequest;
 import org.eclipse.aether.resolution.ArtifactResolutionException;
 import org.eclipse.aether.resolution.DependencyRequest;
 import org.eclipse.aether.resolution.DependencyResolutionException;
+import org.eclipse.aether.resolution.DependencyResult;
+import org.eclipse.aether.resolution.ArtifactResult;
+import org.eclipse.aether.metadata.Metadata;
+import org.eclipse.aether.spi.connector.filter.RemoteRepositoryFilter;
+import org.eclipse.aether.spi.connector.filter.RemoteRepositoryFilterSource;
+import org.eclipse.aether.util.repository.SimpleArtifactDescriptorPolicy;
 import org.eclipse.aether.spi.connector.transport.TransporterFactory;
 import org.eclipse.aether.supplier.RepositorySystemSupplier;
 import org.eclipse.aether.supplier.SessionBuilderSupplier;
@@ -45,9 +51,24 @@ import org.eclipse.aether.util.repository.AuthenticationBuilder;
  *   <li>Repositories declared in POMs are ignored: only the root manifest chooses where
  *       artifacts come from.
  *   <li>Processes that share the home coordinate through file locks.
+ *   <li>A group pinned to a repository ({@code groups} in {@code [maven-repositories]}) is
+ *       requested from that repository only.
+ *   <li>A POM that is missing or cannot be read fails the resolution instead of being skipped.
+ *   <li>POMs see an allowlist of system properties, never every {@code -D} of the JVM.
  * </ul>
  */
 final class ResolverSession implements AutoCloseable {
+    /**
+     * The system properties POMs may see, for JDK and OS profile activation and the usual
+     * separators. A host JVM (a Gradle daemon) can carry secret {@code -D} values, and a POM can
+     * test any property in a profile, so everything else is withheld.
+     */
+    static final List<String> SYSTEM_PROPERTIES = List.of("java.version", "java.specification.version", "java.vendor", "os.name",
+            "os.arch", "os.version", "file.separator", "path.separator", "line.separator");
+
+    /** The graph and, per {@code key:version}, the id of the repository that served each file. */
+    record Resolved(DependencyNode root, Map<String, String> repositories) {}
+
     private final RepositorySystem system;
     private final RepositorySystemSession.CloseableSession session;
     private final List<RemoteRepository> remotes;
@@ -62,16 +83,28 @@ final class ResolverSession implements AutoCloseable {
                 out.put(JdkTransporterFactory.NAME, new JdkTransporterFactory(getChecksumExtractor(), getPathProcessor()));
                 return out;
             }
+
+            @Override
+            protected Map<String, RemoteRepositoryFilterSource> createRemoteRepositoryFilterSources() {
+                Map<String, RemoteRepositoryFilterSource> out = new HashMap<>(super.createRemoteRepositoryFilterSources());
+                out.put("ingot-pinned-groups", s -> new PinnedGroups(repositories));
+                return out;
+            }
         };
         this.system = supplier.get();
         RepositorySystemSession.SessionBuilder builder = new SessionBuilderSupplier(system).get();
         Map<String, String> properties = new HashMap<>();
-        // Profile activation and interpolation in POMs see the JDK, as under Maven; not the environment.
-        System.getProperties().forEach((k, v) -> properties.put(String.valueOf(k), String.valueOf(v)));
+        for (String name : SYSTEM_PROPERTIES) {
+            String value = System.getProperty(name);
+            if (value != null) {
+                properties.put(name, value);
+            }
+        }
         this.session = builder
                 .withLocalRepositoryBaseDirectories(localRepository)
                 .setOffline(offline)
                 .setChecksumPolicy(RepositoryPolicy.CHECKSUM_POLICY_FAIL)
+                .setArtifactDescriptorPolicy(new SimpleArtifactDescriptorPolicy(false, false))
                 .setIgnoreArtifactDescriptorRepositories(true)
                 .setSystemProperties(properties)
                 .setConfigProperty("aether.syncContext.named.factory", "file-lock")
@@ -124,14 +157,49 @@ final class ResolverSession implements AutoCloseable {
     }
 
     /** Collects and resolves the graph of {@code dependencies}, every scope included. */
-    DependencyNode resolve(List<Dependency> dependencies) {
+    Resolved resolve(List<Dependency> dependencies) {
         CollectRequest collect = new CollectRequest(dependencies, List.of(), remotes);
+        DependencyResult result;
         try {
-            return system.resolveDependencies(session, new DependencyRequest(collect, null)).getRoot();
+            result = system.resolveDependencies(session, new DependencyRequest(collect, null));
         } catch (DependencyResolutionException e) {
             throw failure(e);
         }
+        Map<String, String> served = new HashMap<>();
+        for (ArtifactResult r : result.getArtifactResults()) {
+            Artifact a = r.getArtifact();
+            if (a != null && r.getRepository() instanceof RemoteRepository remote) {
+                served.put(LocalArtifacts.key(a.getGroupId(), a.getArtifactId(), a.getExtension(), a.getClassifier()) + ":" + a.getVersion(),
+                        remote.getId());
+            }
+        }
+        return new Resolved(result.getRoot(), served);
     }
+
+    /** Accepts an artifact or metadata of a pinned group only from the repository it is pinned to. */
+    private record PinnedGroups(List<MavenRepository> repositories) implements RemoteRepositoryFilter {
+        @Override
+        public Result acceptArtifact(RemoteRepository remote, Artifact artifact) {
+            return accept(remote, artifact.getGroupId());
+        }
+
+        @Override
+        public Result acceptMetadata(RemoteRepository remote, Metadata metadata) {
+            return accept(remote, metadata.getGroupId());
+        }
+
+        private Result accept(RemoteRepository remote, String group) {
+            for (MavenRepository r : repositories) {
+                if (r.pins(group)) {
+                    boolean same = r.id().equals(remote.getId());
+                    return new Decision(same, "group " + group + " is pinned to maven repository \"" + r.id() + "\"");
+                }
+            }
+            return new Decision(true, "group " + group + " is not pinned");
+        }
+    }
+
+    private record Decision(boolean isAccepted, String reasoning) implements RemoteRepositoryFilter.Result {}
 
     /** Downloads one artifact of a known version, when the lock answers but the file is missing. */
     Path download(Artifact artifact) {

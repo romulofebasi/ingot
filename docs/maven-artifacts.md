@@ -111,13 +111,19 @@ repositories, in order:
 ```toml
 [maven-repositories]
 central = "https://nexus.example.com/repository/maven-central/"   # replaces Central: a mirror or proxy
-corp = "https://maven.example.com/releases"
+corp = { url = "https://maven.example.com/releases", groups = ["com.acme"] }
 local-dev = { url = "http://127.0.0.1:8081/releases", allow-http = true }
 ```
 
 - Only the root manifest's repositories are used. Repositories of dependency manifests and
   `<repositories>` in POMs are ignored, so a dependency cannot redirect where your artifacts come
   from.
+- `groups` pins group ids to a repository: an artifact of `com.acme`, or of a group below it
+  such as `com.acme.billing`, is requested from `corp` only, never from Central or another
+  repository. Pin every private group: otherwise the first resolution and every version bump
+  take a coordinate from the first repository that has it, and Central is first (dependency
+  confusion; the locked SHA-256 protects only what is already locked). A group can be pinned to
+  one repository only.
 - Only `https`, unless the repository sets `allow-http = true`.
 - A URL never carries credentials, a query or a fragment; the manifest parser refuses them.
 - Checksums are verified and a mismatch or a missing checksum fails the resolution.
@@ -162,12 +168,17 @@ maven-inputs = "sha256:9f2c...41be"
 artifact = "com.fasterxml.jackson.core:jackson-databind"
 version = "2.18.2"
 scope = "compile"
+repository = "central"
 hash = "sha256:6e3a...c01d"
 dependencies = ["com.fasterxml.jackson.core:jackson-annotations", "com.fasterxml.jackson.core:jackson-core"]
 ```
 
-- `maven-inputs` digests the repositories (id and URL), the reconciled requests (coordinate,
-  version, scope, in order) and the provided coordinates.
+- `maven-inputs` digests the repositories (id, URL, pinned groups), the reconciled requests
+  (coordinate, version, scope, in order), the provided coordinates and the `[[maven]]` entries
+  themselves. A hand edit of an entry (an artifact added, downgraded or dropped) therefore never
+  takes the fast path: the graph is resolved again, and `locked` fails on the difference.
+- `repository` is the id of the repository that served the file, so a change of source shows
+  in the diff.
 - `hash` is the SHA-256 of the artifact's file, computed by Ingot, not the repository's SHA-1.
 - A locked version whose file has another hash is always an error, whether the file came from
   the repository or from the local cache. The file is deleted. If the repository serves those
@@ -178,7 +189,7 @@ dependencies = ["com.fasterxml.jackson.core:jackson-annotations", "com.fasterxml
 
 ## Locked and offline builds
 
-When `maven-inputs` matches the current requests and the lock holds every request and every
+When `maven-inputs` matches the current requests and the locked entries, and the lock holds every request and every
 dependency it names, the lock answers alone: Maven Resolver is not instantiated and no repository
 is contacted. Each locked file is checked:
 
@@ -230,4 +241,6 @@ not include the module yet, so the native image is unchanged (ING-17).
   for its own requests. Declare the versions you need.
 - No classifier or type in `maven:` requests; transitive classified artifacts work.
 - No HTTP proxy, no `settings.xml` mirrors, no snapshot repositories.
+- No size limit on a download ([security](security.md#maven-artifacts-in-standalone-mode)).
+- A POM that is missing or cannot be read fails the resolution, where Maven only warns.
 - A root cannot lower a version a package requires (MVS); update the package instead.

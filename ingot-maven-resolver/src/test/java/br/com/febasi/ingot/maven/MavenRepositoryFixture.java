@@ -134,6 +134,13 @@ final class MavenRepositoryFixture implements AutoCloseable {
         write(dir(group, artifact).resolve("maven-metadata.xml"), xml.toString().getBytes(StandardCharsets.UTF_8));
     }
 
+    /** Serves {@code pom} as the POM of an artifact, as written, with a jar. */
+    void rawPom(String group, String artifact, String version, String pom) {
+        Path dir = dir(group, artifact).resolve(version);
+        write(dir.resolve(artifact + "-" + version + ".pom"), pom.getBytes(StandardCharsets.UTF_8));
+        write(dir.resolve(artifact + "-" + version + ".jar"), (group + ":" + artifact + ":" + version).getBytes(StandardCharsets.UTF_8));
+    }
+
     /** The served jar of an artifact, so a test can read or change it. */
     Path jar(String group, String artifact, String version) {
         return dir(group, artifact).resolve(version).resolve(artifact + "-" + version + ".jar");

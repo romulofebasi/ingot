@@ -100,7 +100,7 @@ class ManifestSchemaTest {
 
                         [maven-repositories]
                         central = "https://nexus.example.com/repository/maven-central/"
-                        corp = { url = "http://127.0.0.1:8081/releases", allow-http = true }
+                        corp = { url = "http://127.0.0.1:8081/releases", allow-http = true, groups = ["com.acme"] }
                         plain = { url = "https://maven.example.com/releases" }
                         """.formatted(COMMIT_64)));
     }
@@ -175,6 +175,7 @@ class ManifestSchemaTest {
             repository key    | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { url = "https://m.example.com/", user = "x" } | /maven-repositories/corp/user
             repository no url | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { allow-http = true } | /maven-repositories/corp
             http not allowed  | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { url = "http://m.example.com/", allow-http = false } | /maven-repositories/corp/url
+            bad group         | [package]\\nname = "x"\\n[maven-repositories]\\ncorp = { url = "https://m.example.com/", groups = ["com/acme"] } | /maven-repositories/corp/groups/0
             """)
     void manifestsTheParserRejectsFailAtTheOffendingValue(String name, String input, String pointer) {
         String toml = input.replace("\\n", "\n");

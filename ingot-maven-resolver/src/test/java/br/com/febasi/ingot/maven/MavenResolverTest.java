@@ -149,7 +149,7 @@ class MavenResolverTest {
         assertEquals(List.of("com.example:a", "com.example:b", "com.example:c", "com.example:kit", "com.example:r"),
                 section.artifacts().stream().map(MavenLockEntry::artifact).toList());
         MavenLockEntry a = section.find("com.example:a").orElseThrow();
-        assertEquals(new MavenLockEntry("com.example:a", "1.0", "compile", sha256(cached("a", "1.0")),
+        assertEquals(new MavenLockEntry("com.example:a", "1.0", "compile", "central", sha256(cached("a", "1.0")),
                 List.of("com.example:b", "com.example:r")), a);
         assertEquals("runtime", section.find("com.example:r").orElseThrow().scope());
         assertEquals("test", section.find("com.example:kit").orElseThrow().scope());
@@ -520,5 +520,161 @@ class MavenResolverTest {
         assertFalse(again.changed());
         assertTrue(again.fromLock());
         assertEquals(text, Files.readString(dir.resolve("ingot.lock"), StandardCharsets.UTF_8));
+    }
+
+    // Security review of ING-34 ---------------------------------------------------------------
+
+    /** Locks a depending on b 1.1, with evil and b 1.0 published but not requested. */
+    private Resolution lockedGraph() {
+        repo.artifact(G, "a", "1.0").dependsOn(G, "b", "1.1").publish();
+        repo.artifact(G, "b", "1.1").publish();
+        repo.artifact(G, "b", "1.0").publish();
+        repo.artifact(G, "evil", "1.0").publish();
+        // Another project on the machine already downloaded evil and b 1.0, so a hand edit
+        // that names them finds their files with the right hashes in the local repository.
+        resolve(resolution(root(dep("evil", "1.0") + dep("b", "1.0"))));
+        lock = new Lockfile(List.of());
+        Resolution r = resolution(root(dep("a", "1.0")));
+        resolve(r);
+        return r;
+    }
+
+    /** Replaces the Maven section as a pull request that edits only ingot.lock would, keeping maven-inputs. */
+    private void handEdit(List<MavenLockEntry> artifacts) {
+        lock = lock.withMaven(new MavenLock(lock.maven().inputs(), artifacts));
+    }
+
+    private MavenLockEntry entry(String artifact) {
+        return lock.maven().find("com.example:" + artifact).orElseThrow();
+    }
+
+    private void assertHandEditIsRefused(Resolution r) {
+        IngotException e = assertThrows(IngotException.class, () -> resolve(r, new MavenResolver.Options(true, true, false, false)));
+        assertTrue(e.getMessage().startsWith("ingot.lock is out of date: Maven resolution"), e.getMessage());
+        MavenResolution repaired = resolve(r);
+        assertFalse(repaired.fromLock(), "a hand-edited section is resolved again, not trusted");
+        assertEquals(List.of("a-1.0.jar", "b-1.1.jar"), names(repaired.classpath(MavenScope.RUNTIME)));
+        assertEquals("central", repaired.lockfile().maven().find("com.example:b").orElseThrow().repository(),
+                "the serving repository is known for a file already in the local repository");
+    }
+
+    @Test
+    void anArtifactAddedToTheLockByHandIsNotTrusted() throws Exception {
+        Resolution r = lockedGraph();
+        MavenLockEntry a = entry("a");
+        handEdit(List.of(new MavenLockEntry(a.artifact(), a.version(), a.scope(), a.repository(), a.hash(),
+                List.of("com.example:b", "com.example:evil")), entry("b"),
+                new MavenLockEntry("com.example:evil", "1.0", "compile", "central", sha256(repo.jar(G, "evil", "1.0")), List.of())));
+        assertHandEditIsRefused(r);
+    }
+
+    @Test
+    void aVersionDowngradedInTheLockByHandIsNotTrusted() throws Exception {
+        Resolution r = lockedGraph();
+        MavenLockEntry b = entry("b");
+        handEdit(List.of(entry("a"), new MavenLockEntry(b.artifact(), "1.0", b.scope(), b.repository(),
+                sha256(repo.jar(G, "b", "1.0")), List.of())));
+        assertHandEditIsRefused(r);
+    }
+
+    @Test
+    void aDependencyDroppedFromTheLockByHandIsNotTrusted() {
+        Resolution r = lockedGraph();
+        MavenLockEntry a = entry("a");
+        handEdit(List.of(new MavenLockEntry(a.artifact(), a.version(), a.scope(), a.repository(), a.hash(), List.of())));
+        assertHandEditIsRefused(r);
+    }
+
+    @Test
+    void theLockRecordsTheRepositoryThatServedEachArtifact() throws IOException {
+        try (MavenRepositoryFixture corp = MavenRepositoryFixture.start(tmp.resolve("corp"))) {
+            repo.artifact(G, "a", "1.0").publish();
+            corp.artifact("com.acme", "ledger", "3.1.0").publish();
+            Manifest m = ManifestParser.parse("ingot.toml", "[package]\nname = \"app\"\n\n[dependencies]\n" + dep("a", "1.0")
+                    + "\"maven:com.acme:ledger\" = \"3.1.0\"\n" + repositories()
+                    + "corp = { url = \"" + corp.url() + "\", allow-http = true }\n");
+
+            MavenLock section = resolve(resolution(m)).lockfile().maven();
+            assertEquals("central", section.find("com.example:a").orElseThrow().repository());
+            assertEquals("corp", section.find("com.acme:ledger").orElseThrow().repository());
+            assertTrue(lock.render().contains("repository = \"corp\""), lock.render());
+        }
+    }
+
+    @Test
+    void aPinnedGroupIsRequestedFromItsRepositoryOnlyNeverFromCentral() throws Exception {
+        try (MavenRepositoryFixture corp = MavenRepositoryFixture.start(tmp.resolve("corp"))) {
+            corp.artifact("com.acme", "ledger", "3.1.0").dependsOn("com.acme.billing", "invoice", "1.0").publish();
+            corp.artifact("com.acme.billing", "invoice", "1.0").publish();
+            // The same coordinates on Central, with other bytes: a dependency confusion attempt.
+            repo.artifact("com.acme", "ledger", "3.1.0").publish();
+            repo.republish("com.acme", "ledger", "3.1.0", "evil");
+            repo.artifact("com.acme.billing", "invoice", "1.0").publish();
+            repo.republish("com.acme.billing", "invoice", "1.0", "evil");
+            Manifest m = ManifestParser.parse("ingot.toml", "[package]\nname = \"app\"\n\n[dependencies]\n"
+                    + "\"maven:com.acme:ledger\" = \"3.1.0\"\n" + repositories()
+                    + "corp = { url = \"" + corp.url() + "\", allow-http = true, groups = [\"com.acme\"] }\n");
+
+            MavenResolution r = resolve(resolution(m));
+            assertEquals(sha256(corp.jar("com.acme", "ledger", "3.1.0")), lock.maven().find("com.acme:ledger").orElseThrow().hash());
+            assertEquals(sha256(corp.jar("com.acme.billing", "invoice", "1.0")),
+                    lock.maven().find("com.acme.billing:invoice").orElseThrow().hash());
+            assertEquals(List.of("ledger-3.1.0.jar", "invoice-1.0.jar"), names(r.classpath(MavenScope.COMPILE)));
+            assertTrue(repo.paths().stream().noneMatch(p -> p.contains("/com/acme/")), "Central was asked: " + repo.paths());
+        }
+    }
+
+    @Test
+    void anInvalidCoordinateInAPomFailsInsteadOfDroppingTheDependency() {
+        repo.artifact(G, "a", "1.0").dependsOn("../evil", "b", "1.0").publish();
+        IngotException e = assertThrows(IngotException.class, () -> resolve(resolution(root(dep("a", "1.0")))));
+        assertTrue(e.getMessage().startsWith("cannot resolve the Maven artifacts of ingot.toml:"), e.getMessage());
+    }
+
+    @Test
+    void aPomThatCannotBeReadFailsInsteadOfDroppingItsDependencies() {
+        repo.rawPom(G, "a", "1.0", "<?xml version=\"1.0\"?>\n<project><modelVersion>4.0.0</modelVersion><groupId>com.example</groupId>"
+                + "<artifactId>a</artifactId><version>1.0</version><description>&undefined;</description><dependencies>"
+                + "<dependency><groupId>com.example</groupId><artifactId>b</artifactId><version>1.0</version></dependency>"
+                + "</dependencies></project>\n");
+        repo.artifact(G, "b", "1.0").publish();
+        IngotException e = assertThrows(IngotException.class, () -> resolve(resolution(root(dep("a", "1.0")))));
+        assertTrue(e.getMessage().startsWith("cannot resolve the Maven artifacts of ingot.toml:"), e.getMessage());
+    }
+
+    @Test
+    void systemPropertiesOutsideTheAllowlistNeverReachAPom() {
+        String property = "ingot.test.secret";
+        System.setProperty(property, "s3cr3t");
+        try {
+            // A POM can test any system property in a profile; a secret -D value of the JVM that
+            // runs Ingot (a Gradle daemon) would then show in what the build requests.
+            repo.rawPom(G, "a", "1.0", "<?xml version=\"1.0\"?>\n<project><modelVersion>4.0.0</modelVersion>"
+                    + "<groupId>com.example</groupId><artifactId>a</artifactId><version>1.0</version><profiles><profile>"
+                    + "<id>probe</id><activation><property><name>" + property + "</name><value>s3cr3t</value></property></activation>"
+                    + "<dependencies><dependency><groupId>com.example</groupId><artifactId>leaked</artifactId><version>1.0</version>"
+                    + "</dependency></dependencies></profile></profiles></project>\n");
+            repo.artifact(G, "leaked", "1.0").publish();
+            assertEquals(List.of("a-1.0.jar"), names(resolve(resolution(root(dep("a", "1.0")))).classpath(MavenScope.COMPILE)));
+            assertTrue(repo.paths().stream().noneMatch(p -> p.contains("leaked")), "the property was seen: " + repo.paths());
+        } finally {
+            System.clearProperty(property);
+        }
+    }
+
+    @Test
+    void aCredentialsFileThatIsALinkIsRefused() throws Exception {
+        repo.artifact(G, "a", "1.0").publish();
+        Path real = tmp.resolve("elsewhere.toml");
+        Files.writeString(real, "[central]\nusername = \"ci\"\npassword = \"s3cret\"\n");
+        Files.setPosixFilePermissions(real, PosixFilePermissions.fromString("rw-------"));
+        Path file = home.resolve("maven/credentials.toml");
+        Files.createDirectories(file.getParent());
+        Files.createSymbolicLink(file, real);
+
+        IngotException e = assertThrows(IngotException.class,
+                () -> resolver(Map.of()).resolve(resolution(root(dep("a", "1.0"))), lock, MavenResolver.Options.DEFAULT));
+        assertEquals(file + " is not a regular file; credentials are read from a regular file owned by you", e.getMessage());
+        assertEquals(0, repo.requests());
     }
 }

@@ -29,7 +29,8 @@ public final class ManifestParser {
     private static final Set<String> TRANSPORTS = Set.of(PackageInfo.GIT, PackageInfo.VENDOR, PackageInfo.IMPORT);
     private static final Set<String> GIT_KEYS = Set.of("version", "tag", "rev", "git", "path", "kind", "optional");
     private static final Set<String> MAVEN_KEYS = Set.of("version", "kind", "optional");
-    private static final Set<String> REPOSITORY_KEYS = Set.of("url", "allow-http");
+    private static final Set<String> REPOSITORY_KEYS = Set.of("url", "allow-http", "groups");
+    private static final Pattern GROUP = Pattern.compile("[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*");
     private static final Pattern REPOSITORY_ID = Pattern.compile("[A-Za-z0-9._-]+");
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
     private static final Pattern MODULE = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
@@ -134,6 +135,7 @@ public final class ManifestParser {
             }
             String url;
             boolean allowHttp = false;
+            List<String> groups = new ArrayList<>();
             if (e.value() instanceof String s) {
                 url = s;
             } else if (e.value() instanceof TomlTable t) {
@@ -154,6 +156,24 @@ public final class ManifestParser {
                     }
                     allowHttp = b;
                 }
+                TomlTable.Entry g = t.entry("groups");
+                if (g != null) {
+                    if (!(g.value() instanceof List<?> list)) {
+                        throw new TomlException(g.valuePosition(), "groups must be an array of group ids such as [\"com.acme\"]");
+                    }
+                    for (Object o : list) {
+                        if (!(o instanceof String s) || !GROUP.matcher(s).matches()) {
+                            throw new TomlException(g.valuePosition(), "groups entries must be group ids such as \"com.acme\", found " + o);
+                        }
+                        for (MavenRepository other : out) {
+                            if (other.pins(s) || other.groups().stream().anyMatch(p -> p.startsWith(s + "."))) {
+                                throw new TomlException(g.valuePosition(), "group \"" + s + "\" is also pinned to maven repository \""
+                                        + other.id() + "\"; a group can be pinned to one repository only");
+                            }
+                        }
+                        groups.add(s);
+                    }
+                }
             } else {
                 throw new TomlException(e.valuePosition(), "maven repository \"" + id + "\" must be a URL string or an inline table with url");
             }
@@ -161,7 +181,7 @@ public final class ManifestParser {
             if (problem != null) {
                 throw new TomlException(e.valuePosition(), problem);
             }
-            out.add(new MavenRepository(id, url, allowHttp));
+            out.add(new MavenRepository(id, url, allowHttp, groups));
         }
         return out;
     }

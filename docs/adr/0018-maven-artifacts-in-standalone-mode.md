@@ -55,9 +55,12 @@ replaced.
    applies to its whole subtree, so the artifact and the dependencies it alone brings are absent
    from every class path. The package brings its own dependencies through its manifest.
 5. **Lock.** `ingot.lock` gains an additive section, with no `lock-version` bump: a
-   `maven-inputs` digest of the repositories, the reconciled requests and the provided
-   coordinates, and one `[[maven]]` entry per artifact with its version, effective scope, the
-   SHA-256 of its file and its dependencies in class path order. The section is part of neither
+   `maven-inputs` digest of the repositories (with their pinned groups), the reconciled requests,
+   the provided coordinates and the rendered `[[maven]]` entries themselves, and one `[[maven]]`
+   entry per artifact with its version, effective scope, the id of the repository that served
+   it, the SHA-256 of its file and its dependencies in class path order. Because the entries are
+   in the digest, a hand edit of the section (an added, downgraded or dropped artifact) never
+   takes the fast path: the graph is resolved again, and `locked` fails on the difference. The section is part of neither
    the git `inputs` digest nor the package digest of bundles; the core keeps it unchanged when it
    rewrites the git entries. Older Ingot versions ignore it.
 6. **Verification.** A locked artifact is used only when its file has the locked SHA-256,
@@ -85,8 +88,13 @@ replaced.
    over `http` only to a loopback address. URLs in the manifest never carry credentials, a query
    or a fragment. Credentials come from `INGOT_MAVEN_<ID>_USERNAME` and `_PASSWORD`, or from
    `$INGOT_HOME/maven/credentials.toml`, which must not be readable by other users; never from the
-   manifest, the lock or a process argument. Checksum policy is `fail`; snapshots are disabled; POM
-   repository declarations are ignored.
+   manifest, the lock or a process argument; the file must be a regular file owned by the user.
+   Checksum policy is `fail`; snapshots are disabled; POM repository declarations are ignored; a
+   POM that is missing or cannot be read fails the resolution (strict descriptor policy) instead
+   of silently dropping dependencies; POMs see an allowlist of JDK and OS system properties, not
+   every `-D` of the host JVM. A repository can pin groups (`groups = ["com.acme"]`): artifacts
+   of those groups, and of groups below them, are requested from that repository only, never from
+   Central or another one.
 10. **API for ING-16.** `MavenResolver.lock(dir, resolution, options)` after the core's lock, then
     `MavenResolution.classpath(COMPILE | RUNTIME | TEST)`, with options `locked`, `offline`,
     `refresh` and `verify`.
@@ -113,8 +121,12 @@ replaced.
 
 ### Risks
 
-- A dependency confusion between repositories (the same coordinate published in two places).
-  Mitigation: the locked SHA-256 fails a different file; repositories are chosen only by the root.
+- A dependency confusion between repositories (the same coordinate published on Central and in a
+  private repository). The locked SHA-256 protects only after the first lock: the first
+  resolution, and every new artifact or version bump after it, trust the repository order, and
+  Central is first. Mitigation: pin private groups to their repository with `groups`, so they are
+  never requested from Central; the lock records the serving repository of every artifact, so a
+  change of source shows in review; repositories are chosen only by the root manifest.
 - A cold resolution trusts the repository, as the first `ingot lock` trusts a git host.
   Mitigation: the lock makes later changes loud; release signatures are planned for v1.0.0.
 - Maven Resolver upgrades change mediation details. Mitigation: the lock pins the result; a

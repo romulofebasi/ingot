@@ -112,7 +112,7 @@ class LockfileTest {
                 List.of(edited)), "an edited entry");
     }
     private static final MavenLockEntry DATABIND = new MavenLockEntry("com.fasterxml.jackson.core:jackson-databind", "2.18.2", "compile",
-            "sha256:" + "3".repeat(64), List.of("com.fasterxml.jackson.core:jackson-annotations", "com.fasterxml.jackson.core:jackson-core"));
+            "central", "sha256:" + "3".repeat(64), List.of("com.fasterxml.jackson.core:jackson-annotations", "com.fasterxml.jackson.core:jackson-core"));
     private static final MavenLockEntry ANNOTATIONS = new MavenLockEntry("com.fasterxml.jackson.core:jackson-annotations", "2.18.2",
             "compile", "sha256:" + "4".repeat(64), List.of());
 
@@ -130,6 +130,7 @@ class LockfileTest {
                 artifact = "com.fasterxml.jackson.core:jackson-databind"
                 version = "2.18.2"
                 scope = "compile"
+                repository = "central"
                 hash = "sha256:%s"
                 dependencies = ["com.fasterxml.jackson.core:jackson-annotations", "com.fasterxml.jackson.core:jackson-core"]
                 """.formatted("3".repeat(64))), text);

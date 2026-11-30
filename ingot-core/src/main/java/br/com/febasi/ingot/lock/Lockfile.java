@@ -36,7 +36,7 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven) 
     public static final String FILE_NAME = "ingot.lock";
     public static final int FORMAT = 1;
     private static final Set<String> KEYS = Set.of("path", "version", "source", "subdir", "tag", "commit", "hash", "dependencies");
-    private static final Set<String> MAVEN_KEYS = Set.of("artifact", "version", "scope", "hash", "dependencies");
+    private static final Set<String> MAVEN_KEYS = Set.of("artifact", "version", "scope", "repository", "hash", "dependencies");
     /** Names what the inputs digest covers; change it whenever resolution reads something new. */
     private static final String INPUTS_DOMAIN = "ingot.lock inputs 1\n";
     /** Names what {@link #digest()} covers. */
@@ -139,6 +139,9 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven) 
             field(sb, "artifact", m.artifact());
             field(sb, "version", m.version());
             field(sb, "scope", m.scope());
+            if (!m.repository().isEmpty()) {
+                field(sb, "repository", m.repository());
+            }
             field(sb, "hash", m.hash());
             list(sb, "dependencies", m.dependencies());
         }
@@ -264,7 +267,7 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven) 
     private static MavenLockEntry mavenEntry(TomlTable t) {
         keys(t, MAVEN_KEYS, "maven");
         return new MavenLockEntry(required(t, "artifact", "maven"), required(t, "version", "maven"), required(t, "scope", "maven"),
-                required(t, "hash", "maven"), strings(t, "dependencies"));
+                optional(t, "repository"), required(t, "hash", "maven"), strings(t, "dependencies"));
     }
 
     private static void keys(TomlTable t, Set<String> allowed, String table) {

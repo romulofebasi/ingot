@@ -9,10 +9,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -86,18 +89,35 @@ final class Credentials {
     }
 
     private TomlTable table() {
-        if (table != null || !Files.isRegularFile(file)) {
+        if (table != null || !Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
             return table;
         }
-        PosixFileAttributeView posix = Files.getFileAttributeView(file, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
         try {
+            BasicFileAttributes before = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!before.isRegularFile()) {
+                throw new IngotException(file + " is not a regular file; credentials are read from a regular file owned by you");
+            }
+            PosixFileAttributeView posix = Files.getFileAttributeView(file, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
             if (posix != null) {
-                Set<PosixFilePermission> perms = posix.readAttributes().permissions();
+                PosixFileAttributes attributes = posix.readAttributes();
+                String owner = attributes.owner().getName();
+                String user = System.getProperty("user.name");
+                if (!owner.equals(user)) {
+                    throw new IngotException(file + " is owned by " + owner + ", not by " + user
+                            + "; credentials are read from a regular file owned by you");
+                }
+                Set<PosixFilePermission> perms = attributes.permissions();
                 if (perms.stream().anyMatch(p -> p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_"))) {
                     throw new IngotException(file + " can be read by other users; it holds credentials, so make it private: chmod 600 " + file);
                 }
             }
             String text = Files.readString(file, StandardCharsets.UTF_8);
+            BasicFileAttributes after = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            // What was checked is what was read: a file swapped between the check and the read fails.
+            if (!after.isRegularFile() || !Objects.equals(before.fileKey(), after.fileKey())
+                    || !before.lastModifiedTime().equals(after.lastModifiedTime())) {
+                throw new IngotException(file + " changed while it was read; run again");
+            }
             try {
                 table = TomlParser.parse(file.toString(), text);
             } catch (TomlException e) {

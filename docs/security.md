@@ -61,21 +61,45 @@ In standalone mode `ingot-maven-resolver` downloads `maven:` artifacts itself
 - **Pinned bytes.** `ingot.lock` records the SHA-256 of every artifact, computed by Ingot. A
   locked version whose file differs, from the repository or from the local cache, fails the
   build and the file is deleted; the repository's SHA-1 only protects the transfer.
+- **The lock is not trusted when edited.** `maven-inputs` covers the `[[maven]]` entries
+  themselves, so an artifact added, downgraded or dropped by hand in `ingot.lock` (for example in
+  a pull request that changes only the lock) never takes the fast path: the graph is resolved
+  again and `--locked` fails on the difference.
 - **Checksums fail closed.** A checksum mismatch or a missing checksum fails the download.
 - **The root chooses repositories.** Only `[maven-repositories]` of the root manifest and Maven
   Central are used. Repositories of dependency manifests and `<repositories>` in POMs are
-  ignored, so a dependency cannot redirect resolution. A coordinate published in a second
-  repository with other bytes fails against the lock.
+  ignored, so a dependency cannot redirect resolution. Every `[[maven]]` entry records the
+  repository that served it, so a change of source shows in the lock diff.
+- **Dependency confusion.** The locked SHA-256 protects an artifact only after it is locked. The
+  first resolution, and every new artifact or version bump after it, trust the repository order,
+  and Maven Central is first: a private coordinate published on Central by someone else would be
+  taken from Central. Pin private groups to their repository,
+  `corp = { url = "https://maven.example.com/releases", groups = ["com.acme"] }`, and artifacts
+  of `com.acme` and the groups below it are requested from `corp` only, never from Central.
+- **POMs fail closed and see little.** A POM that is missing or cannot be read (an invalid
+  coordinate, an undefined entity) fails the resolution instead of dropping its dependencies.
+  POMs see only `java.version`, `java.specification.version`, `java.vendor`, `os.name`,
+  `os.arch`, `os.version` and the separators, so a secret `-D` of the JVM that runs Ingot (a
+  Gradle daemon) cannot steer a profile.
 - **HTTPS.** Plain `http` needs `allow-http = true` per repository, and credentials go over
   `http` only to a loopback address.
 - **Credentials.** Read from `INGOT_MAVEN_<ID>_USERNAME` and `_PASSWORD` or from
-  `$INGOT_HOME/maven/credentials.toml`, which must be private to its owner. Never from or into
-  the manifest, the lock, a URL, a process argument or a message. `~/.m2/settings.xml` is not read.
+  `$INGOT_HOME/maven/credentials.toml`. On POSIX systems the file must be a regular file (not a
+  link) owned by the current user and readable by nobody else, and it is checked again after it
+  is read, so a file swapped in between is refused. Never from or into the manifest, the lock, a
+  URL, a process argument or a message. `~/.m2/settings.xml` is not read.
 - **No snapshots, no system scope.** Neither can be pinned, so both are refused.
 - **Not covered.** The first resolution trusts the repository, as the first `ingot lock` trusts
   a git host. Anyone who can write `$INGOT_HOME/maven` can change a jar and its verification
   record together until `verify` hashes every file again; CI that restores the home from a cache
   should resolve with `verify`.
+- **Windows.** File identity is not available, so a verification record relies on the jar's
+  size and modification time only; an edit that keeps both is caught only by `verify`. The
+  permissions and owner of `credentials.toml` are not checked: protect it with the profile's ACLs,
+  or use the environment variables.
+- **No download size limit.** Maven Resolver offers no cheap cap on the size of a downloaded file,
+  so a hostile repository can fill the disk of `$INGOT_HOME`. Downloads happen only on a cold
+  resolution or a missing file, from repositories the root manifest names.
 
 ## CI and private repositories
 

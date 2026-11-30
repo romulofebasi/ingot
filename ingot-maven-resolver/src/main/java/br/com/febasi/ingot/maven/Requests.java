@@ -1,6 +1,9 @@
 package br.com.febasi.ingot.maven;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.lock.Lockfile;
+import br.com.febasi.ingot.lock.MavenLock;
+import br.com.febasi.ingot.lock.MavenLockEntry;
 import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.MavenDependency;
@@ -47,8 +50,8 @@ import org.eclipse.aether.version.VersionScheme;
  * mediation lets it win over any transitive version of the same artifact.
  */
 final class Requests {
-    /** Names what {@link #digest()} covers; change it whenever the requests or their meaning change. */
-    private static final String DOMAIN = "ingot.lock maven inputs 1\n";
+    /** Names what {@link #digest(List)} covers; change it whenever the requests or their meaning change. */
+    private static final String DOMAIN = "ingot.lock maven inputs 2\n";
 
     /** One reconciled request. */
     record Root(String group, String artifact, String version, boolean compile, boolean runtime) {
@@ -190,19 +193,25 @@ final class Requests {
     }
 
     /**
-     * The {@code maven-inputs} digest: the repositories, the reconciled requests in order and
-     * the provided coordinates. The lock answers alone while it matches (docs/lockfile.md).
+     * The {@code maven-inputs} digest: the repositories with their pinned groups, the reconciled
+     * requests in order, the provided coordinates and the {@code [[maven]]} entries of
+     * {@code artifacts}. The lock answers alone while it matches (docs/lockfile.md).
      */
-    String digest() {
+    String digest(List<MavenLockEntry> artifacts) {
         StringBuilder sb = new StringBuilder(DOMAIN);
         for (MavenRepository r : repositories) {
-            sb.append("repository ").append(r.id()).append(' ').append(r.url()).append('\n');
+            sb.append("repository ").append(r.id()).append(' ').append(r.url()).append(' ').append(String.join(",", r.groups()))
+                    .append('\n');
         }
         for (Root r : roots) {
             sb.append("root ").append(r.key()).append(' ').append(r.version()).append(' ').append(r.scope()).append('\n');
         }
         provided.entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .forEach(e -> sb.append("provided ").append(e.getKey()).append(' ').append(e.getValue()).append('\n'));
+        // The locked entries themselves, rendered as the lock renders them: a hand edit of
+        // [[maven]] (an added, downgraded or dropped artifact) no longer matches, so the graph is
+        // resolved again and compared, as Lockfile.inputs does for [[package]].
+        sb.append(new Lockfile(List.of(), "", new MavenLock("", artifacts)).render());
         try {
             return "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(sb.toString().getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {

@@ -268,6 +268,12 @@
               "description": "Accept plain http for this repository. Credentials are still sent over http only to a loopback address.",
               "type": "boolean",
               "default": false
+            },
+            "groups": {
+              "description": "Group ids pinned to this repository: an artifact of one of these groups, or of a group below one (`com.acme` covers `com.acme.billing`), is requested from this repository only, never from Maven Central or another repository. A group can be pinned to one repository only.",
+              "type": "array",
+              "items": { "type": "string", "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$" },
+              "examples": [["com.acme"]]
             }
           },
           "if": { "not": { "required": ["allow-http"], "properties": { "allow-http": { "const": true } } } },
