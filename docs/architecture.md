@@ -244,19 +244,28 @@ level, and in objects transferred:
 | :-- | :-- | :-- |
 | No mirror yet | One `git fetch --depth=1 url +refs/tags/*:refs/tags/*` into a new mirror; the tags are read from it, with no `ls-remote` | Every tag and the commit and tree it names, no history and no branches |
 | Mirror holds every commit the tags name | One `git ls-remote --tags` | The tag list |
-| A commit is missing (a new release, a `rev`) | `ls-remote`, then `git fetch --depth=1 url +<commit>:refs/tags/<tag>` | That commit and its tree only, with objects the mirror already has left out |
+| A tagged commit is missing (a new release) | `ls-remote`, then `git fetch --depth=1 url +<commit>:refs/tags/<tag>` | That commit and its tree only, with objects the mirror already has left out |
+| A `rev` commit | `ls-remote`, then, unless a branch or tag in the mirror already reaches it, every branch and tag with full history (`--unshallow`), as Ingot 0.2 fetched | The history of the repository's branches and tags |
 
 - Fetching by commit id skips the request that lists refs, so it costs one round trip less
   than fetching by name. Protocol v2, the default since git 2.26, serves any commit the host
   has; protocol v0 (`protocol.version=0` in the user's configuration, or an old server)
-  serves a commit a tag advertises, which covers every tagged release. A host that refuses
-  the id, in practice a `rev` commit no tag names over protocol v0, gets the fetch Ingot 0.2
-  did: every branch and tag with full history (`--unshallow`).
+  serves a commit a tag advertises. Only a commit that a tag of the same repository names,
+  as `ls-remote` just reported it, is fetched by id.
+- A `rev` commit is never fetched by id. Hosts that share object storage between forks
+  (GitHub) serve any fork's commit by id through the parent repository, so a commit that
+  only an attacker's fork holds would resolve under the parent's URL, which is what the
+  manifest, the lock and a reviewer see. A `rev` must be reachable from a branch or tag the
+  host advertises for that repository, as in Ingot 0.2: the mirror's branches and tags are
+  checked with `git for-each-ref --contains`, and when none reaches the commit (a shallow
+  mirror, or a commit cached without its branch) every branch and tag is fetched with full
+  history and checked again. A commit still unreachable is refused, whether the host served
+  it or it was already in the mirror. Refs Ingot writes for itself never count.
 - A repository without tags (pinned by `rev` only) gets an empty mirror: the shallow fetch of
   no tags fails without a message, so Ingot lists the tags to tell it from an unreachable
   host, at the cost of one extra request on that path only.
-- A commit fetched alone is kept under its tag names, or under `refs/ingot/commits/` for a
-  revision, so it stays reachable and is never removed by `git gc`.
+- A commit fetched alone is kept under its tag names, so it stays reachable and is never
+  removed by `git gc`.
 - `--depth=1` leaves the tree of each fetched commit complete, so the content hash
   ([ADR-0004](adr/0004-lockfile-as-integrity-record.md)) is computed exactly as before, and the
   same commit hashes the same through a shallow mirror, a complete one or a vendored copy.
@@ -271,7 +280,7 @@ level, and in objects transferred:
   faster, but it advertises every ref of the repository (on some hosts, every pull request),
   which v2 restricts to `refs/tags/`.
 - A mirror written by Ingot 0.2 (complete, with branches) keeps working unchanged: it is
-  listed with `ls-remote`, and a commit it lacks is fetched alone into it. Nothing is
+  listed with `ls-remote`, and a tagged commit it lacks is fetched alone into it. Nothing is
   migrated.
 
 The layout above is v0.2.0. From v0.3.0 the global store of

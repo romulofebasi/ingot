@@ -213,7 +213,32 @@ public final class GitSource implements PackageSource {
             throw new IngotException("commit " + commit + " of " + ref.path() + " was not found in " + ref.url()
                     + " (it must be reachable from a branch or tag)");
         }
+        if (!offline && !reachable(mirror, commit)) {
+            // The mirror may be shallow, or hold the commit without the branch that reaches it.
+            MirrorLock lock = MirrorLock.acquire(mirror);
+            try {
+                fetchEverything(ref, mirror);
+            } finally {
+                lock.close();
+            }
+            if (!reachable(mirror, commit)) {
+                throw new IngotException("commit " + commit + " of " + ref.path() + " is not reachable from any branch or tag of "
+                        + ref.url() + ". A rev must be part of the repository's own history; a commit only a fork or the host's"
+                        + " shared object storage serves is refused.");
+            }
+        }
         return commit;
+    }
+
+    /**
+     * Whether a branch or tag of the mirror, as fetched from its host, reaches {@code commit}.
+     * Hosts that share object storage between forks (GitHub) serve a fork's commit when asked
+     * for it by id through the parent repository, so a commit being served proves nothing.
+     */
+    private boolean reachable(Path mirror, String commit) {
+        GitRunner.Result r = git.run(mirror, List.of("for-each-ref", "--count=1", "--format=%(refname)", "--contains", commit,
+                "refs/heads", "refs/tags"));
+        return r.exitCode() == 0 && !r.out().isBlank();
     }
 
     @Override
@@ -432,13 +457,14 @@ public final class GitSource implements PackageSource {
     }
 
     /**
-     * Fetches one commit into an existing mirror, holding its lock, without its history, by its
-     * id. Protocol v2 serves any commit the host has without a round trip to list refs; protocol
-     * v0 serves a commit a tag advertises. A host that refuses the id (a {@code rev} commit no
-     * tag names, over protocol v0) gets the fetch Ingot 0.2 did: every branch and tag with full
-     * history. The commit is kept under its tag names, or under {@code refs/ingot/commits/}, so it
-     * stays reachable. Returns whether the mirror holds the commit; a failure is reported by the
-     * caller that reads it.
+     * Fetches one commit into an existing mirror, holding its lock. A commit a tag of the host
+     * names is fetched alone, by its id and without its history: protocol v2 serves it without a
+     * round trip to list refs, protocol v0 because the tag advertises it, and it is kept under
+     * its tag names so it stays reachable. A commit no tag names (a {@code rev}) is never fetched
+     * by id, because hosts that share objects between forks would serve a fork's commit; it gets
+     * the fetch Ingot 0.2 did, every branch and tag with full history, and {@link #revision}
+     * checks that one of them reaches it. Returns whether the mirror holds the commit; a failure
+     * is reported by the caller that reads it.
      */
     private boolean fetchCommit(PackageRef ref, String commit) {
         Path mirror = mirror(ref);
@@ -453,25 +479,33 @@ public final class GitSource implements PackageSource {
                     tags.add(v.tag());
                 }
             }
-            List<String> byId = new ArrayList<>(SNAPSHOT);
-            byId.add(ref.url());
-            if (tags.isEmpty()) {
-                byId.add("+" + commit + ":refs/ingot/commits/" + commit);
+            if (!tags.isEmpty()) {
+                List<String> byId = new ArrayList<>(SNAPSHOT);
+                byId.add(ref.url());
+                tags.forEach(t -> byId.add("+" + commit + ":refs/tags/" + t));
+                if (git.run(mirror, byId).exitCode() == 0 && has(mirror, commit)) {
+                    return true;
+                }
             }
-            tags.forEach(t -> byId.add("+" + commit + ":refs/tags/" + t));
-            if (git.run(mirror, byId).exitCode() == 0 && has(mirror, commit)) {
-                return true;
-            }
-            List<String> everything = new ArrayList<>(List.of("fetch", "--quiet", "--force", "--no-write-fetch-head"));
-            if (git.run(mirror, List.of("rev-parse", "--is-shallow-repository")).out().strip().equals("true")) {
-                everything.add("--unshallow");
-            }
-            everything.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*", "+refs/heads/*:refs/heads/*"));
-            git.run(mirror, everything);
+            fetchEverything(ref, mirror);
             return has(mirror, commit);
         } finally {
             lock.close();
         }
+    }
+
+    /**
+     * Fetches every branch and tag of {@code ref} with full history, as Ingot 0.2 did. Used for
+     * a commit no tag names (a {@code rev}), which must then be reachable from one of them, and
+     * when the host refuses a tagged commit by id. Called with the mirror lock held.
+     */
+    private void fetchEverything(PackageRef ref, Path mirror) {
+        List<String> everything = new ArrayList<>(List.of("fetch", "--quiet", "--force", "--no-write-fetch-head"));
+        if (git.run(mirror, List.of("rev-parse", "--is-shallow-repository")).out().strip().equals("true")) {
+            everything.add("--unshallow");
+        }
+        everything.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*", "+refs/heads/*:refs/heads/*"));
+        git.run(mirror, everything);
     }
 
     /** A fetch of snapshots: the named objects without history, and no tags followed. */

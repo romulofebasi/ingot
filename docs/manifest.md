@@ -61,7 +61,7 @@ A path is a host followed by at least two segments: `github.com/acme/money-java`
 | `"1.4.0"` | Minimum version 1.4.0 within major 1. The build uses the highest minimum anyone in the graph requires. |
 | `{ version = "1.4.0" }` | Same as above. |
 | `{ tag = "v1.4.0" }` | Same requirement, spelled as the tag. The tag must be a semver tag. |
-| `{ rev = "a91f3c0e..." }` | A full 40 or 64 character commit. Only allowed in the root manifest, for validating an unreleased change; replace it with a version before release. |
+| `{ rev = "a91f3c0e..." }` | A full 40 or 64 character commit, reachable from a branch or tag of that repository; a commit that only a fork holds is refused, even when the host serves it through this URL. Only allowed in the root manifest, for validating an unreleased change; replace it with a version before release. |
 | `{ version = "1.4.0", git = "git@github.com:acme/money-java.git" }` | Override the URL. Any key also accepts `git`. |
 
 Versions are written without the `v`; tags are `vMAJOR.MINOR.PATCH` with an optional

@@ -141,12 +141,48 @@ class MinimalFetchTest {
     }
 
     @Test
-    void aRevisionIsFetchedByItsCommitIdWithoutTheHistoryBeforeIt() {
+    void aRevisionOnABranchOfTheRepositoryResolves() {
         GitSource s = source(new GitRunner());
         assertEquals(between, s.revision(ref, between));
         assertEquals("money", s.manifest(ref, between).pkg().name());
-        String before = repo.git("rev-parse", between + "~1").strip();
-        assertFalse(inMirror(s, before), "the parent of a pinned revision is not downloaded");
+    }
+
+    @Test
+    void aCachedRevisionIsCheckedAgainstTheBranchesOfTheHostBeforeItIsRefused() {
+        // A shallow mirror holds the commit but not the branch history that reaches it.
+        GitSource first = source(new GitRunner());
+        first.versions(ref);
+        new GitRunner().check(first.mirror(ref), List.of("fetch", "--quiet", "--depth=1", "--no-write-fetch-head", repo.url(),
+                "+" + between + ":refs/ingot/commits/" + between));
+        assertEquals(between, source(new GitRunner()).revision(ref, between));
+    }
+
+    @Test
+    void aRevisionTheHostServesButNoBranchOrTagReachesIsRefused() {
+        // GitHub serves any commit of any fork through the parent repository when it is asked
+        // by id. A host that allows any id in a want reproduces that: the commit exists on the
+        // host, but no ref of this repository reaches it.
+        repo.git("checkout", "--quiet", "-b", "fork");
+        repo.file("src/main/java/com/acme/Money.java", "package com.acme; public class Money { /* backdoor */ }\n");
+        String foreign = repo.commit("only in a fork");
+        repo.git("checkout", "--quiet", "main");
+        repo.git("branch", "--quiet", "-D", "fork");
+        repo.git("config", "uploadpack.allowAnySHA1InWant", "true");
+
+        IngotException served = assertThrows(IngotException.class, () -> source(new GitRunner()).revision(ref, foreign));
+        assertEquals("commit " + foreign + " of example.com/acme/money was not found in " + repo.url()
+                + " (it must be reachable from a branch or tag)", served.getMessage(), "a rev is never fetched by its id");
+
+        // The same commit already in the mirror, fetched by id under a ref of Ingot's own (as a
+        // development build did) or planted, is refused too: only branches and tags count.
+        GitSource s = source(new GitRunner());
+        new GitRunner().check(s.mirror(ref), List.of("fetch", "--quiet", "--no-write-fetch-head", repo.url(),
+                "+" + foreign + ":refs/ingot/commits/" + foreign));
+        assertTrue(inMirror(s, foreign));
+        IngotException cached = assertThrows(IngotException.class, () -> s.revision(ref, foreign));
+        assertEquals("commit " + foreign + " of example.com/acme/money is not reachable from any branch or tag of " + repo.url()
+                + ". A rev must be part of the repository's own history; a commit only a fork or the host's shared object"
+                + " storage serves is refused.", cached.getMessage());
     }
 
     @Test
