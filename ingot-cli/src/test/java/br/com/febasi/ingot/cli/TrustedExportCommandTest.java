@@ -49,6 +49,7 @@ class TrustedExportCommandTest {
         Files.writeString(worker.resolve("ingot.toml"), """
                 [package]
                 name = "billing"
+                transport = "import"
 
                 [dependencies]
                 "example.com/acme/money" = { version = "1.4.0", git = "%s" }

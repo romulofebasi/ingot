@@ -578,6 +578,8 @@ class IngotSettingsPluginTest {
 
     @Test
     void anImportedBundleBuildsInLockedModeWithoutTheHostsOrTheCache() throws Exception {
+        Path toml = app.resolve("ingot.toml");
+        Files.writeString(toml, Files.readString(toml).replace("name = \"billing\"\n", "name = \"billing\"\ntransport = \"import\"\n"));
         Workspace worker = new Workspace(app, new GitSource(home, new GitRunner(), w -> {}));
         worker.lock(false, true);
         Path bundle = tmp.resolve("bundle");

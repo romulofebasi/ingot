@@ -67,7 +67,7 @@ class TrustedExportTest {
     }
 
     private void manifest(Path dir, String moneyVersion) throws IOException {
-        Files.writeString(dir.resolve("ingot.toml"), "[package]\nname = \"billing\"\n\n[dependencies]\n"
+        Files.writeString(dir.resolve("ingot.toml"), "[package]\nname = \"billing\"\ntransport = \"import\"\n\n[dependencies]\n"
                 + "\"" + MONEY + "\" = { version = \"" + moneyVersion + "\", git = \"" + money.url() + "\" }\n");
     }
 
@@ -273,6 +273,8 @@ class TrustedExportTest {
     @Test
     void aProjectThatVendorsCannotAlsoImport() throws Exception {
         workspace(worker, tmp.resolve("worker-home")).export(bundle, "ingot test");
+        Path toml = worker.resolve("ingot.toml");
+        Files.writeString(toml, Files.readString(toml).replace("transport = \"import\"", "transport = \"vendor\""));
         workspace(worker, tmp.resolve("worker-home")).vendor("ingot test");
 
         IngotException e = assertThrows(IngotException.class,

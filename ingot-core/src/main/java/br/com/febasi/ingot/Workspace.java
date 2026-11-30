@@ -224,9 +224,14 @@ public final class Workspace {
      * its locked hash is not hashed again (docs/lockfile.md, "Verify once").
      */
     public List<Materialized> fetch(boolean refresh) {
+        return fetch(refresh, true);
+    }
+
+    /** {@link #fetch(boolean)}; without {@code bundles} no vendored or imported tree is read, as export needs. */
+    private List<Materialized> fetch(boolean refresh, boolean bundles) {
         Lockfile lock = lockfile().orElseThrow(() -> new IngotException(
                 "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
-        PackageSource source = commandSource(Optional.of(lock), true, refresh);
+        PackageSource source = bundles ? commandSource(Optional.of(lock), true, refresh) : this.source;
         Optional<PackageSource> offline = refresh ? Optional.empty() : source.offline();
         List<Materialized> out = new ArrayList<>();
         try (Batch<Materialized> batch = parallel.start(lock.entries(), LockEntry::source, e -> {
@@ -403,8 +408,9 @@ public final class Workspace {
         }
         String label = vendored ? VENDOR_DIRECTORY : IMPORT_DIRECTORY;
         Path path = inProject(label);
-        if (vendored) {
-            optedIn(PackageInfo.VENDOR, label);
+        optedIn(vendored ? PackageInfo.VENDOR : PackageInfo.IMPORT, label);
+        if (imported) {
+            ImportRecords.check(source, dir, path);
         }
         Bundle bundle = Bundle.open(path, label);
         Optional<String> reason = lock.isEmpty() ? Optional.of("there is no " + Lockfile.FILE_NAME) : bundle.mismatch(lock.get());
@@ -522,8 +528,10 @@ public final class Workspace {
     /**
      * Fetches and verifies every locked package, as {@link #fetch()} does, and writes them as a
      * bundle into {@code target}, which must not exist or be empty ({@code ingot fetch --export},
-     * docs/trusted-export.md). It never resolves: it exports exactly what the lock pins.
-     * Returns the number of packages.
+     * docs/trusted-export.md). It never resolves: it exports exactly what the lock pins. It
+     * never reads a vendored tree or an imported bundle either: every tree comes from git (or
+     * the verified cache) and is checked against its locked hash, so a worker on a branch that
+     * vendors cannot pass on a forged tree. Returns the number of packages.
      *
      * @param tool the Ingot writing the record, for example {@code ingot 0.6.0}
      */
@@ -531,6 +539,17 @@ public final class Workspace {
         Lockfile lock = lockfile().orElseThrow(() -> new IngotException(
                 "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
         Path dest = target.toAbsolutePath().normalize();
+        if (Files.isSymbolicLink(dest)) {
+            throw new IngotException(dest + " is a symbolic link; export writes a new directory and does not follow links");
+        }
+        Path parent;
+        try {
+            // The real parent: temporary trees are created and renamed there, never through a link.
+            parent = Files.createDirectories(dest.getParent()).toRealPath();
+        } catch (IOException e) {
+            throw new IngotException("cannot create " + dest.getParent() + ": " + e.getMessage(), e);
+        }
+        dest = parent.resolve(dest.getFileName().toString());
         if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
             if (!Files.isDirectory(dest, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IngotException(dest + " is not a directory; export writes a new bundle");
@@ -543,12 +562,12 @@ public final class Workspace {
                 throw new IngotException("cannot read " + dest + ": " + e.getMessage(), e);
             }
         }
-        List<Materialized> trees = fetch(false);
+        List<Materialized> trees = fetch(false, false);
         Map<String, Path> byPath = new LinkedHashMap<>();
         for (int i = 0; i < trees.size(); i++) {
             byPath.put(lock.entries().get(i).path(), trees.get(i).directory());
         }
-        Bundle.write(dest, dest.getParent(), dest.toString(), Provenance.EXPORT, tool, lock, byPath);
+        Bundle.write(dest, parent, target.toString(), Provenance.EXPORT, tool, lock, byPath);
         return lock.entries().size();
     }
 
@@ -567,10 +586,17 @@ public final class Workspace {
             throw new IngotException(dir + " vendors its packages in " + VENDOR_DIRECTORY
                     + "; a project uses one transport, so it does not import bundles");
         }
+        if (!manifest().pkg().transport().equals(PackageInfo.IMPORT)) {
+            throw new IngotException("importing is an explicit choice: add transport = \"import\" under [package] in "
+                    + ManifestParser.FILE_NAME + " first, so the change shows in review (docs/trusted-export.md)");
+        }
+        Path target = inProject(IMPORT_DIRECTORY);
+        Path scratch = inProject(SCRATCH_DIRECTORY);
         Path source = from.toAbsolutePath().normalize();
         Bundle bundle = Bundle.open(source, source.toString());
         bundle.verify(lock);
-        bundle.copyTo(dir.resolve(IMPORT_DIRECTORY), dir.resolve(SCRATCH_DIRECTORY), IMPORT_DIRECTORY, lock);
+        bundle.copyTo(target, scratch, IMPORT_DIRECTORY, lock);
+        ImportRecords.write(this.source, dir, target);
         return lock.entries().size();
     }
 
