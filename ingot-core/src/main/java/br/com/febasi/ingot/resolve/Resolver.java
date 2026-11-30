@@ -65,7 +65,20 @@ public final class Resolver {
      * What an existing lock records for one package: its source URL, its version (or
      * {@value ResolvedPackage#REVISION}) and its commit.
      */
-    public record Locked(String url, String version, String commit) {}
+    public record Locked(String url, String subdir, String version, String commit) {
+        public Locked {
+            subdir = subdir == null ? "" : subdir;
+        }
+
+        /** An entry of a package at the root of its repository. */
+        public Locked(String url, String version, String commit) {
+            this(url, "", version, commit);
+        }
+
+        boolean sameSource(PackageRef ref) {
+            return url.equals(ref.url()) && subdir.equals(ref.subdir());
+        }
+    }
 
     /**
      * A resolution and the paths of its packages that were answered from the lock and the
@@ -135,8 +148,19 @@ public final class Resolver {
 
     /** Resolves {@code root} and reports which packages the lock settled. */
     public Outcome resolveWithLock(Manifest root) {
+        return resolveWithLock(root, Set.of());
+    }
+
+    /**
+     * Resolves {@code root}, whose requirements are those of a whole workspace, and reports which
+     * packages the lock settled (ADR-0016). {@code local} holds the package paths of the
+     * workspace members: they are built from the workspace, so {@code root} does not require
+     * them, and a package resolved from git that requires one is an error, because the build
+     * would hold two copies of it.
+     */
+    public Outcome resolveWithLock(Manifest root, Set<String> local) {
         Set<String> online = new HashSet<>();
-        Map<String, String> urls = new HashMap<>();
+        Map<String, PackageRef> urls = new HashMap<>();
         Map<String, ResolvedPackage> revisions = new TreeMap<>();
         List<GitDependency> rootDeps = new ArrayList<>(root.gitDependencies());
         rootDeps.addAll(root.gitDevDependencies());
@@ -145,6 +169,7 @@ public final class Resolver {
         RuntimeException stop = null;
         for (GitDependency d : rootDeps) {
             try {
+                requireNotLocal(d, "root", local);
                 sameUrl(urls, d, "root");
             } catch (RuntimeException e) {
                 stop = e;
@@ -178,7 +203,7 @@ public final class Resolver {
             List<String> chain = List.of("root", r.path() + "@" + r.commit().substring(0, 12));
             first.add(new Expansion(chain, r.manifest().gitDependencies(), r.path(), true, () -> {}));
         }
-        List<Node> frontier = expand(first, List.of(), urls, revisions, online);
+        List<Node> frontier = expand(first, List.of(), urls, revisions, online, local);
 
         while (!frontier.isEmpty()) {
             List<Node> fresh = new ArrayList<>();
@@ -189,8 +214,8 @@ public final class Resolver {
             }
             List<Expansion> next = new ArrayList<>();
             List<Step> tail = List.of();
-            try (Batch<Manifest> batch = parallel.start(fresh, n -> urls.get(n.path()),
-                    n -> (n.settled() ? cache : source).manifest(new PackageRef(n.path(), urls.get(n.path())), n.version().commit()))) {
+            try (Batch<Manifest> batch = parallel.start(fresh, n -> urls.get(n.path()).url(),
+                    n -> (n.settled() ? cache : source).manifest(urls.get(n.path()), n.version().commit()))) {
                 for (int i = 0; i < fresh.size(); i++) {
                     Node n = fresh.get(i);
                     String key = key(n);
@@ -212,7 +237,7 @@ public final class Resolver {
                     next.add(new Expansion(append(n.chain(), key), m.gitDependencies(), key, true, () -> batch.report(at)));
                 }
             }
-            frontier = expand(next, tail, urls, revisions, online);
+            frontier = expand(next, tail, urls, revisions, online, local);
         }
 
         for (Map.Entry<String, Map<Long, Node>> e : majors.entrySet()) {
@@ -230,7 +255,7 @@ public final class Resolver {
         for (Node n : selected.values()) {
             String key = key(n);
             Manifest m = manifests.get(key);
-            out.add(new ResolvedPackage(new PackageRef(n.path(), urls.get(n.path())), n.version().version().toString(),
+            out.add(new ResolvedPackage(urls.get(n.path()), n.version().version().toString(),
                     n.version().tag(), n.version().commit(), m, gitPaths(m)));
         }
         out.sort((x, y) -> x.path().compareTo(y.path()));
@@ -244,10 +269,10 @@ public final class Resolver {
     }
 
     private Pinned pin(GitDependency d) {
-        PackageRef ref = new PackageRef(d.path(), d.url());
+        PackageRef ref = d.ref();
         String wanted = ((Requirement.Revision) d.requirement()).commit();
         Locked l = locked.get(d.path());
-        boolean settled = cache != null && l != null && l.url().equals(d.url()) && l.version().equals(ResolvedPackage.REVISION)
+        boolean settled = cache != null && l != null && l.sameSource(ref) && l.version().equals(ResolvedPackage.REVISION)
                 && l.commit().equals(wanted) && source.cachedRevision(ref, wanted);
         PackageSource from = settled ? cache : source;
         String commit = settled ? wanted : source.revision(ref, wanted);
@@ -263,7 +288,7 @@ public final class Resolver {
      */
     private boolean lockAllows(PackageRef ref, List<Version> wanted) {
         Locked l = locked.get(ref.path());
-        if (cache == null || l == null || !l.url().equals(ref.url()) || l.version().equals(ResolvedPackage.REVISION)) {
+        if (cache == null || l == null || !l.sameSource(ref) || l.version().equals(ResolvedPackage.REVISION)) {
             return false;
         }
         Version at = Version.tryParse(l.version()).orElse(null);
@@ -312,12 +337,14 @@ public final class Resolver {
     /**
      * The next level: the tagged versions {@code sources} require, in traversal order. The
      * rules checked without I/O are applied first and cut the level at the first violation;
-     * the tags of every package still wanted are then listed in parallel, one call per URL,
-     * and the steps are replayed in order, so the first failure is the one a sequential run
-     * meets. {@code tail} holds what follows the last source (the failure of a later manifest).
+     * the tags of every package still wanted are then listed in parallel, one call per package
+     * (calls for one repository URL never overlap, so the packages of one repository share its
+     * listing), and the steps are replayed in order, so the first failure is the one a
+     * sequential run meets. {@code tail} holds what follows the last source (the failure of a
+     * later manifest).
      */
-    private List<Node> expand(List<Expansion> sources, List<Step> tail, Map<String, String> urls,
-            Map<String, ResolvedPackage> revisions, Set<String> online) {
+    private List<Node> expand(List<Expansion> sources, List<Step> tail, Map<String, PackageRef> urls,
+            Map<String, ResolvedPackage> revisions, Set<String> online, Set<String> local) {
         List<Step> steps = new ArrayList<>();
         Map<String, PackageRef> listed = new LinkedHashMap<>();
         Map<String, List<Version>> wanted = new HashMap<>();
@@ -327,6 +354,7 @@ public final class Resolver {
             for (GitDependency d : x.deps()) {
                 try {
                     if (x.check()) {
+                        requireNotLocal(d, x.where(), local);
                         sameUrl(urls, d, x.where());
                         requireNoRevision(d, x.where());
                     }
@@ -336,9 +364,9 @@ public final class Resolver {
                     break;
                 }
                 if (!revisions.containsKey(d.path()) && d.requirement() instanceof Requirement.Minimum min) {
-                    PackageRef ref = new PackageRef(d.path(), d.url());
-                    listed.putIfAbsent(ref.url(), ref);
-                    wanted.computeIfAbsent(ref.url(), u -> new ArrayList<>()).add(min.version());
+                    PackageRef ref = d.ref();
+                    listed.putIfAbsent(ref.path(), ref);
+                    wanted.computeIfAbsent(ref.path(), u -> new ArrayList<>()).add(min.version());
                     steps.add(new Lookup(new Want(ref, min.version(), x.chain())));
                 }
             }
@@ -356,17 +384,17 @@ public final class Resolver {
         Map<String, Boolean> tryCache = new HashMap<>();
         for (int i = 0; i < refs.size(); i++) {
             PackageRef ref = refs.get(i);
-            index.put(ref.url(), i);
-            tryCache.put(ref.url(), !online.contains(ref.url()) && lockAllows(ref, wanted.get(ref.url())));
+            index.put(ref.path(), i);
+            tryCache.put(ref.path(), !online.contains(ref.url()) && lockAllows(ref, wanted.get(ref.path())));
         }
         List<Node> next = new ArrayList<>();
         try (Batch<Listing> batch = parallel.start(refs, PackageRef::url,
-                ref -> list(ref, wanted.get(ref.url()), tryCache.get(ref.url())))) {
+                ref -> list(ref, wanted.get(ref.path()), tryCache.get(ref.path())))) {
             for (Step s : steps) {
                 switch (s) {
                     case Report r -> r.notices().run();
                     case Lookup l -> {
-                        Listing all = batch.get(index.get(l.want().ref().url()));
+                        Listing all = batch.get(index.get(l.want().ref().path()));
                         if (!all.settled()) {
                             online.add(l.want().ref().url());
                         }
@@ -389,10 +417,10 @@ public final class Resolver {
                 return tv;
             }
         }
-        String available = all.isEmpty() ? "it has no version tags (vMAJOR.MINOR.PATCH)"
+        String available = all.isEmpty() ? "it has no version tags (" + Version.tagPrefix(w.ref().subdir()) + "vMAJOR.MINOR.PATCH)"
                 : "available: " + all.stream().map(tv -> tv.version().toString()).collect(Collectors.joining(", "));
         throw new IngotException(String.join(" -> ", w.chain()) + " requires " + w.ref().path() + " " + w.version()
-                + ", but tag " + w.version().tag() + " does not exist; " + available);
+                + ", but tag " + w.ref().tag(w.version()) + " does not exist; " + available);
     }
 
     private static void requireNoRevision(GitDependency d, String where) {
@@ -401,13 +429,32 @@ public final class Resolver {
         }
     }
 
-    private static void sameUrl(Map<String, String> urls, GitDependency d, String where) {
-        String previous = urls.putIfAbsent(d.path(), d.url());
-        if (previous != null && !previous.equals(d.url())) {
-            throw new IngotException(where + " fetches " + d.path() + " from " + d.url() + ", but it is also fetched from "
-                    + previous + "; a package must have one source");
+    private static void requireNotLocal(GitDependency d, String where, Set<String> local) {
+        if (local.contains(d.path())) {
+            throw new IngotException(where + " requires " + d.path() + ", which is a member of this workspace. Members are"
+                    + " built from the workspace, and a package resolved from git cannot depend on one: the build would hold"
+                    + " two copies of it.");
         }
     }
+
+    /** One source per package: the same URL and the same subdirectory wherever it is required. */
+    private static void sameUrl(Map<String, PackageRef> urls, GitDependency d, String where) {
+        PackageRef ref = d.ref();
+        PackageRef previous = urls.putIfAbsent(d.path(), ref);
+        if (previous != null && !previous.url().equals(ref.url())) {
+            throw new IngotException(where + " fetches " + d.path() + " from " + d.url() + ", but it is also fetched from "
+                    + previous.url() + "; a package must have one source");
+        }
+        if (previous != null && !previous.subdir().equals(ref.subdir())) {
+            throw new IngotException(where + " reads " + d.path() + " from " + describe(ref.subdir()) + " of " + d.url()
+                    + ", but it is also read from " + describe(previous.subdir()) + "; a package must have one source");
+        }
+    }
+
+    private static String describe(String subdir) {
+        return subdir.isEmpty() ? "the repository root" : "the subdirectory " + subdir;
+    }
+
 
     private static String describe(Node n) {
         return String.join(" -> ", append(n.chain(), n.path() + "@" + n.version().version()));

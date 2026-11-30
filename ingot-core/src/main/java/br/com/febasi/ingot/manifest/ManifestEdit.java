@@ -16,7 +16,7 @@ public final class ManifestEdit {
     /**
      * {@code text} with the root requirement of {@code path} set to {@code version}: a plain
      * string or {@code version = "..."} gets {@code 1.5.0}, {@code tag = "..."} gets
-     * {@code v1.5.0}. A {@code rev} requirement is refused; a commit is chosen by hand.
+     * {@code v1.5.0} ({@code lib/v1.5.0} for a package in the subdirectory {@code lib}). A {@code rev} requirement is refused; a commit is chosen by hand.
      *
      * @throws IngotException when {@code path} is not a git dependency of {@code text}
      */
@@ -35,7 +35,8 @@ public final class ManifestEdit {
                     return replaceString(text, t.entry("version").valuePosition(), version.toString());
                 }
                 if (t.has("tag")) {
-                    return replaceString(text, t.entry("tag").valuePosition(), version.tag());
+                    String subdir = t.get("path") instanceof String p ? p : "";
+                    return replaceString(text, t.entry("tag").valuePosition(), version.tag(subdir));
                 }
                 if (t.has("rev")) {
                     throw new IngotException(path + " is pinned by rev in " + ManifestParser.FILE_NAME

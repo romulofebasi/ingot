@@ -61,7 +61,40 @@ class ManifestParserTest {
     }
 
     @Test
+    void readsAPackageInARepositorySubdirectory() {
+        Manifest m = ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST + """
+                [dependencies]
+                "github.com/acme/mono/libs/money" = { version = "1.2.0", path = "libs/money" }
+                "github.com/acme/mono/app" = { tag = "app/v0.3.0", path = "app", git = "git@github.com:acme/mono.git" }
+                "github.com/acme/mono" = "2.0.0"
+                """);
+        GitDependency money = m.gitDependencies().get(0);
+        assertEquals("libs/money", money.subdir());
+        assertEquals("github.com/acme/mono", money.repository());
+        assertEquals("https://github.com/acme/mono.git", money.url(), "the default URL is the repository's, not the package path's");
+        GitDependency app = m.gitDependencies().get(1);
+        assertEquals(new Requirement.Minimum(Version.parse("0.3.0")), app.requirement(), "the tag carries the subdirectory prefix");
+        assertEquals("git@github.com:acme/mono.git", app.url());
+        GitDependency root = m.gitDependencies().get(2);
+        assertEquals("", root.subdir());
+        assertEquals("https://github.com/acme/mono.git", root.url(), "the root package shares the repository URL");
+    }
+
+    @Test
+    void readsAWorkspace() {
+        Manifest m = ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST + """
+                [workspace]
+                repository = "github.com/acme/mono"
+                members = ["lib", "tools/cli"]
+                """);
+        assertEquals(new WorkspaceInfo("github.com/acme/mono", List.of("lib", "tools/cli")), m.workspace());
+        assertEquals("github.com/acme/mono/tools/cli", m.workspace().memberPath("tools/cli"));
+        assertNull(ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST).workspace());
+    }
+
+    @Test
     void defaultsJavaAndOptionalFields() {
+
         Manifest m = ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST);
         assertEquals(PackageInfo.DEFAULT_JAVA, m.pkg().java());
         assertNull(m.pkg().module());
@@ -72,7 +105,7 @@ class ManifestParserTest {
     @CsvSource(delimiter = '|', quoteCharacter = '~', textBlock = """
             missing package   | [dependencies]                                     | ingot.toml:1:1: missing [package] table
             missing name      | [package]\\njava = "25"                            | ingot.toml:1:1: [package] needs a name, for example name = "money-java"
-            unknown top key   | name = "x"                                         | ingot.toml:1:1: unknown key "name" (expected [package], [dependencies] or [dev-dependencies])
+            unknown top key   | name = "x"                                         | ingot.toml:1:1: unknown key "name" (expected [package], [dependencies], [dev-dependencies] or [workspace])
             unknown pkg key   | [package]\\nname = "x"\\nversoin = "1"             | ingot.toml:3:1: unknown key "versoin" in [package] (expected one of description, java, license, module, name, provides, transport)
             bad name          | [package]\\nname = "Money"                         | ingot.toml:2:8: name must be lowercase letters, digits and '-', starting with a letter
             bad java          | [package]\\nname = "x"\\njava = "25.0"             | ingot.toml:3:8: java must be a release number such as "25"
@@ -83,7 +116,20 @@ class ManifestParserTest {
             maven no prefix   | [package]\\nname = "x"\\n[dependencies]\\n"org.slf4j:slf4j-api" = "2.0.0" | ingot.toml:4:1: "org.slf4j:slf4j-api": a package path needs a host and at least two segments, for example github.com/acme/money-java (Maven coordinates start with "maven:")
             two forms         | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { version = "1.0.0", tag = "v1.0.0" } | ingot.toml:4:20: "github.com/a/b" needs exactly one of version, tag or rev
             short rev         | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { rev = "a91f3c0" } | ingot.toml:4:28: rev must be a full lowercase commit id (40 or 64 hex digits)
-            unknown dep key   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { branch = "main" } | ingot.toml:4:22: unknown key "branch" for "github.com/a/b" (expected one of git, rev, tag, version)
+            unknown dep key   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { branch = "main" } | ingot.toml:4:22: unknown key "branch" for "github.com/a/b" (expected one of git, path, rev, tag, version)
+            path dot dot      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/lib" = { version = "1.0.0", path = "../lib" } | ingot.toml:4:52: path: invalid segment ".." in subdirectory "../lib": use letters, digits, '.', '_' and '-', and no '.' or '..' segments
+            path inner dots   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/lib" = { version = "1.0.0", path = "x/../lib" } | ingot.toml:4:52: path: invalid segment ".." in subdirectory "x/../lib": use letters, digits, '.', '_' and '-', and no '.' or '..' segments
+            path absolute     | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/lib" = { version = "1.0.0", path = "/lib" } | ingot.toml:4:52: path: a subdirectory is relative to the repository root and separated by '/'
+            path not suffix   | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/lib" = { version = "1.0.0", path = "core" } | ingot.toml:4:52: "github.com/a/b/lib" must end with /core: a package in a subdirectory is named by its repository path followed by the subdirectory
+            path no repo      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/lib" = { version = "1.0.0", path = "lib" } | ingot.toml:4:50: the repository path "github.com/a" of "github.com/a/lib" is not valid: a package path needs a host and at least two segments, for example github.com/acme/money-java
+            path empty        | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/lib" = { version = "1.0.0", path = "" } | ingot.toml:4:52: path: a subdirectory cannot be empty; omit path for a package at the repository root
+            tag no prefix     | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b/lib" = { tag = "v1.0.0", path = "lib" } | ingot.toml:4:32: tag "v1.0.0" is not a version tag such as lib/v1.4.0 (the tags of a package in a subdirectory start with the subdirectory)
+            root tag prefixed | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = { tag = "lib/v1.0.0" } | ingot.toml:4:28: tag "lib/v1.0.0" is not a version tag such as v1.4.0
+            workspace no repo | [package]\\nname = "x"\\n[workspace]\\nmembers = ["lib"] | ingot.toml:3:1: [workspace] needs the repository its members are published from, for example repository = "github.com/acme/mono"
+            workspace no mbrs | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = [] | ingot.toml:5:11: [workspace] needs members, an array of subdirectories such as members = ["lib", "app"]
+            member dot dot    | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = ["../x"] | ingot.toml:5:11: member "../x": invalid segment ".." in subdirectory "../x": use letters, digits, '.', '_' and '-', and no '.' or '..' segments
+            member twice      | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = ["lib", "lib"] | ingot.toml:5:11: member "lib" is listed twice
+            member nested     | [package]\\nname = "x"\\n[workspace]\\nrepository = "github.com/a/b"\\nmembers = ["lib", "lib/core"] | ingot.toml:5:11: member "lib/core" and member "lib" are nested; a member cannot contain another
             bad provides      | [package]\\nname = "x"\\nprovides = ["com.acme:x"] | ingot.toml:3:12: provides entries must look like "maven:group:artifact", found com.acme:x
             """)
     void rejectsInvalidManifestsWithPositions(String name, String input, String message) {

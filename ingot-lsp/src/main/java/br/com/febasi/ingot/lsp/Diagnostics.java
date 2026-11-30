@@ -7,6 +7,8 @@ import static br.com.febasi.ingot.lsp.Protocol.diagnostic;
 import static br.com.febasi.ingot.lsp.Protocol.range;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.Workspace;
+
 import br.com.febasi.ingot.freshness.Freshness;
 import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.lock.LockEntry;
@@ -68,6 +70,10 @@ final class Diagnostics {
     /** Where the requirement string of each git dependency starts ({@code "1.4.0"} or {@code tag = "v1.4.0"}). */
     private final Map<String, Position> requirements = new HashMap<>();
     private Position dependencies = new Position(SOURCE, 1, 1);
+    /** Where {@code [workspace]} starts, for diagnostics about its members. */
+    private Position workspace = new Position(SOURCE, 1, 1);
+    /** The package paths of the workspace members, when the buffer is a workspace root. */
+    private Set<String> members = Set.of();
 
     private Diagnostics(String text) {
         this.lines = ManifestText.lines(text);
@@ -82,10 +88,26 @@ final class Diagnostics {
         Diagnostics d = new Diagnostics(text);
         Optional<Manifest> manifest = d.manifest(text);
         if (manifest.isPresent() && dir != null) {
-            d.lock(manifest.get(), dir, offline);
+            d.resolutionRoot(manifest.get(), dir).ifPresent(root -> d.lock(root, dir, offline));
             d.freshness(manifest.get(), dir, records);
         }
         return d.out;
+    }
+
+    /**
+     * What the lock was resolved from: the buffer's manifest, or for the root of a workspace that
+     * manifest with its members' requirements (ADR-0016), read from disk. A member that cannot be
+     * read is reported, and the lock checks are skipped.
+     */
+    private Optional<Manifest> resolutionRoot(Manifest manifest, Path dir) {
+        try {
+            List<Workspace.Member> local = Workspace.members(manifest, dir);
+            members = Workspace.memberPaths(local);
+            return Optional.of(Workspace.resolutionRoot(manifest, local));
+        } catch (IngotException e) {
+            out.add(diagnostic(range(lines, workspace), ERROR, MANIFEST, e.getMessage()));
+            return Optional.empty();
+        }
     }
 
     private Optional<Manifest> manifest(String text) {
@@ -95,6 +117,10 @@ final class Diagnostics {
         } catch (TomlException e) {
             report(e, SYNTAX);
             return Optional.empty();
+        }
+        TomlTable.Entry ws = root.entry("workspace");
+        if (ws != null) {
+            workspace = ws.keyPosition();
         }
         Set<Position> paths = new HashSet<>();
         for (String table : ManifestText.DEPENDENCY_TABLES) {
@@ -166,11 +192,11 @@ final class Diagnostics {
                 continue;
             }
             // Compare with what the build uses: the locked version when it is current for this requirement.
-            Version base = lock.flatMap(l -> l.find(d.path())).filter(e -> e.source().equals(d.url()))
+            Version base = lock.flatMap(l -> l.find(d.path())).filter(e -> e.ref().equals(d.ref()))
                     .flatMap(e -> Version.tryParse(e.version()))
                     .filter(v -> v.major() == min.version().major() && v.compareTo(min.version()) > 0)
                     .orElse(min.version());
-            List<TaggedVersion> tags = record.get().tags();
+            List<TaggedVersion> tags = record.get().tags(d.subdir());
             Optional<TaggedVersion> compatible = Freshness.compatible(base.toString(), tags);
             Optional<TaggedVersion> latest = Freshness.latest(base.toString(), tags);
             if (compatible.isEmpty() && latest.isEmpty()) {
@@ -190,7 +216,7 @@ final class Diagnostics {
         }
         for (LockEntry e : lock.get().entries()) {
             Optional<FreshnessRecords.Entry> record = records.read(e.source());
-            if (record.isEmpty() || Freshness.drift(e, record.get().tags()).filter(k -> k == Freshness.Drift.MOVED).isEmpty()) {
+            if (record.isEmpty() || Freshness.drift(e, record.get().tags(e.subdir())).filter(k -> k == Freshness.Drift.MOVED).isEmpty()) {
                 continue;
             }
             String host = record.get().tag(e.tag()).map(TaggedVersion::commit).orElseThrow();
@@ -295,7 +321,7 @@ final class Diagnostics {
             return;
         }
         try {
-            new Resolver(cache.get()).resolve(manifest);
+            new Resolver(cache.get()).resolveWithLock(manifest, members);
         } catch (MajorConflictException e) {
             Position at = keys.getOrDefault(e.path(), dependencies);
             out.add(diagnostic(range(lines, at), ERROR, TWO_MAJORS, e.getMessage()));

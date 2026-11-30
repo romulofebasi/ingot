@@ -20,10 +20,11 @@ import java.util.regex.Pattern;
 public final class ManifestParser {
     public static final String FILE_NAME = "ingot.toml";
 
-    private static final Set<String> TOP_LEVEL = Set.of("package", "dependencies", "dev-dependencies");
+    private static final Set<String> TOP_LEVEL = Set.of("package", "dependencies", "dev-dependencies", "workspace");
+    private static final Set<String> WORKSPACE_KEYS = Set.of("repository", "members");
     private static final Set<String> PACKAGE_KEYS = Set.of("name", "module", "java", "description", "license", "provides", "transport");
     private static final Set<String> TRANSPORTS = Set.of(PackageInfo.GIT, PackageInfo.VENDOR, PackageInfo.IMPORT);
-    private static final Set<String> GIT_KEYS = Set.of("version", "tag", "rev", "git");
+    private static final Set<String> GIT_KEYS = Set.of("version", "tag", "rev", "git", "path");
     private static final Set<String> MAVEN_KEYS = Set.of("version");
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
     private static final Pattern MODULE = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
@@ -50,7 +51,7 @@ public final class ManifestParser {
         for (String key : root.keys()) {
             if (!TOP_LEVEL.contains(key)) {
                 throw new TomlException(root.entry(key).keyPosition(),
-                        "unknown key \"" + key + "\" (expected [package], [dependencies] or [dev-dependencies])");
+                        "unknown key \"" + key + "\" (expected [package], [dependencies], [dev-dependencies] or [workspace])");
             }
         }
         TomlTable pkg = table(root, "package");
@@ -60,7 +61,53 @@ public final class ManifestParser {
         PackageInfo info = packageInfo(pkg);
         List<Dependency> deps = dependencies(table(root, "dependencies"));
         List<Dependency> dev = dependencies(table(root, "dev-dependencies"));
-        return new Manifest(source, info, deps, dev);
+        return new Manifest(source, info, deps, dev, workspace(table(root, "workspace")));
+    }
+
+    /**
+     * {@code [workspace]} (ADR-0016): the repository path the members are published from and
+     * the member subdirectories, each a safe relative path, distinct and not inside another.
+     */
+    private static WorkspaceInfo workspace(TomlTable t) {
+        if (t == null) {
+            return null;
+        }
+        unknownKeys(t, WORKSPACE_KEYS, "[workspace]");
+        String repository = string(t, "repository");
+        if (repository == null) {
+            throw new TomlException(t.position(), "[workspace] needs the repository its members are published from,"
+                    + " for example repository = \"github.com/acme/mono\"");
+        }
+        String problem = PackagePath.problem(repository);
+        if (problem != null) {
+            throw new TomlException(t.entry("repository").valuePosition(), "repository \"" + repository + "\": " + problem);
+        }
+        TomlTable.Entry m = t.entry("members");
+        if (m == null || !(m.value() instanceof List<?> list) || list.isEmpty()) {
+            throw new TomlException(m == null ? t.position() : m.valuePosition(),
+                    "[workspace] needs members, an array of subdirectories such as members = [\"lib\", \"app\"]");
+        }
+        List<String> members = new ArrayList<>();
+        for (Object o : list) {
+            if (!(o instanceof String s)) {
+                throw new TomlException(m.valuePosition(), "members must be an array of subdirectory strings");
+            }
+            String bad = PackagePath.subdirectoryProblem(s);
+            if (bad != null) {
+                throw new TomlException(m.valuePosition(), "member \"" + s + "\": " + bad);
+            }
+            for (String other : members) {
+                if (other.equals(s)) {
+                    throw new TomlException(m.valuePosition(), "member \"" + s + "\" is listed twice");
+                }
+                if (s.startsWith(other + "/") || other.startsWith(s + "/")) {
+                    throw new TomlException(m.valuePosition(), "member \"" + s + "\" and member \"" + other
+                            + "\" are nested; a member cannot contain another");
+                }
+            }
+            members.add(s);
+        }
+        return new WorkspaceInfo(repository, members);
     }
 
     private static TomlTable table(TomlTable root, String key) {
@@ -194,6 +241,7 @@ public final class ManifestParser {
                     + describe(e.value()));
         }
         unknownKeys(t, GIT_KEYS, key);
+        String subdir = subdirectory(key, t);
         int forms = (t.has("version") ? 1 : 0) + (t.has("tag") ? 1 : 0) + (t.has("rev") ? 1 : 0);
         if (forms != 1) {
             throw new TomlException(t.position(), "\"" + key + "\" needs exactly one of version, tag or rev");
@@ -203,8 +251,10 @@ public final class ManifestParser {
             req = minimum(string(t, "version"), t.entry("version").valuePosition());
         } else if (t.has("tag")) {
             String tag = string(t, "tag");
-            req = new Requirement.Minimum(Version.fromTag(tag).orElseThrow(() -> new TomlException(
-                    t.entry("tag").valuePosition(), "tag \"" + tag + "\" is not a version tag such as v1.4.0")));
+            req = new Requirement.Minimum(Version.fromTag(tag, subdir).orElseThrow(() -> new TomlException(
+                    t.entry("tag").valuePosition(), "tag \"" + tag + "\" is not a version tag such as "
+                    + Version.tagPrefix(subdir) + "v1.4.0" + (subdir.isEmpty() ? "" : " (the tags of a package in a"
+                    + " subdirectory start with the subdirectory)"))));
         } else {
             String rev = string(t, "rev");
             if (!COMMIT.matcher(rev).matches()) {
@@ -217,7 +267,34 @@ public final class ManifestParser {
         if (git != null && git.isBlank()) {
             throw new TomlException(t.entry("git").valuePosition(), "git must be a URL");
         }
-        return new GitDependency(key, req, git);
+        return new GitDependency(key, req, git, subdir);
+    }
+
+    /**
+     * The {@code path} of a git dependency: a safe repository subdirectory that ends the package
+     * path, so the identity names the repository and the subdirectory together (ADR-0016).
+     * Empty when there is no {@code path}.
+     */
+    private static String subdirectory(String key, TomlTable t) {
+        String subdir = string(t, "path");
+        if (subdir == null) {
+            return "";
+        }
+        Position at = t.entry("path").valuePosition();
+        String problem = PackagePath.subdirectoryProblem(subdir);
+        if (problem != null) {
+            throw new TomlException(at, "path: " + problem);
+        }
+        String repository = PackagePath.repository(key, subdir);
+        if (repository == null) {
+            throw new TomlException(at, "\"" + key + "\" must end with /" + subdir + ": a package in a subdirectory is"
+                    + " named by its repository path followed by the subdirectory");
+        }
+        String bad = PackagePath.problem(repository);
+        if (bad != null) {
+            throw new TomlException(at, "the repository path \"" + repository + "\" of \"" + key + "\" is not valid: " + bad);
+        }
+        return subdir;
     }
 
     private static Requirement minimum(String text, Position at) {

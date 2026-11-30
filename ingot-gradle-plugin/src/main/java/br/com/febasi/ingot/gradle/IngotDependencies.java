@@ -2,6 +2,7 @@ package br.com.febasi.ingot.gradle;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.gradle.api.GradleException;
 import org.gradle.api.artifacts.Dependency;
 import org.gradle.api.artifacts.dsl.DependencyHandler;
@@ -18,7 +19,11 @@ import org.gradle.api.artifacts.dsl.DependencyHandler;
  * }
  * }</pre>
  *
+ * <p>A member of the workspace at the root (ADR-0016) is a project of the build: a dependency
+ * on its package path is a dependency on that project.
+ *
  * <p>Kotlin calls {@link #invoke(String)} through the invoke operator and Groovy calls
+
  * {@link #call(String)}; both return the same dependency.
  */
 public class IngotDependencies {
@@ -45,6 +50,10 @@ public class IngotDependencies {
      * selected version when it is compiled in binary mode. Fails when it is not in the build list.
      */
     public Dependency dependency(String path) {
+        Optional<IngotBuild.Member> member = build.member(path);
+        if (member.isPresent()) {
+            return dependencies.project(Map.of("path", member.get().projectPath()));
+        }
         IngotBuild.Package p = known(path);
         return p.project() ? dependencies.project(Map.of("path", build.projectPath(path))) : dependencies.create(p.module());
     }
@@ -54,6 +63,10 @@ public class IngotDependencies {
      * package compiled in binary mode, which is not a project of the build.
      */
     public String projectPath(String path) {
+        Optional<IngotBuild.Member> member = build.member(path);
+        if (member.isPresent()) {
+            return member.get().projectPath();
+        }
         if (!known(path).project()) {
             throw new GradleException("ingot: " + path + " is compiled in binary mode and is not a project of the build;"
                     + " use ingot(\"" + path + "\") as a dependency, or build it from source with ingot { source(\"" + path
@@ -77,7 +90,9 @@ public class IngotDependencies {
      * by the package's project or by its compiled module with the selected version.
      */
     public String coordinate(String path) {
-        known(path);
+        if (build.member(path).isEmpty()) {
+            known(path);
+        }
         return IngotBuild.coordinate(path);
     }
 

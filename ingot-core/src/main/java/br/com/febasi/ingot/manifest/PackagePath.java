@@ -28,6 +28,41 @@ public final class PackagePath {
         return null;
     }
 
+    /**
+     * Returns {@code null} when {@code subdir} is a safe repository subdirectory (ING-21),
+     * otherwise the reason: relative, separated by {@code /}, each segment letters, digits,
+     * {@code .}, {@code _} and {@code -}, and never {@code .} or {@code ..}. A package in a
+     * subdirectory can never name a file outside it.
+     */
+    public static String subdirectoryProblem(String subdir) {
+        if (subdir.isEmpty()) {
+            return "a subdirectory cannot be empty; omit path for a package at the repository root";
+        }
+        if (subdir.startsWith("/") || subdir.contains("\\")) {
+            return "a subdirectory is relative to the repository root and separated by '/'";
+        }
+        for (String s : subdir.split("/", -1)) {
+            if (s.isEmpty() || s.equals(".") || s.equals("..") || !SEGMENT.matcher(s).matches()) {
+                return "invalid segment \"" + s + "\" in subdirectory \"" + subdir
+                        + "\": use letters, digits, '.', '_' and '-', and no '.' or '..' segments";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The repository path of the package {@code path} in {@code subdir}: {@code path} without
+     * its trailing {@code /subdir}, or {@code path} itself when {@code subdir} is empty.
+     * Returns {@code null} when {@code path} does not end with {@code /subdir}.
+     */
+    public static String repository(String path, String subdir) {
+        if (subdir.isEmpty()) {
+            return path;
+        }
+        String suffix = "/" + subdir;
+        return path.endsWith(suffix) ? path.substring(0, path.length() - suffix.length()) : null;
+    }
+
     public static String defaultUrl(String path) {
         return "https://" + path + ".git";
     }

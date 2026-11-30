@@ -257,7 +257,52 @@ class LanguageServerTest {
         assertEquals(List.of(), git.networkCalls());
     }
 
+    @Test
+    void completionOfAPackageInASubdirectoryOffersOnlyItsPrefixedTags() {
+        money.file("lib/ingot.toml", GitFixture.packageManifest("lib")).commit("lib 3.0.0");
+        money.tag("lib/v3.0.0");
+        money.file("lib/README.md", "3.1.0\n").commit("lib 3.1.0");
+        money.annotatedTag("lib/v3.1.0");
+        String lib = "\"" + MONEY + "/lib\" = { version = \"3.\", path = \"lib\", git = \"" + money.url() + "\" }";
+        String text = manifest("{ version = \"1.\", git = \"" + money.url() + "\" }", lib);
+        open(text);
+
+        int libAt = ManifestText.lines(text)[7].indexOf("\"3.") + 1;
+        Object libVersions = client.request("textDocument/completion", textPosition(7, libAt + 2));
+        assertEquals(List.of("3.1.0", "3.0.0"), labels(libVersions));
+        assertEquals("lib/v3.1.0 at " + commit(money, "lib/v3.1.0").substring(0, 12),
+                map(list(map(libVersions).get("items")).get(0)).get("detail"));
+        int rootAt = ManifestText.lines(text)[4].indexOf("\"1.") + 1;
+        assertEquals(List.of("2.1.0-rc.1", "2.0.0", "1.5.0", "1.4.0"),
+                labels(client.request("textDocument/completion", textPosition(4, rootAt + 2))),
+                "the repository root lists its own tags, not lib's, though both share one URL");
+
+        String tagged = manifest(moneyVersion("1.4.0"), "\"" + MONEY + "/lib\" = { tag = \"lib/v\", path = \"lib\", git = \"" + money.url() + "\" }");
+        change(tagged);
+        int tagAt = ManifestText.lines(tagged)[7].indexOf("\"lib/v\"") + 1;
+        assertEquals(List.of("lib/v3.1.0", "lib/v3.0.0"), labels(client.request("textDocument/completion", textPosition(7, tagAt + 5))));
+    }
+
+    @Test
+    void aWorkspaceRootIsCheckedAgainstItsMembersRequirements() throws Exception {
+        String root = "[package]\nname = \"billing\"\n\n[workspace]\nrepository = \"example.com/acme/billing\"\nmembers = [\"core\"]\n";
+        Files.createDirectories(app.resolve("core"));
+        Files.writeString(app.resolve("core/ingot.toml"), GitFixture.packageManifest("core",
+                "\"" + DECIMAL + "\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }"));
+        save(root);
+        lock();
+        assertEquals(List.of(), codes(open(root)), "the lock was written for the root and its members");
+
+        Files.writeString(app.resolve("core/ingot.toml"), GitFixture.packageManifest("core"));
+        assertEquals(List.of("lock-stale"), codes(change(root + "\n")), "a member's requirement changed under the lock");
+
+        List<Map<String, Object>> broken = change(root.replace("[\"core\"]", "[\"core\", \"gone\"]"));
+        assertTrue(broken.stream().anyMatch(d -> String.valueOf(d.get("message")).contains("workspace member gone is not a directory")),
+                broken.toString());
+    }
+
     // no hidden network
+
 
     @Test
     void openHoverAndCodeActionsNeverContactAHostAndCompletionListsTagsOnce() throws Exception {

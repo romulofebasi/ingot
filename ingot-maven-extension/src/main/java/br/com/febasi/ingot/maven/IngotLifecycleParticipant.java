@@ -84,7 +84,8 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
             source = source.verifying();
         }
         try {
-            Workspace.LockResult r = new Workspace(root, source, Parallel.fromEnvironment(), w -> LOGGER.warn("ingot: warning: {}", w)).lock(locked, !locked, refresh);
+            Workspace workspace = new Workspace(root, source, Parallel.fromEnvironment(), w -> LOGGER.warn("ingot: warning: {}", w));
+            Workspace.LockResult r = workspace.lock(locked, !locked, refresh);
             if (r.changed() && !locked) {
                 LOGGER.info("ingot: wrote {}", root.resolve("ingot.lock"));
             }
@@ -98,7 +99,9 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
                         p.manifest().pkg().provides()));
             }
             providesNoPackageCoordinate(r.resolution());
-            reactor.reset(modules, packages);
+            List<IngotReactor.Member> members = workspace.members().stream()
+                    .map(m -> new IngotReactor.Member(m.path(), m.directory().toAbsolutePath().normalize())).toList();
+            reactor.reset(modules, packages, members);
             poms = SyntheticPoms.write(reactor);
         } catch (IngotException e) {
             throw new MavenExecutionException("ingot: " + e.getMessage(), manifest);
@@ -125,6 +128,7 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
 
     @Override
     public void afterProjectsRead(MavenSession session) throws MavenExecutionException {
+        redirectMembers(session);
         if (reactor.packages().isEmpty()) {
             return;
         }
@@ -185,7 +189,52 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
     }
 
     /**
-     * Builds one module POM. The list form is the one Maven itself uses for the reactor; on
+     * Points every dependency on a workspace member's coordinate (ADR-0016), with any version, at
+     * the module of this build whose directory is the member's. A member is the user's own
+     * module, listed in their POMs; a dependency on one that the reactor does not hold fails here
+     * with the fix, instead of in dependency resolution.
+     */
+    private void redirectMembers(MavenSession session) throws MavenExecutionException {
+        if (reactor.members().isEmpty()) {
+            return;
+        }
+        Map<String, MavenProject> byDirectory = new HashMap<>();
+        for (MavenProject p : session.getAllProjects()) {
+            byDirectory.put(canonical(p.getBasedir().toPath()), p);
+        }
+        Map<String, IngotReactor.Member> byCoordinate = new HashMap<>();
+        reactor.members().forEach(m -> byCoordinate.put(m.coordinate(), m));
+        for (MavenProject project : session.getAllProjects()) {
+            for (Dependency d : project.getDependencies()) {
+                IngotReactor.Member m = byCoordinate.get(d.getGroupId() + ":" + d.getArtifactId());
+                if (m == null) {
+                    continue;
+                }
+                MavenProject module = byDirectory.get(canonical(m.directory()));
+                if (module == null) {
+                    throw new MavenExecutionException("ingot: " + project.getArtifactId() + " depends on " + m.path()
+                            + ", a member of the workspace in ingot.toml, but no module of this build is in " + m.directory()
+                            + ". List it as a <module> of the build.", project.getFile());
+                }
+                LOGGER.debug("ingot: {}:{} is the workspace member {}", d.getGroupId() + ":" + d.getArtifactId(), d.getVersion(), m.path());
+                d.setGroupId(module.getGroupId());
+                d.setArtifactId(module.getArtifactId());
+                d.setVersion(module.getVersion());
+            }
+        }
+    }
+
+    private static String canonical(Path p) {
+        try {
+            return p.toRealPath().toString();
+        } catch (java.io.IOException e) {
+            return p.toAbsolutePath().normalize().toString();
+        }
+    }
+
+    /**
+     * Builds one module POM.
+ The list form is the one Maven itself uses for the reactor; on
      * Maven 4 the single-file form does not see the packaging lifecycle mappings.
      */
     private MavenProject build(File pom, ProjectBuildingRequest request) throws ProjectBuildingException {

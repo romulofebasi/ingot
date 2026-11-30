@@ -3,6 +3,7 @@ package br.com.febasi.ingot.lock;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
+import br.com.febasi.ingot.manifest.PackagePath;
 import br.com.febasi.ingot.toml.Position;
 import br.com.febasi.ingot.toml.TomlException;
 import br.com.febasi.ingot.toml.TomlParser;
@@ -31,7 +32,7 @@ import java.util.Set;
 public record Lockfile(List<LockEntry> entries, String inputs) {
     public static final String FILE_NAME = "ingot.lock";
     public static final int FORMAT = 1;
-    private static final Set<String> KEYS = Set.of("path", "version", "source", "tag", "commit", "hash", "dependencies");
+    private static final Set<String> KEYS = Set.of("path", "version", "source", "subdir", "tag", "commit", "hash", "dependencies");
     /** Names what the inputs digest covers; change it whenever resolution reads something new. */
     private static final String INPUTS_DOMAIN = "ingot.lock inputs 1\n";
     /** Names what {@link #digest()} covers. */
@@ -77,8 +78,10 @@ public record Lockfile(List<LockEntry> entries, String inputs) {
         }
     }
 
+    /** The subdirectory is added only when there is one, so the digest of every earlier lock is unchanged. */
     private static String line(String kind, GitDependency d) {
-        return kind + " " + quote(d.path()) + " " + quote(d.requirement().toString()) + " " + quote(d.url()) + "\n";
+        return kind + " " + quote(d.path()) + " " + quote(d.requirement().toString()) + " " + quote(d.url())
+                + (d.subdir().isEmpty() ? "" : " " + quote(d.subdir())) + "\n";
     }
 
     /**
@@ -123,6 +126,11 @@ public record Lockfile(List<LockEntry> entries, String inputs) {
             field(sb, "path", e.path());
             field(sb, "version", e.version());
             field(sb, "source", e.source());
+            if (!e.subdir().isEmpty()) {
+                // Written only for a package in a subdirectory (ADR-0016): every other entry, and
+                // so every lock without such a package, is byte for byte what Ingot 0.5 wrote.
+                field(sb, "subdir", e.subdir());
+            }
             field(sb, "tag", e.tag());
             field(sb, "commit", e.commit());
             field(sb, "hash", e.hash());
@@ -217,7 +225,14 @@ public record Lockfile(List<LockEntry> entries, String inputs) {
                 deps.add(s);
             }
         }
-        return new LockEntry(required(t, "path"), required(t, "version"), required(t, "source"), optional(t, "tag"),
+        String subdir = optional(t, "subdir");
+        if (!subdir.isEmpty()) {
+            String problem = PackagePath.subdirectoryProblem(subdir);
+            if (problem != null) {
+                throw new TomlException(t.entry("subdir").valuePosition(), "subdir: " + problem);
+            }
+        }
+        return new LockEntry(required(t, "path"), required(t, "version"), required(t, "source"), subdir, optional(t, "tag"),
                 required(t, "commit"), required(t, "hash"), deps);
     }
 

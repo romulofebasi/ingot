@@ -129,7 +129,7 @@ public final class Freshness {
             if (record.isEmpty()) {
                 continue;
             }
-            List<TaggedVersion> tags = record.get().tags();
+            List<TaggedVersion> tags = record.get().tags(e.subdir());
             if (drift(e, tags).filter(d -> d == Drift.MOVED).isPresent()) {
                 moved++;
             }

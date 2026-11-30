@@ -65,5 +65,18 @@ from the lock when the locked commit matches. `ingot resolve --json` prints the 
   package instead, so the fork and the published artifact never share a class path. The
   core guarantees at most one provider per coordinate. Added in 0.3.0: a document from an
   earlier version has no `providedBy`, which means `null`.
+- `packages[].subdir` is the repository subdirectory that holds the package, for a package in
+  a subdirectory ([manifest](manifest.md#packages-in-subdirectories)); its `directory` holds
+  that subdirectory only and its `tag` has the prefix (`lib/v1.2.0`). Absent for a package at
+  the root of its repository. Added in 0.7.0.
+- `members` lists the members of a [workspace](manifest.md#workspace), in `[workspace]`
+  order, when the root manifest has one; absent otherwise. A member is a local project:
+  `path` (its package path), `name`, `module`, `java`, `subdir`, `directory` (absolute),
+  `dependencies` and `devDependencies` (package paths, which may name other members) and
+  `maven`, as for the root. Members are never in `packages`, and `root` describes the root
+  manifest as written; resolution starts from the root and every member together. A consumer
+  builds a member from its directory and treats a dependency on a member's path as a
+  dependency on that local project. Added in 0.7.0.
+
 
 The JSON Schema is [`schemas/ingot.model-1.schema.json`](../schemas/ingot.model-1.schema.json).

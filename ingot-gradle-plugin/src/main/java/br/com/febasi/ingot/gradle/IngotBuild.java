@@ -72,10 +72,29 @@ final class IngotBuild {
         }
     }
 
+    /**
+     * A member of the workspace at the root (ADR-0016): one of the build's own projects, built
+     * from its directory, that stands for its package path.
+     *
+     * @param directory the member's absolute directory
+     * @param projectPath its Gradle project path, such as {@code :lib}; empty until the settings
+     *     plugin includes or finds the project
+     */
+    record Member(String path, String directory, String projectPath) {}
+
+    /** Starts a member line; a package path never starts with it. */
+    private static final String MEMBER = "@member";
+
     private final Map<String, Package> packages = new LinkedHashMap<>();
     private final Map<String, String> projectNames = new HashMap<>();
+    private final Map<String, Member> members = new LinkedHashMap<>();
 
     IngotBuild(List<Package> packages) {
+        this(packages, List.of());
+    }
+
+    IngotBuild(List<Package> packages, List<Member> members) {
+        members.forEach(m -> this.members.put(m.path(), m));
         Map<String, Integer> nameCount = new HashMap<>();
         for (Package p : packages) {
             this.packages.put(p.path(), p);
@@ -99,6 +118,23 @@ final class IngotBuild {
 
     Optional<Package> find(String path) {
         return Optional.ofNullable(packages.get(path));
+    }
+
+    List<Member> members() {
+        return List.copyOf(members.values());
+    }
+
+    Optional<Member> member(String path) {
+        return Optional.ofNullable(members.get(path));
+    }
+
+    /** This build with the members' project paths set: {@code projectPaths} maps a member's package path to its project. */
+    IngotBuild withMemberProjects(Map<String, String> projectPaths) {
+        List<Member> out = new ArrayList<>();
+        for (Member m : members.values()) {
+            out.add(new Member(m.path(), m.directory(), projectPaths.getOrDefault(m.path(), m.projectPath())));
+        }
+        return new IngotBuild(List.copyOf(packages.values()), out);
     }
 
     /** The Gradle project path of a package, such as {@code :ingot:money-java}. */
@@ -150,22 +186,39 @@ final class IngotBuild {
                     String.join(LIST, p.dependencies()), String.join(LIST, p.maven()), String.join(LIST, p.provides()),
                     p.mode(), p.repository(), p.output())).append('\n');
         }
+        for (Member m : members.values()) {
+            for (String v : List.of(m.path(), m.directory(), m.projectPath())) {
+                if (v.indexOf('\t') >= 0 || v.indexOf('\n') >= 0) {
+                    throw new IllegalArgumentException("a tab or line break is not supported in " + v);
+                }
+            }
+            sb.append(String.join("\t", MEMBER, m.path(), m.directory(), m.projectPath())).append('\n');
+        }
         return sb.toString();
     }
 
     static IngotBuild decode(String text) {
         List<Package> out = new ArrayList<>();
+        List<Member> members = new ArrayList<>();
         for (String line : text.split("\n")) {
             if (line.isEmpty()) {
                 continue;
             }
             String[] f = line.split("\t", -1);
+            if (f[0].equals(MEMBER)) {
+                if (f.length != 4) {
+                    throw new IllegalArgumentException("malformed member line: " + line);
+                }
+                members.add(new Member(f[1], f[2], f[3]));
+                continue;
+            }
             if (f.length != 12) {
                 throw new IllegalArgumentException("malformed build list line: " + line);
             }
             out.add(new Package(f[0], f[1], f[2], f[3], f[4], f[5], list(f[6]), list(f[7]), list(f[8]), f[9], f[10], f[11]));
         }
-        return new IngotBuild(out);
+        return new IngotBuild(out, members);
+
     }
 
     private static List<String> list(String field) {

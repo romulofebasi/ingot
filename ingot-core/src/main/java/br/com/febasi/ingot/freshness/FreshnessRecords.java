@@ -1,6 +1,8 @@
 package br.com.febasi.ingot.freshness;
 
+import br.com.febasi.ingot.manifest.PackagePath;
 import br.com.febasi.ingot.source.TaggedVersion;
+
 import br.com.febasi.ingot.version.Version;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -15,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -37,11 +40,17 @@ public final class FreshnessRecords {
      * One record.
      *
      * @param read when the host was read
-     * @param tags the version tags the host had then, ascending by precedence
+     * @param tags the version tags the host had then, of every package of the repository
+     *     ({@code v1.2.0} and {@code lib/v1.2.0}, ADR-0016), ascending by precedence
      */
     public record Entry(String url, Instant read, List<TaggedVersion> tags) {
         public Entry {
             tags = List.copyOf(tags);
+        }
+
+        /** The version tags of the package in {@code subdir} (empty for the repository root). */
+        public List<TaggedVersion> tags(String subdir) {
+            return tags.stream().filter(t -> Version.fromTag(t.tag(), subdir).isPresent()).toList();
         }
 
         /** The tag named {@code tag}, as the host had it. */
@@ -54,6 +63,27 @@ public final class FreshnessRecords {
 
     public FreshnessRecords(Path home) {
         this.dir = home.resolve(DIRECTORY);
+    }
+
+    /**
+     * The version tags among {@code tags} (tag name to commit) of every package of a
+     * repository: a version tag, optionally after a subdirectory prefix ({@code lib/v1.2.0}),
+     * ascending by precedence. This is what a record keeps.
+     */
+    public static List<TaggedVersion> versionTags(Map<String, String> tags) {
+        List<TaggedVersion> out = new ArrayList<>();
+        tags.forEach((name, commit) -> versionOf(name).ifPresent(v -> out.add(new TaggedVersion(v, name, commit))));
+        out.sort(Comparator.comparing(TaggedVersion::version));
+        return out;
+    }
+
+    /** The version of a tag of any package of a repository: what follows the last {@code /}, as a version tag. */
+    private static Optional<Version> versionOf(String tag) {
+        String prefix = tag.substring(0, tag.lastIndexOf('/') + 1);
+        if (!prefix.isEmpty() && PackagePath.subdirectoryProblem(prefix.substring(0, prefix.length() - 1)) != null) {
+            return Optional.empty();
+        }
+        return Version.fromTag(tag.substring(prefix.length()));
     }
 
     /** Records that the host of {@code url} had {@code tags} at {@code read}. Never throws. */
@@ -113,7 +143,7 @@ public final class FreshnessRecords {
             if (f.length != 3 || !f[0].equals("tag")) {
                 return Optional.empty();
             }
-            Optional<Version> v = Version.fromTag(f[1]);
+            Optional<Version> v = versionOf(f[1]);
             if (v.isEmpty()) {
                 return Optional.empty();
             }

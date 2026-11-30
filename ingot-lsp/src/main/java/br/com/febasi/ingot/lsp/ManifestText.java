@@ -1,6 +1,8 @@
 package br.com.febasi.ingot.lsp;
 
 import br.com.febasi.ingot.manifest.PackagePath;
+import br.com.febasi.ingot.source.PackageRef;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,17 +37,32 @@ final class ManifestText {
      * A {@code key = value} line of a dependency table.
      *
      * @param value the string after {@code =}, when the value is a plain string
-     * @param fields the string fields of an inline table ({@code version}, {@code tag}, {@code git}, {@code rev})
+     * @param fields the string fields of an inline table ({@code version}, {@code tag}, {@code git}, {@code rev}, {@code path})
      */
     record Dependency(int line, String table, String key, int keyStart, int keyEnd, Str value, Map<String, Str> fields) {
         boolean isMaven() {
             return key.startsWith("maven:");
         }
 
-        /** The URL git is asked to fetch, as {@code GitDependency.url()} computes it. */
+        /** The URL git is asked to fetch, as {@code GitDependency.url()} computes it: the repository's, without the subdirectory. */
         String url() {
             Str git = fields.get("git");
-            return git != null && !git.content().isBlank() ? git.content() : PackagePath.defaultUrl(key);
+            if (git != null && !git.content().isBlank()) {
+                return git.content();
+            }
+            String repository = PackagePath.repository(key, subdir());
+            return PackagePath.defaultUrl(repository == null ? key : repository);
+        }
+
+        /** The repository subdirectory of the package ({@code path = "lib"}, ADR-0016), or empty. */
+        String subdir() {
+            Str path = fields.get("path");
+            return path == null || PackagePath.subdirectoryProblem(path.content()) != null ? "" : path.content();
+        }
+
+        /** What a source is asked for: the package, its URL and its subdirectory, whose tags carry its prefix. */
+        PackageRef ref() {
+            return new PackageRef(key, url(), subdir());
         }
 
         /** The string that holds the version requirement and its kind ({@code version} or {@code tag}). */

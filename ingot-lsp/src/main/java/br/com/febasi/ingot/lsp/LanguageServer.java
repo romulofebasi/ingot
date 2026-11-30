@@ -259,7 +259,7 @@ public final class LanguageServer {
         ManifestText.Str value = req.get().getValue();
         List<TaggedVersion> versions;
         try {
-            versions = new ArrayList<>(tags.remote(new PackageRef(dep.key(), dep.url())));
+            versions = new ArrayList<>(tags.remote(dep.ref()));
         } catch (IngotException e) {
             log(2, e.getMessage());
             return obj("isIncomplete", false, "items", items);
@@ -313,6 +313,9 @@ public final class LanguageServer {
         md.append("| Resolved | ").append(e.version()).append(e.tag().isEmpty() ? "" : " (tag `" + e.tag() + "`)").append(" |\n");
         md.append("| Commit | `").append(e.commit()).append("` |\n");
         md.append("| Source | ").append(e.source()).append(" |\n");
+        if (!e.subdir().isEmpty()) {
+            md.append("| Subdirectory | `").append(e.subdir()).append("` |\n");
+        }
         List<String> requirers = new ArrayList<>();
         requirers.add("this manifest");
         for (LockEntry other : lock.get().entries()) {
@@ -356,13 +359,14 @@ public final class LanguageServer {
         }
         boolean tagForm = req.get().getKey().equals("tag");
         ManifestText.Str value = req.get().getValue();
-        Optional<Version> current = tagForm ? Version.fromTag(value.content()) : Version.tryParse(value.content());
+        PackageRef ref = dep.ref();
+        Optional<Version> current = tagForm ? Version.fromTag(value.content(), ref.subdir()) : Version.tryParse(value.content());
         if (current.isEmpty()) {
             return Optional.empty();
         }
-        PackageRef ref = new PackageRef(dep.key(), dep.url());
-        List<TaggedVersion> known = tags.known(ref.url())
-                .or(() -> new FreshnessRecords(home).read(ref.url()).map(FreshnessRecords.Entry::tags))
+        List<TaggedVersion> known = tags.known(ref)
+                .or(() -> new FreshnessRecords(home).read(ref.url()).map(r -> r.tags(ref.subdir())))
+
                 .orElseGet(() -> offline().map(cache -> {
                     try {
                         return cache.versions(ref);

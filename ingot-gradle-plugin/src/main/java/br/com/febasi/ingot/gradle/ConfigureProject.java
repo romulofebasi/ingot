@@ -98,10 +98,17 @@ final class ConfigureProject implements IsolatedAction<Project> {
 
     private static void substitute(Project project, IngotBuild build) {
         List<IngotBuild.Package> packages = build.packages();
-        if (packages.isEmpty()) {
+        List<IngotBuild.Member> members = build.members();
+        if (packages.isEmpty() && members.isEmpty()) {
             return;
         }
         project.getConfigurations().configureEach(c -> c.getResolutionStrategy().dependencySubstitution(s -> {
+            for (IngotBuild.Member m : members) {
+                s.substitute(s.module(IngotBuild.coordinate(m.path())))
+                        .using(s.project(m.projectPath()))
+                        .because("ingot: " + m.path() + " is a member of this workspace");
+            }
+
             for (IngotBuild.Package p : packages) {
                 var target = p.project() ? s.project(build.projectPath(p.path())) : s.module(p.module());
                 String how = p.project() ? " is built from source" : " is compiled by Ingot";

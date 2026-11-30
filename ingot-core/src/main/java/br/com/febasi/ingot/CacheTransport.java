@@ -172,7 +172,7 @@ public final class CacheTransport {
         int present = 0;
         if (workspace.manifest().pkg().transport().equals(PackageInfo.GIT)) {
             for (LockEntry e : lock.entries()) {
-                PackageRef ref = new PackageRef(e.path(), e.source());
+                PackageRef ref = e.ref();
                 if (workspace.source().verifiedTree(ref, e.version(), e.commit(), e.hash()).isPresent()) {
                     present++;
                     continue;

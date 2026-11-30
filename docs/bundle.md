@@ -31,7 +31,10 @@ vendor/ingot/
 
 - One directory per locked package, named `<package path>@<version>` (`@rev` for a root
   `rev` requirement). It holds the files of the locked commit, byte for byte, and nothing
-  else.
+  else. For a package in a repository subdirectory it holds that subdirectory only, and its
+  package path includes the subdirectory, so `example.com/acme/mono@1.0.0/` and
+  `example.com/acme/mono/lib@1.2.0/` never collide.
+
 - `.gitattributes` turns off line-ending conversion, so a checkout on Windows with
   `core.autocrlf` keeps the bytes the record lists. Ingot writes it with fixed content;
   a changed one is an error.

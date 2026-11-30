@@ -1,7 +1,9 @@
 # Manifest reference: `ingot.toml`
 
-Every Ingot package has an `ingot.toml` at its repository root. The same file describes
-an application that only consumes packages.
+Every Ingot package has an `ingot.toml` at its repository root, or at the root of its
+subdirectory when one repository holds several packages
+([packages in subdirectories](#packages-in-subdirectories)). The same file describes an
+application that only consumes packages.
 
 ```toml
 #:schema https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.toml.schema.json
@@ -64,6 +66,7 @@ A path is a host followed by at least two segments: `github.com/acme/money-java`
 | `{ tag = "v1.4.0" }` | Same requirement, spelled as the tag. The tag must be a semver tag. |
 | `{ rev = "a91f3c0e..." }` | A full 40 or 64 character commit, reachable from a branch or tag of that repository; a commit that only a fork holds is refused, even when the host serves it through this URL. Only allowed in the root manifest, for validating an unreleased change; replace it with a version before release. |
 | `{ version = "1.4.0", git = "git@github.com:acme/money-java.git" }` | Override the URL. Any key also accepts `git`. |
+| `{ version = "1.2.0", path = "lib" }` | The package in the subdirectory `lib` of the repository. The key ends with `/lib`. Any form also accepts `path`. See [packages in subdirectories](#packages-in-subdirectories). |
 
 Versions are written without the `v`; tags are `vMAJOR.MINOR.PATCH` with an optional
 pre-release (`v1.5.0-rc.1`). A pre-release is only selected when a manifest asks for it
@@ -74,6 +77,43 @@ your git configuration unchanged:
 
 ```console
 $ git config --global url."git@github.com:".insteadOf "https://github.com/"
+```
+
+### Packages in subdirectories
+
+One repository can publish several packages, each in its own subdirectory with its own
+`ingot.toml` ([ADR-0016](adr/0016-subdirectory-packages-and-workspaces.md)). The package path
+is the repository path followed by the subdirectory, and `path` names the subdirectory:
+
+```toml
+[package]
+name = "billing"
+
+[dependencies]
+"github.com/acme/mono/lib"   = { version = "1.2.0", path = "lib" }
+"github.com/acme/mono/tools" = { tag = "tools/v0.3.0", path = "tools" }
+"github.com/acme/mono"       = "2.0.0"
+```
+
+- The key must end with `/<path>`; what precedes it is the repository, fetched from
+  `https://github.com/acme/mono.git` unless `git` says otherwise. Ingot never asks a host
+  where a repository ends.
+- The versions of the package in `lib` are the tags `lib/vMAJOR.MINOR.PATCH`. The package at
+  the repository root keeps `vMAJOR.MINOR.PATCH`. Each package sees only its own tags, so the
+  three packages above resolve at independent versions. A `tag` requirement includes the
+  prefix.
+- Only the subdirectory is fetched into the package's tree, hashed and built. A file outside
+  it is not part of the package, and a symbolic link that points outside it fails the command.
+- `path` is relative: segments of letters, digits, `.`, `_` and `-`, never `.` or `..`.
+- Packages of one repository share one mirror and one host read per command.
+- Go's major-version subdirectories (`/v2`) have no special meaning: a new major is a new tag
+  of the same package (ADR-0016).
+
+To release the package in `lib`, tag the commit with the prefix and push the tag:
+
+```console
+$ git tag lib/v1.2.0
+$ git push origin lib/v1.2.0
 ```
 
 ### Maven coordinates
@@ -96,7 +136,54 @@ build list provide the same coordinate, or when a package provides a coordinate 
 own `[dependencies]` also require. `provides` of the root manifest has no effect on the
 root's own build; it applies when the package is consumed by another project.
 
+## `[workspace]`
+
+A repository that holds several packages can build them together. Its root manifest lists
+the member subdirectories:
+
+```toml
+[package]
+name = "mono"
+
+[workspace]
+repository = "github.com/acme/mono"
+members = ["lib", "app"]
+```
+
+| Key | Required | Meaning |
+| :-- | :-- | :-- |
+| `repository` | yes | The repository path the members are published from. The member in `lib` is the package `github.com/acme/mono/lib`. |
+| `members` | yes | The member subdirectories, each with its own `ingot.toml`. Distinct, and none inside another. |
+
+- The members are resolved together: one `ingot.lock` at the root holds every package the
+  root and the members require from git. Members are not in the lock; like the root, they
+  are built from the checkout. Run `ingot` commands at the workspace root.
+- Members depend on each other as consumers of the published packages do, by version and
+  `path`:
+
+  ```toml
+  # app/ingot.toml
+  [package]
+  name = "app"
+
+  [dependencies]
+  "github.com/acme/mono/lib" = { version = "1.2.0", path = "lib" }
+  ```
+
+  Inside the workspace this requirement is satisfied by the member `lib` itself, whatever the
+  version; nothing is fetched. A consumer in another repository that requires
+  `github.com/acme/mono/app` reads the same manifest at the tag `app/vX.Y.Z` and resolves
+  `lib` from its tag `lib/v1.2.0`.
+- A package resolved from git may not require a member of the workspace, and the root may not
+  require its own member: the build would hold two copies of it.
+- A member's manifest may not have `[workspace]`: nested workspaces are not supported.
+- `ingot update <path>` raises the requirement in every manifest of the workspace that has it.
+
+The [Gradle plugin](gradle-plugin.md#workspaces) and the
+[Maven extension](maven-extension.md#workspaces) build members as projects of the build.
+
 ## The TOML subset
+
 
 The parser implements the part of TOML that manifests need and rejects everything
 else with a clear error: tables, arrays of tables, basic and literal strings, integers,

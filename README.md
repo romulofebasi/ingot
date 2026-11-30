@@ -28,6 +28,7 @@ java   = "25"
 [dependencies]
 "github.com/acme/money-java"        = "1.4.0"                 # minimum 1.4.0 within major 1
 "github.com/acme/internal-sdk"      = { tag = "v2.1.0" }      # private: uses your SSH agent
+"github.com/acme/mono/ledger"       = { version = "0.3.0", path = "ledger" } # one package of a monorepo, tags ledger/v0.3.0
 "maven:com.fasterxml.jackson.core:jackson-databind" = "2.18.2" # handed to Gradle or Maven as is
 ```
 
@@ -286,7 +287,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 ## Documentation
 
 - [Architecture](docs/architecture.md): components, resolution, caches, trust boundaries
-- [Manifest reference](docs/manifest.md): every key of `ingot.toml`
+- [Manifest reference](docs/manifest.md): every key of `ingot.toml`, packages in repository subdirectories and workspaces
 - [Lockfile](docs/lockfile.md): format and verification rules
 - [`ingot.model/1`](docs/model.md): the integration contract
 - [Vendoring](docs/vendor.md): `ingot vendor`, builds without credentials
