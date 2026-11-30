@@ -397,8 +397,12 @@ public final class Workspace {
         boolean vendored = Files.exists(dir.resolve(VENDOR_DIRECTORY), LinkOption.NOFOLLOW_LINKS);
         boolean imported = Files.exists(dir.resolve(IMPORT_DIRECTORY), LinkOption.NOFOLLOW_LINKS);
         if (!vendored && !imported) {
-            if (expected && manifest().pkg().transport().equals(PackageInfo.VENDOR)) {
+            String transport = expected ? manifest().pkg().transport() : PackageInfo.GIT;
+            if (transport.equals(PackageInfo.VENDOR)) {
                 missing(PackageInfo.VENDOR, VENDOR_DIRECTORY, "Run `ingot vendor` and commit the result", strict);
+            } else if (transport.equals(PackageInfo.IMPORT)) {
+                missing(PackageInfo.IMPORT, IMPORT_DIRECTORY, "Run `ingot fetch --import <dir>` with a bundle exported for this lock",
+                        strict);
             }
             return Optional.empty();
         }

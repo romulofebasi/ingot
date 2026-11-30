@@ -27,8 +27,10 @@ imported 2 packages into .ingot/import
 $ ./gradlew build -Pingot.locked=true
 ```
 
-On a developer machine with credentials, `transport = "import"` changes nothing: without
-an imported bundle the packages come from git as usual.
+On a developer machine with credentials and no imported bundle, `transport = "import"`
+makes the commands warn and read git as usual. Under `--locked`, and in `ingot fetch` and
+`ingot model`, a missing `.ingot/import` is an error, so CI never falls back to git
+unnoticed; run locked builds locally with `--refresh`, which always reads git.
 
 ## What it protects, and what it does not
 
@@ -203,6 +205,7 @@ jobs:
                   | select(.event == "schedule" or .event == "workflow_dispatch")
                   | select(.head_repository.full_name == env.GITHUB_REPOSITORY)
                   | "\(.id) \(.head_sha)"')
+          rm -rf ingot-bundle   # never merge into a directory the pull request committed
           echo "$runs" | while read -r id sha; do
             [ -n "$id" ] || continue
             status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${sha}...main" --jq .status) || continue

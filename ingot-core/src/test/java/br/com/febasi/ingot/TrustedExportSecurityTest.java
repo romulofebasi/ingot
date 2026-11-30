@@ -70,8 +70,10 @@ class TrustedExportSecurityTest {
         return dir;
     }
 
+    private final List<String> warnings = new java.util.ArrayList<>();
+
     private Workspace workspace(Path dir, String home) {
-        return new Workspace(dir, new GitSource(tmp.resolve(home), git.runner(), w -> {}), Parallel.jobs(4));
+        return new Workspace(dir, new GitSource(tmp.resolve(home), git.runner(), w -> {}), Parallel.jobs(4), warnings::add);
     }
 
     /** A pull-request checkout of the worker's manifest and lock, with its own cache. */
@@ -139,6 +141,57 @@ class TrustedExportSecurityTest {
         IngotException e = assertThrows(IngotException.class, () -> workspace(pr, "pr-home").lock(true, false));
 
         assertTrue(e.getMessage().startsWith(".ingot/import was not written by `ingot fetch --import` on this machine"), e.getMessage());
+    }
+
+    @Test
+    void aCommittedRecordThatLinksToAFifoFailsWithoutBlocking() throws Exception {
+        workspace(worker, "worker-home").export(bundle, "ingot test");
+        Path pr = checkout("pr", "import");
+        workspace(pr, "pr-home").importBundle(bundle);
+        Path record = pr.resolve(".ingot/import").resolve(Provenance.FILE_NAME);
+        Path fifo = tmp.resolve("fifo");
+        Process mkfifo = new ProcessBuilder("mkfifo", fifo.toString()).inheritIO().start();
+        assertEquals(0, mkfifo.waitFor());
+        Files.delete(record);
+        Files.createSymbolicLink(record, fifo);
+
+        IngotException e = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(20),
+                () -> assertThrows(IngotException.class, () -> workspace(pr, "pr-home").lock(true, false)));
+
+        assertTrue(e.getMessage().contains(".ingot/import"), e.getMessage());
+    }
+
+    @Test
+    void aRecordReplacedByAFifoFailsWithoutBlocking() throws Exception {
+        workspace(worker, "worker-home").export(bundle, "ingot test");
+        Path pr = checkout("pr", "import");
+        workspace(pr, "pr-home").importBundle(bundle);
+        Path record = pr.resolve(".ingot/import").resolve(Provenance.FILE_NAME);
+        Files.delete(record);
+        Process mkfifo = new ProcessBuilder("mkfifo", record.toString()).inheritIO().start();
+        assertEquals(0, mkfifo.waitFor());
+
+        IngotException e = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(20),
+                () -> assertThrows(IngotException.class, () -> workspace(pr, "pr-home").lock(true, false)));
+
+        assertTrue(e.getMessage().contains(".ingot/import"), e.getMessage());
+    }
+
+    @Test
+    void anOptInWithoutAnImportFailsLockedBuildsAndWarnsOtherwise() throws Exception {
+        Path pr = checkout("pr", "import");
+        warnings.clear();
+
+        for (Runnable command : List.<Runnable>of(() -> workspace(pr, "pr-home").lock(true, false),
+                () -> workspace(pr, "pr-home").fetch(), () -> workspace(pr, "pr-home").model(true))) {
+            IngotException e = assertThrows(IngotException.class, command::run);
+            assertTrue(e.getMessage().startsWith("ingot.toml says transport = \"import\" but .ingot/import does not exist"),
+                    e.getMessage());
+        }
+        workspace(pr, "pr-home").lock(false, true);
+        assertTrue(warnings.stream().anyMatch(w -> w.startsWith("ingot.toml says transport = \"import\" but .ingot/import")),
+                warnings.toString());
+        assertEquals(2, workspace(pr, "pr-home").lock(true, false, true).sources().size(), "refresh reads git");
     }
 
     @Test

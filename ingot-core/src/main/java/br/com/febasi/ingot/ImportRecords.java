@@ -3,10 +3,14 @@ package br.com.febasi.ingot;
 import br.com.febasi.ingot.bundle.Provenance;
 import br.com.febasi.ingot.source.PackageSource;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -23,6 +27,8 @@ import java.util.HexFormat;
  */
 final class ImportRecords {
     private static final String FORMAT = "ingot.import/1";
+    /** A provenance record is a few hundred kilobytes for a large build list; anything bigger is refused. */
+    private static final long MAX_PROVENANCE = 64L << 20;
 
     private ImportRecords() {}
 
@@ -48,7 +54,7 @@ final class ImportRecords {
         String found;
         try {
             expected = text(project, imported);
-            found = Files.isRegularFile(file) ? Files.readString(file, StandardCharsets.UTF_8) : "";
+            found = new String(readRegular(file, 1 << 16).orElse(new byte[0]), StandardCharsets.UTF_8);
         } catch (IOException | IngotException e) {
             found = "";
             expected = "-";
@@ -57,6 +63,27 @@ final class ImportRecords {
             throw new IngotException(Workspace.IMPORT_DIRECTORY + " was not written by `ingot fetch --import` on this machine"
                     + " (no matching record in " + file.getParent() + "), or it changed since. A committed or copied "
                     + Workspace.IMPORT_DIRECTORY + " is never used: delete it and run `ingot fetch --import <dir>`.");
+        }
+    }
+
+    /**
+     * The content of {@code file} when it is a regular file of at most {@code max} bytes, read
+     * without following a link. Checking the type first means a link to a FIFO or a device,
+     * which a pull request could commit, is never opened, so it cannot block or exhaust memory.
+     */
+    private static java.util.Optional<byte[]> readRegular(Path file, long max) throws IOException {
+        BasicFileAttributes a;
+        try {
+            a = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException e) {
+            return java.util.Optional.empty();
+        }
+        if (!a.isRegularFile() || a.size() > max) {
+            return java.util.Optional.empty();
+        }
+        try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] content = in.readNBytes((int) max + 1);
+            return content.length > max ? java.util.Optional.empty() : java.util.Optional.of(content);
         }
     }
 
@@ -70,7 +97,8 @@ final class ImportRecords {
     }
 
     private static String text(Path project, Path imported) throws IOException {
-        byte[] record = Files.readAllBytes(imported.resolve(Provenance.FILE_NAME));
+        byte[] record = readRegular(imported.resolve(Provenance.FILE_NAME), MAX_PROVENANCE)
+                .orElseThrow(() -> new IOException(Provenance.FILE_NAME + " is not a regular file"));
         return FORMAT + "\nproject " + real(project) + "\nprovenance sha256:" + sha256(record) + "\n";
     }
 

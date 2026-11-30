@@ -66,6 +66,10 @@ libraries may be disclosed), and
 `ingot fetch --import` checks the bundle against the checkout's `ingot.lock` before anything
 builds from it ([trusted-export.md](trusted-export.md#threat-model)).
 
+On self-hosted runners that run both pull-request and protected-branch jobs, pull-request
+code can write `~/.ingot` (verification records, import records, mirrors) and poison later
+jobs: give each kind of job its own `INGOT_HOME`, or use ephemeral runners.
+
 A vendored tree is in the repository, so a pull request can change it. It is verified
 against `ingot.lock` file by file on every build, and a changed, added or missing file, a
 symbolic link or a record for another lock fails the build
