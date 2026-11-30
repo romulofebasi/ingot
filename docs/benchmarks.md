@@ -5,7 +5,7 @@ Speed is one of Ingot's claims, so it is measured from the first version
 harness in `ingot-bench`, how to run it, the pull request gate and the recorded history
 (ING-26), the v0.2.0 baseline and a first run on a later `main`, and the
 [comparison with Maven and Gradle](#comparison-with-maven-and-gradle) (ING-25), speed and
-setup cost.
+setup cost, and the [language review](#language-review-ing-35) against the budgets (ING-35).
 
 ## What is measured
 
@@ -705,6 +705,147 @@ measured above. Since ING-40 a change to one dependency reads only that package'
 the remaining cost of that scenario is local git processes. The cold budget still needs one
 connection per repository and level of the graph, which ING-40 does not change: a cold
 cache has no lock entries or mirrors to answer from.
+
+Every budget was measured again for v0.7.0, on the JVM and as a native image, in the
+[language review](#language-review-ing-35) below.
+
+## Language review (ING-35)
+
+[ADR-0010](adr/0010-implementation-language.md) keeps Ingot in Java with a native image and
+asks, at v0.7.0, whether a budget is missed and whether another language would meet it. This
+section measures every ADR-0011 budget on `main` at `175c77d` (reported version 0.6.0, clean
+tree) with the JVM launcher and the native binary, takes apart the budget that is missed, and
+records the decision.
+
+**These numbers come from a developer laptop, not from the ADR-0011 reference machine.**
+
+| | |
+| :-- | :-- |
+| Machine | Apple M3 Pro, 11 cores, 36 GiB, macOS 26.5.1, internal SSD, on AC power |
+| Load | Other agents' builds ran on the same machine: load average 4 to 22 during the runs. Rounds measured back to back are compared; numbers from different moments are not |
+| JVM | Eclipse Adoptium 25.0.5.1+2 (the Gradle toolchain), for the JVM launcher and the harness |
+| Native | GraalVM CE 25.6.5.1+2.1 (Java 25.0.5.1), `./gradlew :ingot-cli:nativeCompile` with default flags (no `-march=compatibility`), 27.6 MiB |
+| git | 2.50.1 (Apple Git-155), `/usr/bin/git` unless stated |
+| Date | 2026-11-30 |
+
+The scenarios ran through `ingot-bench`, once with `--ingot ingot-cli/build/install/ingot/bin/ingot`
+and once with `--ingot ingot-cli/build/native/nativeCompile/ingot`, default `INGOT_JOBS` (8)
+unless stated. `ingot --version` was timed outside the harness (3 discarded runs, then n runs).
+Three extra instruments, used only to take the cold scenario apart and never for the budget
+numbers: a `git` wrapper first on `PATH` that logs every git process Ingot starts (start, end,
+subcommand, CPU), which makes a run slower, so traced runs give counts and shapes, not times;
+`/usr/bin/time -p` around `ingot`, for the CPU of Ingot and its git children together; and `ps`
+sampled every 20 ms, for the CPU of the Ingot process alone.
+
+### Budgets
+
+Median (p95, the slowest run when n is below 20), n runs after one discarded warmup.
+
+| Budget | Target | JVM launcher | Native | Met |
+| :-- | :-- | --: | --: | :-- |
+| `ingot --version` | 50 ms native | 55.7 ms (63.9 ms), n = 50 | 5.3 ms (6.4 ms), n = 100 | Yes |
+| No-op `lock --locked`, 50 packages, warm, 0 ms | 100 ms native, 400 ms JVM | 114 ms (144 ms), n = 10 | 26 ms (49 ms), n = 10 | Yes |
+| Same, 50 ms | 100 ms native, 400 ms JVM | 209 ms (1.40 s), n = 10; 111 ms (112 ms), n = 5, twice | 17 ms (52 ms), n = 10; 11 and 13 ms (13 ms), n = 5 | Yes |
+| One dependency changed (`update-one`), 50 packages, 50 ms | 1 s | 1.29 s (1.50 s), n = 10; 888 ms (902 ms) and 901 ms (941 ms), n = 5 | 983 ms (1.07 s), n = 10; 716 ms (738 ms) and 757 ms (850 ms), n = 5 | Yes, with little margin; the JVM missed it in the busiest session |
+| Cold, 100 packages, depth 5, 100 ms | 3 s | 12.52 s (12.66 s), n = 5 | 12.06 s (12.34 s), n = 5 | No, by a factor of 4 |
+| Three projects sharing their dependencies (`shared-3`, 50 packages), disk | 1.2 times one project | 1.029, n = 3 | 1.029, n = 3 | Yes |
+
+The first figure of each 50 ms row comes from a session at load average 17 to 20; the
+others from two alternated JVM and native rounds at load average 10 to 12. The no-op p95 of
+1.40 s on the JVM is one run of ten during the busy session; the other nine took 160 to
+512 ms, seven of them under 240 ms. `update-one` opens one connection, the no-op none, as with ING-40. The 50 ms rows
+are the noisiest cells of the review: their spread between sessions (888 ms to 1.29 s on
+the JVM) is larger than the margin to the budget.
+
+### Where the time goes
+
+**Start-up is not the problem any more.** The native binary starts in 5 ms and runs the
+no-op in 11 to 26 ms, against 56 ms and about 110 ms on the JVM. Both meet their budgets.
+
+**`update-one` is local git processes.** The traced run starts 180 git processes (129
+`cat-file`, 49 `for-each-ref`, 1 `ls-tree`, 1 `ls-remote`) and makes one connection. Git
+processes are running for all but about 0.1 s between the first and the last, with 4 at
+once on average. Ingot's own process uses 0.21 s of CPU per run native and 0.65 s on the JVM
+(the JIT), and at 0 ms the native and JVM medians are the same within the noise (913 ms and
+886 ms). What changes the result is the cost of starting git:
+
+| `git --version`, median of 50 | |
+| :-- | --: |
+| `/usr/bin/git` (the Xcode command line shim, which runs `xcrun` to find git) | 13.8 ms |
+| The same git binary run directly (`$(xcrun -f git)`) | 3.4 ms |
+
+| Native `update-one`, 50 packages, n = 10, back to back | 0 ms | 50 ms | CPU of Ingot and git, per run |
+| :-- | --: | --: | --: |
+| git through `/usr/bin/git` | 630 ms | 711 ms | 1.18 s user, 1.90 s sys |
+| git run directly | 250 ms | 354 ms | 0.50 s user, 0.65 s sys |
+
+On macOS with Apple's git, about 60% of `update-one` is the shim. A git from Homebrew or on
+Linux has no shim; that setup was not measured here.
+
+**Cold is git processes and round trips, level by level.** A cold resolution of 100 packages
+starts 906 git processes: per repository one `init --bare`, one `fetch` (one connection, 100
+in total), one `for-each-ref`, one `ls-tree` and about five `cat-file` (manifests, the
+commit checks and the `--batch` read of the tree). The fetches go level by level: 5 levels of
+20 packages, and with 8 jobs each level is 3 waves of fetches (8, 8 and 4), 15 waves in all.
+The traced native run (12.85 s, slower than untraced because of the wrapper):
+
+| Part | Time | Evidence |
+| :-- | --: | :-- |
+| Resolution: 15 waves of `init` and `fetch`, then the level's `for-each-ref` and manifest reads | 11.3 s | Fetch starts at 0, 0.8, 1.6, 2.2, 3.0 s and so on, 0.6 to 0.8 s apart; last fetch ends at 11.3 s |
+| Materialization: `ls-tree` and `cat-file --batch` per package, files written and hashed | 1.2 s | First `ls-tree` at 11.6 s, last git process at 12.8 s |
+| Time with no git process running | 0.14 s | Gaps between the first and last git process |
+
+A fetch costs about 3.6 round trips in this harness: sequentially (`INGOT_JOBS=1`, 10
+packages), its median is 69 ms at 0 ms and 425 ms at 100 ms. The proxy delays the git
+protocol exchanges but not the TCP handshake. With 8 jobs the median fetch takes 702 ms at
+100 ms, and with 32 jobs 1.17 s: concurrent fetches slow each other down on this machine.
+
+| Cold, 100 packages, native | 0 ms | 100 ms |
+| :-- | --: | --: |
+| 8 jobs, `/usr/bin/git` (the budget row) | | 12.06 s (12.34 s), n = 5 |
+| 8 jobs, git run directly | 5.32 s (5.39 s), n = 3 | 10.61 s (10.68 s), n = 3 |
+| 1 job, git run directly | 10.85 s (10.86 s), n = 3 | |
+| 32 jobs, `/usr/bin/git` | | 8.30 s (8.35 s), n = 3 |
+| 32 jobs, git run directly | 5.97 s (6.13 s), n = 3 | 7.17 s (7.30 s), n = 3 |
+
+The CPU of Ingot and its git children, git run directly, at 0 ms: 2.7 s user and 5.7 s
+system with 1 job, 3.6 s user and 31 s system with 8 jobs. At 100 ms with 8 jobs it is
+3.9 s user and 31 s system. Running git processes concurrently multiplies their kernel time
+on this machine, so even with no added latency the scenario takes 5.3 s, above the budget,
+and 32 jobs do not beat 8 at 0 ms. Turning git's `fsync` off changed nothing (5.70 s against
+5.66 s); where the kernel time goes was not taken further. The `git daemon` that serves the
+harness runs on the same machine, so its processes compete for the same cores.
+
+Ingot's own process, the part a different language could change, used 1.8 s of CPU per cold
+run native and 2.6 s on the JVM (12 to 13 s of wall clock), much of it starting 906
+processes. The whole difference between the two runtimes is 0.46 s of wall clock (12.52 s
+against 12.06 s).
+
+**The floor.** Resolution cannot read a level's manifests before the previous level is
+fetched, so depth 5 means at least 5 fetches in a row: at 3.6 round trips each, 1.8 s of the
+3 s at 100 ms in this harness, before any local work. Against a real HTTPS host each fetch
+also pays the TCP and TLS handshakes and the smart HTTP requests, at least two more round
+trips (an estimate, not measured), so the floor would be about 2.8 s and the budget out of
+reach for a level-by-level resolution with one connection per repository and level.
+
+### Decision
+
+Ingot stays in Java with a native image; no Rust prototype was built and ADR-0010 is amended,
+not superseded.
+
+- The budgets that depend on the runtime (`--version`, the no-op) are met by the native image
+  with a factor of 4 to 9 to spare, and the no-op by the JVM too.
+- The missed budget, cold, is spent in git processes and round trips. Ingot's own code is
+  1.8 s of CPU out of more than 30 s for the process tree, and changing the runtime from the
+  JVM to native moved the wall clock by 4%. A Rust frontend that still runs system git
+  (ADR-0005) starts the same 906 processes and waits for the same 15 waves of fetches.
+- ADR-0010 asks for a prototype only if the data shows Ingot's own start-up or CPU dominating
+  a missed budget. It does not.
+
+What would move the cold scenario is architectural: fewer git processes per package, not
+paying the `xcrun` shim per process, and fewer round trips on the critical path. Those are
+proposed as follow-up issues in the pull request of ING-35, along with a proposed
+clarification of the cold budget in ADR-0011; neither is decided here.
 
 ## Noise and limits
 
