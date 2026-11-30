@@ -39,6 +39,10 @@ $ ./gradlew check                       # JDK 25+ and git 2.30+ required
 - Git behavior is tested against real repositories built by `GitFixture` in a
   temporary directory. Tests never touch the network or your global git config.
 - Do not assert on source text.
+- A change that adds a resource or reflection to the CLI also runs
+  `./gradlew :ingot-cli:nativeSmokeTest` (GraalVM, see [docs/native-image.md](docs/native-image.md)).
+  It is not part of `check`; the Native workflow runs it on every push to `main` and on pull
+  requests that touch the native build.
 
 ## Benchmarks
 

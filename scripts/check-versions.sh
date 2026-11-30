@@ -20,6 +20,7 @@ check() {
 check .java-version "$(major "$(cat .java-version)")"
 check .tool-versions "$(major "$(sed -n 's/^java //p' .tool-versions)")"
 check .github/workflows/ci.yml "$(major "$(sed -n 's/^ *java-version: *//p' .github/workflows/ci.yml)")"
+check .github/workflows/native.yml "$(major "$(sed -n 's/^ *java-version: *//p' .github/workflows/native.yml)")"
 
 [ "$status" = 0 ] && printf 'check-versions: Java %s everywhere\n' "$expected"
 exit "$status"

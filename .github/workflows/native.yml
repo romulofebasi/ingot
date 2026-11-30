@@ -1,0 +1,91 @@
+name: Native
+
+# Builds the GraalVM native image of the CLI (ING-17, docs/native-image.md) and runs
+# scripts/native-smoke.sh against it. Not a required check, so a pull request never waits on it.
+#
+# - On push to main, on manual dispatch and on a pull request that touches the native build
+#   (its metadata, its scripts, this workflow) it builds Linux x64 only, so a change that
+#   breaks the native image is visible before a release.
+# - release.yml calls it with all-platforms: true and attaches the packaged archives.
+#
+# Each job uploads ingot-<version>-<os>-<arch>.tar.gz as an artifact named native-<os>-<arch>.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - ingot-cli/build.gradle.kts
+      - ingot-cli/src/main/resources/META-INF/native-image/**
+      - scripts/native-smoke.sh
+      - .github/workflows/native.yml
+  workflow_dispatch:
+    inputs:
+      all-platforms:
+        description: Build every release platform instead of Linux x64 only
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      all-platforms:
+        type: boolean
+        default: true
+
+concurrency:
+  group: native-${{ github.ref }}
+  # A release build is never cancelled; a newer push replaces an older one on the same ref.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Native ${{ matrix.os }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux builds on the oldest supported Ubuntu, so the binary links against an older glibc.
+        include: ${{ fromJSON(inputs.all-platforms && '[{"os":"linux","arch":"x64","runner":"ubuntu-22.04"},{"os":"linux","arch":"arm64","runner":"ubuntu-22.04-arm"},{"os":"macos","arch":"arm64","runner":"macos-15"},{"os":"macos","arch":"x64","runner":"macos-15-intel"}]' || '[{"os":"linux","arch":"x64","runner":"ubuntu-22.04"}]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Sets GRAALVM_HOME, which the build prefers over a Gradle toolchain.
+      - name: GraalVM
+        uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
+        with:
+          distribution: graalvm-community
+          java-version: "25"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      # -march=compatibility keeps the binary runnable on older CPUs of the same architecture.
+      - name: Build and smoke test the native image
+        run: ./gradlew :ingot-cli:nativeSmokeTest -PingotNativeArgs=-march=compatibility --no-daemon
+
+      - name: Package
+        id: package
+        env:
+          OS: ${{ matrix.os }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          version=$(sed -n 's/^version=//p' gradle.properties)
+          name="ingot-$version-$OS-$ARCH"
+          mkdir -p "dist/$name"
+          cp ingot-cli/build/native/nativeCompile/ingot "dist/$name/ingot"
+          cp README.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          echo "archive=dist/$name.tar.gz" >> "$GITHUB_OUTPUT"
+          ls -l "dist/$name/ingot"
+
+      - name: Upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+          retention-days: 7

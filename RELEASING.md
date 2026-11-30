@@ -54,6 +54,43 @@ git-cliff --ignore-tags 'v[0-9]+\.[0-9]+\.[0-9]+-.*' <baseline>..HEAD --output C
 `--ignore-tags` folds pre-release sections into their final version, as
 `release.sh` does for a final release.
 
+## Native binaries and Homebrew
+
+The `v*` tag also ships the native CLI (ING-17, [docs/native-image.md](docs/native-image.md)).
+`release.yml` first calls `native.yml` with `all-platforms: true`, which builds the GraalVM
+native image on GitHub-hosted runners and runs `scripts/native-smoke.sh` against each binary:
+
+| Archive | Runner |
+| :-- | :-- |
+| `ingot-<version>-macos-arm64.tar.gz` | `macos-15` |
+| `ingot-<version>-macos-x64.tar.gz` | `macos-15-intel` |
+| `ingot-<version>-linux-x64.tar.gz` | `ubuntu-22.04` |
+| `ingot-<version>-linux-arm64.tar.gz` | `ubuntu-22.04-arm` |
+
+Each archive holds one directory, `ingot-<version>-<os>-<arch>/`, with the `ingot` binary
+and the README. The release job then checks that the tag matches `version=` in
+`gradle.properties`, writes `SHA256SUMS` for the archives, renders the Homebrew formula with
+`scripts/render-homebrew-formula.sh` from `packaging/homebrew/ingot.rb.tmpl`, and publishes the
+release with the archives, `SHA256SUMS` and `ingot.rb` attached. If any platform fails to
+build or fails its smoke test, nothing is published; fix it with a new patch release, never
+by moving the tag.
+
+`native.yml` also runs on every push to `main`, on pull requests that touch the native build
+(Linux x64 only) and on manual dispatch (choose `all-platforms` to try every runner), so a
+broken native build shows up before a tag. It is not a required check.
+
+Before cutting a release that changes dependencies, resources or reflection, run
+`./gradlew :ingot-cli:nativeSmokeTest` locally.
+
+### Homebrew tap
+
+There is no tap yet. Homebrew cannot download assets of a private release without a token,
+so the tap (`febasi/homebrew-tap`, formula `Formula/ingot.rb`) is created when the repository
+moves to the public Febasi organization (ING-18). Until then `ingot.rb` is only attached to
+the release. Once the tap exists, publishing a release means copying the attached `ingot.rb`
+into the tap (or automating that with a token scoped to the tap) and checking it with
+`brew install febasi/tap/ingot && brew test ingot`.
+
 ## Notes
 
 - `release.yml` checks out with `fetch-depth: 0`
