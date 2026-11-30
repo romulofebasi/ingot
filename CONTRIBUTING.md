@@ -1,7 +1,15 @@
 # Contributing
 
 Ingot follows [febasi-standards](https://github.com/romulofebasi/febasi-standards).
-This page is the short version for this repository.
+This page is the short version for this repository. By taking part you agree to the
+[code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities as described in
+[SECURITY.md](SECURITY.md), never in a public issue.
+
+## Reporting bugs and ideas
+
+Open an issue with one of the forms (bug report, feature request, documentation). You do
+not need a task id: a maintainer assigns one during triage. For anything larger than a
+small fix, open an issue before a pull request so the scope is agreed first.
 
 ## Setup
 
@@ -37,3 +45,15 @@ $ ./gradlew check                       # JDK 25+ and git 2.30+ required
 - `ingot-core` uses the JDK only ([ADR-0005](docs/adr/0005-jdk-only-core-and-system-git.md)).
 - Integrations consume `ingot.model/1` or the core API ([ADR-0006](docs/adr/0006-ingot-model-integration-contract.md)).
 - A new decision gets an ADR in `docs/adr/` and a row in its index.
+
+## Triage (maintainers)
+
+1. New reports arrive with the `triage` label.
+2. Reproduce or confirm. If a reproduction is missing, ask for it and add `needs-repro`;
+   an issue without a reply for 14 days is closed and can be reopened at any time.
+3. Accept: rename the title to `ING-N: ...` with the next free task id, fill in the
+   Traceability table (type, target version, scoping ADR), set the type label and the
+   milestone, and remove `triage`.
+4. Decline: close with a short reason and `duplicate`, `invalid` or `wontfix`.
+
+Maintainers open their own work with the "Work item (maintainers)" template.

@@ -1,6 +1,6 @@
 ---
-name: Work item
-about: A scoped unit of work (feature, tech-debt, chore, security, docs)
+name: Work item (maintainers)
+about: Maintainers only. A scoped unit of work with a task id (feature, bug, tech-debt, chore, security, docs)
 title: "ING-N: "
 labels: ""
 ---

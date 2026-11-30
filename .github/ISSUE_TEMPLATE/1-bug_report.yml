@@ -1,0 +1,122 @@
+name: Bug report
+description: Ingot, its Gradle plugin, Maven extension or editor support does something wrong.
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. A minimal reproduction is the fastest way to a fix.
+
+        **Security issues do not belong here.** If the problem lets a build accept content that does not match `ingot.lock`, leaks credentials, or runs unexpected commands, follow [SECURITY.md](https://github.com/romulofebasi/ingot/blob/main/SECURITY.md) instead.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you file
+      options:
+        - label: I searched the [existing issues](https://github.com/romulofebasi/ingot/issues?q=is%3Aissue) and this is not a duplicate.
+          required: true
+        - label: I reproduced it on the latest release.
+          required: false
+        - label: I removed tokens, passwords and private hostnames from everything I paste below.
+          required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Where does it happen?
+      options:
+        - ingot CLI (resolve, lock, add, update)
+        - Gradle settings plugin
+        - Maven core extension
+        - Language server or editor (ingot lsp)
+        - IDE project files (ingot ide sync)
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Ingot version
+      description: Output of `ingot --version`, or the plugin or extension version from your build file.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Fill in what applies. `java -version`, `git --version` and `./gradlew --version` or `mvn -v` give the exact values.
+      value: |
+        - OS and architecture:
+        - JDK:
+        - git:
+        - Gradle or Maven:
+        - Git host of the affected packages (GitHub, GitLab, Bitbucket, self-hosted):
+        - Shell or CI provider:
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: The observable result, including the exact error message.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence of commands that shows the problem. A public repository that reproduces it is ideal.
+      placeholder: |
+        1. ingot init
+        2. ingot add github.com/acme/money-java@^1.4
+        3. ingot lock --locked
+    validations:
+      required: true
+
+  - type: textarea
+    id: manifest
+    attributes:
+      label: ingot.toml
+      description: The manifest involved, reduced to what is needed to reproduce.
+      render: toml
+
+  - type: textarea
+    id: lock
+    attributes:
+      label: ingot.lock (relevant entries)
+      description: Only the entries for the packages involved.
+      render: toml
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Full output of the failing command. For Gradle add `--stacktrace`, for Maven add `-e`.
+      render: shell
+
+  - type: dropdown
+    id: regression
+    attributes:
+      label: Did this work in an earlier version?
+      options:
+        - "No, or I don't know"
+        - "Yes (name the version below)"
+
+  - type: input
+    id: last-good
+    attributes:
+      label: Last version that worked
+      placeholder: "0.1.0"
