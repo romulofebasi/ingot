@@ -217,6 +217,86 @@ machines ([cache.md](cache.md)). The cache directory is untrusted input; the imp
 | A pull request reads private sources or jars from `main`'s cache | Not defended: pull requests, including those from forks, can restore the base branch's cache. Do not cache private dependencies in public repositories |
 | A cache switches a project to another transport | It cannot: it writes only `$INGOT_HOME`, and projects with `transport = "vendor"` or `"import"` take no sources from it |
 
+## Symbolic links
+
+Git stores a symbolic link as a blob with mode `120000` whose content is the target path. The
+content hash covers that target string, not the file it leads to. A package that carries
+`src/main/resources/key -> /home/you/.ssh/id_ed25519` hashes the same on every machine, but a
+build that copies resources or compiles sources reads whatever the target is on the
+consumer's machine. So no package may carry a link that can resolve outside its own tree
+(ING-45, [ADR-0016](adr/0016-subdirectory-packages-and-workspaces.md#amendment-ing-45)
+rule 7), whether it is at the root of its repository or in a subdirectory:
+
+| A link target that | Example | Outcome |
+| :-- | :-- | :-- |
+| Stays inside, climbing only at the start | `../../../shared/data.txt` from `src/main/resources/data.txt` | Kept, materialized as a link |
+| Is absolute, or has a drive or a backslash | `/etc/passwd`, `C:\x`, `..\x` | Refused |
+| Climbs above the package root | `../../secret.txt` from `src/escape` | Refused |
+| Climbs after a name | `here/here/../..` | Refused, even when it looks inside: where `a/..` leads depends on whether `a` is itself a link |
+| Is empty | | Refused |
+
+The rule is checked on the git tree before anything is written, so a refused package fails on
+every machine alike. Writing a tree follows three more rules:
+
+- **Names that fold into one are refused.** On macOS and Windows, `A` and `a`, or `é` composed
+  and decomposed, name the same file. A tree with two such paths (a link `A -> .` and a
+  directory `a/`) is refused on every machine before anything is written, case-sensitive ones
+  included.
+- **Nothing is written through a link.** Every directory on the way to a file is created one
+  name at a time, and a name that already exists must be a real directory, never a link.
+  Regular files are written first and links last.
+- **Links are checked where they landed.** Before the tree is used, each link's real directory
+  must be at least as deep as its target climbs.
+
+The command fails and names the package, the commit, the link and its target:
+
+```text
+error: github.com/acme/lib at commit 4be1c3a0f2d9 contains the symbolic link src/escape -> ../../secret.txt, which points outside the package. A package may only link to files inside its own tree, which its content hash covers (docs/security.md#symbolic-links).
+```
+
+Bundles, vendored trees and [cache directories](#cache-directories) carry regular files only
+and refuse every link ([bundle.md](bundle.md#symbolic-links)).
+
+**How common links are.** A survey of 30 large Java repositories (Guava, Spring Framework and
+Boot, Netty, Kafka, Elasticsearch, Hadoop, Quarkus, Keycloak, Kotlin, Gradle, Spark and others;
+about 500,000 files at their default branch, read from git trees without a checkout) found 31
+links in 7 repositories, none absolute and none leaving its repository: documentation includes,
+test resources and agent configuration files (`CLAUDE.md -> AGENTS.md`). As root packages, none
+of them would be refused. As subdirectory packages, links between modules (Keycloak's
+`testsuite/model/src/test/resources/kerberos -> ../../../../integration-arquillian/...`) leave
+the subdirectory, as they already did under ADR-0016.
+
+**Security fix in 0.7.0.** Ingot 0.5.0 and 0.6.0 wrote a tree's entries in git order and
+followed links while writing. On a case-insensitive or normalizing file system (macOS APFS,
+Windows) a package could fold a directory of its tree onto a link it carried and make
+`ingot lock`, `ingot fetch`, `ingot ide sync` or a Gradle or Maven sync write files anywhere the
+user can write, before any build ran. Since 0.7.0 trees are written as described above, and
+trees imported from a [cache directory](cache.md) are written the same way. Update, and delete
+`~/.ingot/src` if an untrusted package was ever resolved on macOS or Windows.
+
+**Behavior change in 0.7.0.** Earlier releases refused escaping links only in subdirectory
+packages. A root package whose tree holds an escaping link now fails `ingot lock`, `fetch`,
+`model` and the bridges, also when `ingot.lock` already pins it; there is no override. Ask the
+package's maintainer to replace the link with a copy of the file, or pin an earlier commit
+without it. Verification records written by earlier releases are not trusted: each cached tree
+is hashed and checked once more on its first use, then recorded again
+([verify once](lockfile.md#verify-once)).
+
+## Workspace discovery
+
+A command run in a workspace member's directory uses the workspace root above it
+([manifest.md](manifest.md#commands-in-a-member-directory)). The root decides what the member
+builds with: its dependencies, its Maven repositories and its lock. So the search only accepts a
+root that the member's own repository holds and that the user controls:
+
+- It stops at the nearest directory with a `.git` entry, the member's repository root, and finds
+  nothing outside any repository. A `/tmp/ingot.toml` or a manifest in a shared home that lists
+  `members = ["myproj"]` never claims a checkout below it.
+- A root directory or `ingot.toml` owned by another user, or writable by everyone, is not used.
+- Members are directories of the checkout: a member that is a symbolic link is refused, and
+  `ingot ide sync` never writes, lists or deletes through a link, so a repository that commits
+  `.project`, `.classpath` or `.idea` as links cannot make it write outside the checkout.
+
 ## Reporting a vulnerability
 
 While the repository is private, report issues directly to the maintainer. A public

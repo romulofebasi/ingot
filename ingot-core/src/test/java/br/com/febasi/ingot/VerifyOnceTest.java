@@ -240,6 +240,31 @@ class VerifyOnceTest {
     }
 
     @Test
+    void aRecordWrittenBeforeTheLinkRuleIsNotTrusted() throws Exception {
+        // ING-45: an earlier Ingot recorded trees without checking their symbolic links, so its
+        // records (format 1, with a valid checksum) send every tree through the check once more.
+        for (Path record : records()) {
+            String text = Files.readString(record);
+            String body = text.substring(0, text.lastIndexOf("check "));
+            assertTrue(body.startsWith("ingot.verified/3\n"), body);
+            String old = "ingot.verified/1\n" + body.substring(body.indexOf('\n') + 1);
+            Files.writeString(record, old + "check sha256:" + sha256(old) + "\n");
+        }
+        Workspace.LockResult r = workspace().lock(true, true);
+        assertTrue(r.offline());
+        assertEquals(2, git.calls().stream().filter("ls-tree"::equals).count(), "both trees are checked again: " + git.calls());
+
+        git.reset();
+        warmCommands();
+        assertEquals(List.of(), git.calls(), "the records were written again in the current format");
+    }
+
+    private static String sha256(String text) throws Exception {
+        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(text.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
     void aGarbageRecordIsIgnored() throws Exception {
         for (Path record : records()) {
             Files.write(record, new byte[] {0, (byte) 0xff, 'x', '\n'});

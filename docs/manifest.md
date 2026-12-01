@@ -105,7 +105,8 @@ name = "billing"
   three packages above resolve at independent versions. A `tag` requirement includes the
   prefix.
 - Only the subdirectory is fetched into the package's tree, hashed and built. A file outside
-  it is not part of the package, and a symbolic link that points outside it fails the command.
+  it is not part of the package, and a symbolic link that points outside it fails the command,
+  as it does in any package ([symbolic links](security.md#symbolic-links)).
 - `path` is relative: segments of letters, digits, `.`, `_` and `-`, never `.` or `..`.
 - Packages of one repository share one mirror and one host read per command.
 - Go's major-version subdirectories (`/v2`) have no special meaning: a new major is a new tag
@@ -318,7 +319,8 @@ members = ["lib", "app"]
 
 - The members are resolved together: one `ingot.lock` at the root holds every package the
   root and the members require from git. Members are not in the lock; like the root, they
-  are built from the checkout. Run `ingot` commands at the workspace root.
+  are built from the checkout. A command run in a member's directory works on the workspace
+  root ([below](#commands-in-a-member-directory)).
 - Members depend on each other as consumers of the published packages do, by version and
   `path`:
 
@@ -336,13 +338,45 @@ members = ["lib", "app"]
   `github.com/acme/mono/app` reads the same manifest at the tag `app/vX.Y.Z` and resolves
   `lib` from its tag `lib/v1.2.0`.
 - A package resolved from git may not require a member of the workspace, and the root may not
-  require its own member: the build would hold two copies of it.
+  require its own member: the build would hold two copies of it. Replacing the published member
+  by the local one, as `go.work` does, was declined
+  ([ADR-0016](adr/0016-subdirectory-packages-and-workspaces.md#amendment-ing-45), item 3): make
+  that package a member too, or move what it uses into a package of its own.
+- The root keeps its `[package]` table. A root with no code of its own is a package without
+  `src/`: it builds nothing itself, and its members do ([standalone mode](standalone.md)).
 - A member's manifest may not have `[workspace]`: nested workspaces are not supported.
 - `ingot update <path>` raises the requirement in every manifest of the workspace that has it.
 
 The [Gradle plugin](gradle-plugin.md#workspaces) and the
 [Maven extension](maven-extension.md#workspaces) build members as projects of the build;
-[standalone mode](standalone.md) builds each member into its own `build/`, in parallel.
+[standalone mode](standalone.md) builds each member into its own `build/`, in parallel;
+[`ingot ide sync`](ide-integration.md#tier-2-projects-without-gradle-or-maven) makes each member
+an IDE module.
+
+### Commands in a member directory
+
+A command run in a directory whose `ingot.toml` is a member finds the workspace: the nearest
+ancestor directory whose `ingot.toml` has `[workspace]`, when its `members` list that directory.
+The command then runs at the workspace root, on the root's `ingot.lock`, and says so:
+
+```console
+$ cd libs/lib
+$ ingot lock
+note: /work/mono/libs/lib is the member libs/lib of the workspace in /work/mono; using its ingot.lock (--no-workspace treats libs/lib as a project of its own)
+```
+
+- `--no-workspace` (anywhere before `--`) treats the member as a project of its own, with its own
+  `ingot.lock`, as a consumer of the published package would see it.
+- `ingot run` and `ingot package` pick the member they were run in, unless `--member` says
+  otherwise. `ingot build` and `ingot test` build the whole workspace.
+- `ingot init` and `ingot lsp` are never redirected. The language server checks a member's
+  `ingot.toml` against the workspace root's lock, and its "Run ingot lock" action locks the root.
+- A directory the nearest workspace does not list, or a directory without `ingot.toml`, is not
+  redirected.
+- The search stays in the member's git repository: it stops at the nearest directory with a
+  `.git` entry and finds nothing outside a repository. A root owned by another user or writable
+  by everyone is not used, and a member directory that is a symbolic link is refused
+  ([security](security.md#workspace-discovery)).
 
 ## The TOML subset
 

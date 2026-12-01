@@ -149,7 +149,9 @@ when every test passed and 1 when a test failed or a filter matched no test. Pac
 `ingot run [--member <name>] [-- <args>]` builds, then runs `[package] main` on the runtime class
 path in a forked JVM, in the package's directory, with standard input inherited. Its standard
 output is the program's (build progress goes to standard error), and its exit code is the
-program's. In a workspace, `--member` picks the package when more than one has a main class.
+program's. In a workspace, `--member` picks the package when more than one has a main class; run in
+a member's directory, `ingot run` and `ingot package` pick that member
+([workspace discovery](manifest.md#commands-in-a-member-directory)).
 
 ## Packaging
 

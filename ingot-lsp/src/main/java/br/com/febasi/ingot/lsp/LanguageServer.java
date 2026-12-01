@@ -385,7 +385,7 @@ public final class LanguageServer {
         Path dir = directory(target.get().uri());
         Optional<Lockfile> lock;
         try {
-            lock = dir == null ? Optional.empty() : Lockfile.read(dir);
+            lock = dir == null ? Optional.empty() : Lockfile.read(lockDirectory(dir));
         } catch (IngotException e) {
             md.append(Lockfile.FILE_NAME).append(" cannot be read: ").append(e.getMessage());
             return obj("contents", obj("kind", "markdown", "value", md.toString()), "range", range);
@@ -489,10 +489,12 @@ public final class LanguageServer {
             throw new IngotException("unknown command " + params.get("command"));
         }
         List<?> args = list(params.get("arguments"));
-        Path dir = args.isEmpty() || !(args.getFirst() instanceof String uri) ? null : directory(uri);
-        if (dir == null) {
+        Path manifestDir = args.isEmpty() || !(args.getFirst() instanceof String uri) ? null : directory(uri);
+        if (manifestDir == null) {
             throw new IngotException(LOCK_COMMAND + " needs the URI of an ingot.toml file");
         }
+        // A member's lock is its workspace's, as on the command line (ADR-0016, ING-45).
+        Path dir = lockDirectory(manifestDir);
         String message;
         int type;
         try {
@@ -506,7 +508,8 @@ public final class LanguageServer {
         }
         send(notificationMessage("window/showMessage", obj("type", type, "message", message)));
         for (Document d : documents.values()) {
-            if (dir.equals(directory(d.uri()))) {
+            Path other = directory(d.uri());
+            if (other != null && dir.equals(lockDirectory(other))) {
                 diagnose(d);
             }
         }
@@ -537,6 +540,11 @@ public final class LanguageServer {
         } catch (IllegalArgumentException e) {
             return false;
         }
+    }
+
+    /** Where the lock of the manifest in {@code dir} lives: the root of the workspace it is a member of, else {@code dir}. */
+    private static Path lockDirectory(Path dir) {
+        return Workspace.enclosing(dir).map(Workspace.Enclosing::root).orElse(dir);
     }
 
     /** The directory of a {@code file:} URI naming an {@code ingot.toml}, or {@code null}. */

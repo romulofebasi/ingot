@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.source.git;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.SafeTree;
 import br.com.febasi.ingot.Volumes;
 import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.hash.ContentHash;
@@ -305,11 +306,21 @@ public final class GitSource implements PackageSource {
         }
         Path dir = treeDirectory(ref, label, commit);
         byte[] manifest = files.get(ManifestParser.FILE_NAME);
+        String what = "the cached sources of " + ref.path() + " at commit " + abbreviate(commit);
+        SafeTree.checkFolding(files.keySet(), what);
         if (Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
             String onDisk = ContentHash.ofDirectory(dir);
             if (!onDisk.equals(hash)) {
                 throw new IngotException("the cached sources in " + dir + " do not match commit " + abbreviate(commit)
                         + " of " + ref.path() + ". Delete that directory and run the command again.");
+            }
+            // The hash cannot tell a link from a file holding its target, so a cache entry, which
+            // holds regular files only, never stands for a tree with a link (ING-45).
+            Optional<Path> link = TreeRecords.firstLink(dir);
+            if (link.isPresent()) {
+                throw new IngotException("the cached sources in " + dir + " hold the symbolic link " + dir.relativize(link.get())
+                        + ", and a cache entry carries regular files only, so it cannot stand for that tree. Run `ingot fetch`"
+                        + " to check it from git, or delete the directory.");
             }
         } else {
             Path tmp = null;
@@ -317,11 +328,7 @@ public final class GitSource implements PackageSource {
                 Files.createDirectories(dir.getParent());
                 tmp = Files.createTempDirectory(dir.getParent(), ".tmp-");
                 for (Map.Entry<String, byte[]> f : files.entrySet()) {
-                    Path target = tmp.resolve(f.getKey()).normalize();
-                    if (!target.startsWith(tmp) || target.equals(tmp) || f.getKey().indexOf('\\') >= 0) {
-                        throw new IngotException("the cached sources of " + ref.path() + " name the unsafe path " + f.getKey());
-                    }
-                    Files.createDirectories(target.getParent());
+                    Path target = SafeTree.prepare(tmp, f.getKey(), true, what);
                     store.place(f.getValue(), digests.get(f.getKey()), target, false);
                 }
                 try {
@@ -516,10 +523,11 @@ public final class GitSource implements PackageSource {
                 throw new IngotException("the cached sources in " + dir + " do not match commit " + abbreviate(commit)
                         + " of " + ref.path() + ". Delete that directory and run the command again.");
             }
+            checkLinks(ref, commit, tree, dir);
             record(ref, commit, hash, dir, tree);
             return new Materialized(dir, hash);
         }
-        if (write(tree, dir)) {
+        if (write(ref, commit, tree, dir)) {
             record(ref, commit, hash, dir, tree);
         }
         return new Materialized(dir, hash);
@@ -528,7 +536,7 @@ public final class GitSource implements PackageSource {
     /** Records a tree that was just hashed; a tree without a manifest is not a package and is not recorded. */
     private void record(PackageRef ref, String commit, String hash, Path dir, Tree tree) {
         for (Blob b : tree.blobs()) {
-            if (b.path().equals(ManifestParser.FILE_NAME) && !b.mode().equals("120000")) {
+            if (b.path().equals(ManifestParser.FILE_NAME) && !b.mode().equals(LINK)) {
                 records.write(ref, commit, hash, dir, tree.contents().get(b.oid()));
                 return;
             }
@@ -552,8 +560,8 @@ public final class GitSource implements PackageSource {
      * The tree of {@code ref} at {@code commit}: the whole commit for a package at the root of its
      * repository, and only the subdirectory, with paths relative to it, for a package in a
      * subdirectory (ADR-0016). That is what the content hash covers and what is materialized, so
-     * the hash covers exactly what is built. A package in a subdirectory may not hold a symbolic
-     * link that leaves the subdirectory: it would reach files the hash does not cover.
+     * the hash covers exactly what is built. No package may hold a symbolic link that leaves its
+     * tree ({@link #unsafeLink}): it would reach files the hash does not cover (ING-45).
      */
     private Tree readTree(PackageRef ref, Path mirror, String commit) {
         String treeish = ref.subdir().isEmpty() ? commit : commit + ":" + ref.subdir();
@@ -599,54 +607,123 @@ public final class GitSource implements PackageSource {
             digests.put(header[0], ContentHash.fileDigest(content));
             i = nl + 1 + size + 1;
         }
-        if (!ref.subdir().isEmpty()) {
-            for (Blob b : blobs) {
-                if (b.mode().equals("120000") && escapes(b.path(), new String(contents.get(b.oid()), StandardCharsets.UTF_8))) {
-                    throw new IngotException(ref.path() + " at commit " + abbreviate(commit) + " contains the symbolic link "
-                            + b.path() + " that points outside " + ref.subdir() + "; a package in a subdirectory may only"
-                            + " use files inside it");
+        SafeTree.checkFolding(blobs.stream().map(Blob::path).toList(), ref.path() + " at commit " + abbreviate(commit));
+        for (Blob b : blobs) {
+            if (b.mode().equals(LINK)) {
+                String target = new String(contents.get(b.oid()), StandardCharsets.UTF_8);
+                String reason = unsafeLink(b.path(), target);
+                if (reason != null) {
+                    throw refusedLink(ref, commit, b.path(), target, reason);
                 }
             }
         }
         return new Tree(blobs, contents, digests);
     }
 
-    /** Whether a link at {@code path} (relative to the package) to {@code target} leaves the package directory. */
-    static boolean escapes(String path, String target) {
-        if (target.isEmpty() || target.startsWith("/") || target.contains("\\") || target.contains(":")) {
-            return true;
+    /** The git mode of a symbolic link. */
+    private static final String LINK = "120000";
+
+    /**
+     * Why a symbolic link at {@code path} (relative to the package) to {@code target} may reach
+     * outside the package, or {@code null} when it stays inside wherever the tree is written
+     * (docs/security.md#symbolic-links). A target must be relative, may climb with {@code ..}
+     * only before its first name, and may not climb above the package root. A {@code ..} after
+     * a name is refused even when it looks inside, because where {@code a/..} leads depends on
+     * whether {@code a} is itself a link. What this cannot see, a path of the tree that the
+     * file system folds onto a link (a case-insensitive volume), {@link #checkLinks} checks on
+     * the written tree.
+     */
+    static String unsafeLink(String path, String target) {
+        if (target.isEmpty()) {
+            return "has an empty target";
+        }
+        if (target.startsWith("/") || target.contains("\\") || target.contains(":") || target.indexOf('\0') >= 0) {
+            return "has an absolute target";
         }
         int depth = path.split("/", -1).length - 1;
+        boolean named = false;
         for (String segment : target.split("/", -1)) {
             if (segment.equals("..")) {
+                if (named) {
+                    return "climbs with .. after a name, so where it leads depends on other links";
+                }
                 depth--;
                 if (depth < 0) {
-                    return true;
+                    return "points outside the package";
                 }
             } else if (!segment.isEmpty() && !segment.equals(".")) {
-                depth++;
+                named = true;
             }
         }
-        return false;
+        return null;
     }
 
+    private static IngotException refusedLink(PackageRef ref, String commit, String path, String target, String reason) {
+        String where = ref.subdir().isEmpty() ? "" : " (the package is the subdirectory " + ref.subdir() + ")";
+        return new IngotException(ref.path() + " at commit " + abbreviate(commit) + " contains the symbolic link " + path + " -> "
+                + target + ", which " + reason + where + ". A package may only link to files inside its own tree, which its"
+                + " content hash covers (docs/security.md#symbolic-links).");
+    }
+
+    /**
+     * Checks every symbolic link of {@code tree} as written in {@code root}: its directory is
+     * inside {@code root}, at least as deep as its target climbs. {@link #unsafeLink} already
+     * holds for each target, so this only differs where the file system folds two paths of
+     * the tree into one, such as {@code A} and {@code a} on a case-insensitive volume.
+     */
+    private static void checkLinks(PackageRef ref, String commit, Tree tree, Path root) {
+        Path real = null;
+        for (Blob b : tree.blobs()) {
+            if (!b.mode().equals(LINK)) {
+                continue;
+            }
+            String target = new String(tree.contents().get(b.oid()), StandardCharsets.UTF_8);
+            int climbs = 0;
+            for (String segment : target.split("/", -1)) {
+                if (!segment.equals("..")) {
+                    break;
+                }
+                climbs++;
+            }
+            try {
+                if (real == null) {
+                    real = root.toRealPath();
+                }
+                Path parent = root.resolve(b.path()).getParent().toRealPath();
+                int depth = parent.equals(real) ? 0 : parent.startsWith(real) ? real.relativize(parent).getNameCount() : -1;
+                if (depth < climbs) {
+                    throw refusedLink(ref, commit, b.path(), target, "points outside the package on this file system");
+                }
+            } catch (IOException e) {
+                throw new IngotException("cannot check the symbolic link " + b.path() + " of " + ref.path() + " in " + root + ": "
+                        + e.getMessage(), e);
+            }
+        }
+    }
 
     /** Writes the tree into {@code dir}; false when another process wrote it first. */
-    private boolean write(Tree tree, Path dir) {
+    private boolean write(PackageRef ref, String commit, Tree tree, Path dir) {
         Path tmp = null;
         try {
             Files.createDirectories(dir.getParent());
             tmp = Files.createTempDirectory(dir.getParent(), ".tmp-");
+            String what = ref.path() + " at commit " + abbreviate(commit);
+            // Regular files first, links last, and never through a link: a name that a file system
+            // folds onto a link written earlier cannot carry a later write outside the tree.
             for (Blob b : tree.blobs()) {
-                Path target = tmp.resolve(b.path());
-                Files.createDirectories(target.getParent());
-                byte[] content = tree.contents().get(b.oid());
-                if (b.mode().equals("120000")) {
-                    Files.createSymbolicLink(target, Path.of(new String(content, StandardCharsets.UTF_8)));
-                    continue;
+                if (!b.mode().equals(LINK)) {
+                    Path target = SafeTree.prepare(tmp, b.path(), true, what);
+                    store.place(tree.contents().get(b.oid()), tree.digests().get(b.oid()), target, b.mode().equals("100755"));
                 }
-                store.place(content, tree.digests().get(b.oid()), target, b.mode().equals("100755"));
             }
+            for (Blob b : tree.blobs()) {
+                if (b.mode().equals(LINK)) {
+                    Path target = SafeTree.prepare(tmp, b.path(), true, what);
+                    Files.createSymbolicLink(target, Path.of(new String(tree.contents().get(b.oid()), StandardCharsets.UTF_8)));
+                }
+            }
+            // Before the tree is visible under its final name, so a refused tree is never used.
+            checkLinks(ref, commit, tree, tmp);
             try {
                 Files.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {

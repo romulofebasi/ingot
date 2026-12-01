@@ -31,6 +31,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 
@@ -101,6 +102,8 @@ public final class Main {
 
             Options:
               -C <dir>       Run as if started in <dir>
+              --no-workspace In a workspace member's directory, treat the member as a
+                             project of its own instead of using the workspace root
               --locked       (lock, build, test, run, package) Fail instead of changing
                              ingot.lock
               --offline      (build, test, run, package) Never contact a Maven repository
@@ -205,9 +208,37 @@ public final class Main {
                 out.println("ingot " + version());
                 return OK;
             }
+            boolean noWorkspace = false;
+            int end = args.contains("--") ? args.indexOf("--") : args.size();
+            for (int i = end - 1; i >= 0; i--) {
+                if (args.get(i).equals(NO_WORKSPACE)) {
+                    args = new ArrayList<>(args);
+                    args.remove(i);
+                    noWorkspace = true;
+                }
+            }
+            if (args.isEmpty()) {
+                out.print(HELP);
+                return USAGE;
+            }
             String command = args.getFirst();
+            Optional<Workspace.Enclosing> enclosing = noWorkspace || UNDISCOVERED.contains(command)
+                    ? Optional.empty() : Workspace.enclosing(dir);
+            if (enclosing.isPresent()) {
+                Workspace.Enclosing e = enclosing.get();
+                err.println("note: " + dir.toAbsolutePath().normalize() + " is the member " + e.subdir() + " of the workspace in "
+                        + e.root() + "; using its " + Lockfile.FILE_NAME + " (" + NO_WORKSPACE + " treats " + e.subdir()
+                        + " as a project of its own)");
+                dir = e.root();
+                if ((command.equals("run") || command.equals("package")) && !args.subList(0, end).contains("--member")) {
+                    // The member it was run in is the one to run or package.
+                    args = new ArrayList<>(args);
+                    args.add(1, "--member");
+                    args.add(2, e.subdir());
+                }
+            }
             if (STANDALONE.contains(command)) {
-                return standalone(dir, args);
+                return standalone(dir, args, noWorkspace);
             }
             Set<String> options = new HashSet<>(args.subList(1, args.size()));
             int code = switch (command) {
@@ -239,6 +270,12 @@ public final class Main {
         }
     }
 
+    /** Run a member's command on the member alone, not on its workspace (ADR-0016, ING-45). */
+    static final String NO_WORKSPACE = "--no-workspace";
+
+    /** Commands that work where they are run, never at an enclosing workspace's root. */
+    private static final Set<String> UNDISCOVERED = Set.of("init", "lsp");
+
     /** The standalone build commands (ING-16), which compile Java and therefore run on a JDK. */
     private static final Set<String> STANDALONE = Set.of("build", "test", "run", "package");
 
@@ -253,12 +290,18 @@ public final class Main {
      * distribution), and otherwise hands the whole command line to a JVM that does
      * (docs/native-image.md#what-runs-native-what-runs-on-a-jvm).
      */
-    private int standalone(Path dir, List<String> args) {
+    private int standalone(Path dir, List<String> args, boolean noWorkspace) {
         Class<?> type;
         try {
             type = Class.forName(STANDALONE_COMMAND);
         } catch (ClassNotFoundException e) {
-            return new JvmDelegate(env).run(dir, args);
+            List<String> delegated = args;
+            if (noWorkspace) {
+                // The JVM discovers the workspace again unless told not to.
+                delegated = new ArrayList<>(args);
+                delegated.add(1, NO_WORKSPACE);
+            }
+            return new JvmDelegate(env).run(dir, delegated);
         }
         java.util.function.Function<Boolean, Workspace> workspaces = verify -> workspace(dir, verify ? Set.of("--verify") : Set.of());
         java.util.function.ToIntFunction<List<String>> command;

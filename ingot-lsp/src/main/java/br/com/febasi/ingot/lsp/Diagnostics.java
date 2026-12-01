@@ -91,10 +91,20 @@ final class Diagnostics {
         Diagnostics d = new Diagnostics(text);
         Optional<Manifest> manifest = d.manifest(text);
         if (manifest.isPresent() && dir != null) {
-            Optional<Manifest> root = d.resolutionRoot(manifest.get(), dir);
-            root.ifPresent(r -> d.lock(r, dir, offline));
-            root.ifPresent(r -> d.processors(manifest.get(), r, offline));
-            d.freshness(manifest.get(), dir, records);
+            Optional<Workspace.Enclosing> enclosing = manifest.get().workspace() == null ? Workspace.enclosing(dir) : Optional.empty();
+            if (enclosing.isPresent()) {
+                // A member is checked against its workspace root's lock, with this buffer as its manifest.
+                // Processors are allowed by the root's manifest, so the root's buffer reports them.
+                Path root = enclosing.get().root();
+                d.memberResolutionRoot(manifest.get(), root, enclosing.get().subdir())
+                        .ifPresent(r -> d.lock(r, manifest.get(), root, offline));
+                d.freshness(manifest.get(), root, records);
+            } else {
+                Optional<Manifest> root = d.resolutionRoot(manifest.get(), dir);
+                root.ifPresent(r -> d.lock(r, r, dir, offline));
+                root.ifPresent(r -> d.processors(manifest.get(), r, offline));
+                d.freshness(manifest.get(), dir, records);
+            }
         }
         return d.out;
     }
@@ -146,6 +156,27 @@ final class Diagnostics {
             return Optional.of(Workspace.resolutionRoot(manifest, local));
         } catch (IngotException e) {
             out.add(diagnostic(range(lines, workspace), ERROR, MANIFEST, e.getMessage()));
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * What the workspace lock at {@code root} was resolved from when the buffer is the member in
+     * {@code subdir}: the root manifest and every member read from disk, this member taken from
+     * the buffer.
+     */
+    private Optional<Manifest> memberResolutionRoot(Manifest buffer, Path root, String subdir) {
+        try {
+            Manifest rootManifest = ManifestParser.read(root);
+            List<Workspace.Member> local = new ArrayList<>();
+            for (Workspace.Member m : Workspace.members(rootManifest, root)) {
+                local.add(m.subdir().equals(subdir) ? new Workspace.Member(m.path(), m.subdir(), m.directory(), buffer) : m);
+            }
+            members = Workspace.memberPaths(local);
+            return Optional.of(Workspace.resolutionRoot(rootManifest, local));
+        } catch (IngotException e) {
+            out.add(diagnostic(range(lines, dependencies), ERROR, MANIFEST, "the workspace in " + root + " cannot be read: "
+                    + e.getMessage()));
             return Optional.empty();
         }
     }
@@ -279,9 +310,16 @@ final class Diagnostics {
         out.add(diagnostic(range(lines, e.position()), ERROR, code, message));
     }
 
-    private void lock(Manifest manifest, Path dir, Supplier<Optional<PackageSource>> offline) {
+    /**
+     * @param manifest what the lock was resolved from
+     * @param own the manifest of this buffer, whose requirements are checked one by one
+     */
+    private void lock(Manifest manifest, Manifest own, Path dir, Supplier<Optional<PackageSource>> offline) {
         List<GitDependency> roots = new ArrayList<>(manifest.gitDependencies());
         roots.addAll(manifest.gitDevDependencies());
+        List<GitDependency> checked = new ArrayList<>(own.gitDependencies());
+        checked.addAll(own.gitDevDependencies());
+        checked.removeIf(d -> members.contains(d.path()));
         Optional<Lockfile> read;
         try {
             read = Lockfile.read(dir);
@@ -290,7 +328,7 @@ final class Diagnostics {
             return;
         }
         if (read.isEmpty()) {
-            if (!roots.isEmpty()) {
+            if (!checked.isEmpty()) {
                 out.add(diagnostic(range(lines, dependencies), INFORMATION, LOCK_MISSING,
                         "there is no " + Lockfile.FILE_NAME + " yet; run `ingot lock` to resolve and record the versions"));
             }
@@ -305,7 +343,7 @@ final class Diagnostics {
             return;
         }
         int before = out.size();
-        for (GitDependency d : roots) {
+        for (GitDependency d : checked) {
             stale(d, lock);
         }
         Set<String> required = new HashSet<>();

@@ -44,6 +44,9 @@ public final class GitIgnore {
             return false;
         }
         try {
+            if (Files.isSymbolicLink(file)) {
+                throw new IngotException(file + " is a symbolic link; Ingot does not write through links");
+            }
             String existing = Files.isRegularFile(file) ? Files.readString(file, StandardCharsets.UTF_8) : "";
             StringBuilder sb = new StringBuilder(existing);
             if (!existing.isEmpty()) {

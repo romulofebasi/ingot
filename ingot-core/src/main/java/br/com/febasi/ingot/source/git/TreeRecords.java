@@ -36,10 +36,17 @@ import java.util.stream.Stream;
  *
  * <p>A tree written by {@code ingot store import} from a cache directory (ING-33) has no
  * mirror: its record is written in format 2, which adds {@code origin cache}, and only such a
- * record is trusted without the mirror (docs/cache.md).
+ * record is trusted without the mirror (docs/cache.md). Such a tree holds regular files only,
+ * as every bundle does. A tree verified from a mirror is recorded in format 3, the fields of
+ * format 1 after its symbolic links were checked (ING-45).
  */
 final class TreeRecords {
-    private static final String FORMAT = "ingot.verified/1";
+    /**
+     * A tree verified from a mirror whose symbolic links were checked (ING-45). Format 1, written
+     * by earlier releases without that check, is no longer trusted: such a tree is hashed and
+     * checked once more and its record written again.
+     */
+    private static final String FORMAT = "ingot.verified/3";
     /** Format 1 plus an {@code origin} line: the tree came from a cache directory, not from a mirror. */
     private static final String IMPORTED = "ingot.verified/2";
     private static final String ORIGIN = "origin cache";
@@ -85,6 +92,10 @@ final class TreeRecords {
             }
             values[i] = lines[i + 1].substring(prefix.length());
         }
+        if (imported && firstLink(tree).isPresent()) {
+            // A cache entry holds regular files only; a tree with a link was not written from one (ING-45).
+            return Optional.empty();
+        }
         Optional<String[]> now = identity(tree);
         if (now.isEmpty() || !values[0].equals(ref.path()) || !values[1].equals(commit) || !values[2].equals(hash)
                 || !values[3].equals(relative(tree)) || !values[4].equals(now.get()[0]) || !values[5].equals(now.get()[1])) {
@@ -96,6 +107,15 @@ final class TreeRecords {
             return Optional.of(new VerifiedTree(new Materialized(tree, hash), m));
         } catch (RuntimeException e) {
             return Optional.empty();
+        }
+    }
+
+    /** The first symbolic link below {@code tree}, without following any; empty when there is none or it cannot be read. */
+    static Optional<Path> firstLink(Path tree) {
+        try (Stream<Path> walk = Files.walk(tree)) {
+            return walk.filter(Files::isSymbolicLink).findFirst();
+        } catch (IOException | RuntimeException e) {
+            return Optional.of(tree);
         }
     }
 

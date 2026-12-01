@@ -397,6 +397,161 @@ class IdeSyncTest {
                 hinted.out());
     }
 
+    // ---- Workspaces and dependency kinds (ING-45)
+
+    private static GitFixture pkg(Path dir, String name, String... deps) {
+        GitFixture f = GitFixture.create(dir);
+        f.manifest(GitFixture.packageManifest(name, deps));
+        String cls = Character.toUpperCase(name.charAt(0)) + name.substring(1);
+        f.file("src/main/java/com/acme/" + name + "/" + cls + ".java", "package com.acme." + name + ";\npublic class " + cls + " {}\n");
+        f.commit(name);
+        f.tag("v1.0.0");
+        return f;
+    }
+
+    private static String dep(String name, GitFixture f, String extra) {
+        return "\"example.com/acme/" + name + "\" = { version = \"1.0.0\", git = \"" + f.url() + "\"" + extra + " }";
+    }
+
+    /**
+     * A workspace whose member lib requires web (compile), metrics (optional) and jackson
+     * (runtime-only), where web requires servlet (compile-only) and log (runtime-only); the
+     * member app requires lib and, for its tests, testkit.
+     */
+    private Path kindsWorkspace() throws Exception {
+        GitFixture servlet = pkg(tmp.resolve("k/servlet"), "servlet");
+        GitFixture log = pkg(tmp.resolve("k/log"), "log");
+        GitFixture metrics = pkg(tmp.resolve("k/metrics"), "metrics");
+        GitFixture web = pkg(tmp.resolve("k/web"), "web", dep("servlet", servlet, ", kind = \"compile-only\""),
+                dep("log", log, ", kind = \"runtime-only\""));
+        GitFixture testkit = pkg(tmp.resolve("k/testkit"), "testkit");
+        Path mono = tmp.resolve("mono");
+        Files.createDirectories(mono.resolve("lib/src/main/java"));
+        Files.createDirectories(mono.resolve("app/src/test/java"));
+        Files.writeString(mono.resolve("ingot.toml"),
+                "[package]\nname = \"mono\"\n\n[workspace]\nrepository = \"example.com/acme/mono\"\nmembers = [\"lib\", \"app\"]\n");
+        Files.writeString(mono.resolve("lib/ingot.toml"), GitFixture.packageManifest("lib", dep("web", web, ""),
+                dep("metrics", metrics, ", optional = true"),
+                "\"maven:com.fasterxml.jackson.core:jackson-databind\" = { version = \"2.18.2\", kind = \"runtime-only\" }"));
+        Files.writeString(mono.resolve("app/ingot.toml"), GitFixture.packageManifest("app",
+                "\"example.com/acme/mono/lib\" = { version = \"1.0.0\", path = \"lib\" }")
+                + "\n[dev-dependencies]\n" + dep("testkit", testkit, "") + "\n");
+        return mono;
+    }
+
+    private static Map<String, String> scopes(Document iml, String type, String nameAttribute) throws Exception {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Element e : select(iml, "/module/component/orderEntry[@type='" + type + "']")) {
+            out.put(e.getAttribute(nameAttribute), (e.hasAttribute("exported") ? "exported " : "") + e.getAttribute("scope"));
+        }
+        return out;
+    }
+
+    @Test
+    void ideaMakesEveryMemberAModuleAndMapsKindsToScopes() throws Exception {
+        Path mono = kindsWorkspace();
+        Run r = run(mono, "ide", "sync", "--idea");
+        assertEquals(0, r.code(), r.err());
+
+        assertEquals(List.of("$PROJECT_DIR$/mono.iml", "$PROJECT_DIR$/.idea/ingot/members/lib.iml",
+                        "$PROJECT_DIR$/.idea/ingot/members/app.iml", "$PROJECT_DIR$/.idea/ingot/ingot.log.iml",
+                        "$PROJECT_DIR$/.idea/ingot/ingot.metrics.iml", "$PROJECT_DIR$/.idea/ingot/ingot.servlet.iml",
+                        "$PROJECT_DIR$/.idea/ingot/ingot.testkit.iml", "$PROJECT_DIR$/.idea/ingot/ingot.web.iml"),
+                select(xml(mono.resolve(".idea/modules.xml")), "//module").stream().map(e -> e.getAttribute("filepath")).toList());
+
+        Document lib = xml(mono.resolve(".idea/ingot/members/lib.iml"));
+        String content = one(lib, "/module/component/content").getAttribute("url");
+        assertEquals("file://$MODULE_DIR$/../../../lib", content);
+        Path moduleDir = mono.resolve(".idea/ingot/members");
+        assertEquals(mono.resolve("lib").normalize(), moduleDir.resolve(content.substring("file://$MODULE_DIR$/".length())).normalize(),
+                "the content root is the member's directory");
+        assertEquals("false", one(lib, "//sourceFolder[@url='" + content + "/src/main/java']").getAttribute("isTestSource"));
+        assertEquals(Map.of("ingot.web", "exported ", "ingot.metrics", ""), scopes(lib, "module", "module-name"),
+                "compile is exported to the member's consumers; optional is not");
+        assertEquals(Map.of("Ingot: com.fasterxml.jackson.core:jackson-databind:2.18.2", "exported RUNTIME"),
+                scopes(lib, "library", "name"), "runtime-only is RUNTIME, and consumers run with it");
+
+        Document app = xml(mono.resolve(".idea/ingot/members/app.iml"));
+        assertEquals(Map.of("lib", "exported ", "ingot.testkit", "TEST"), scopes(app, "module", "module-name"),
+                "a member's dependency on a member is a module dependency on it");
+
+        Document web = xml(mono.resolve(".idea/ingot/ingot.web.iml"));
+        assertEquals(Map.of("ingot.log", "exported RUNTIME", "ingot.servlet", "PROVIDED"), scopes(web, "module", "module-name"));
+
+        assertEquals(Map.of(), scopes(xml(mono.resolve("mono.iml")), "module", "module-name"), "the root requires nothing itself");
+        assertTrue(Files.notExists(mono.resolve("lib/lib.iml")) && Files.notExists(mono.resolve("lib/.idea")));
+    }
+
+    @Test
+    void eclipseMakesEveryMemberAProjectThatCompilesWhatItNeeds() throws Exception {
+        Path mono = kindsWorkspace();
+        Run r = run(mono, "ide", "sync", "--eclipse");
+        assertEquals(0, r.code(), r.err());
+        assertTrue(r.out().contains("/lib/.project /lib/.classpath /lib/.settings/ /lib/bin/ /app/.project"), r.out());
+
+        Document libProject = xml(mono.resolve("lib/.project"));
+        assertEquals("lib", child(one(libProject, "/projectDescription"), "name"));
+        assertEquals(List.of("ingot-metrics-java", "ingot-servlet-java", "ingot-web-java"),
+                select(libProject, "//link/name").stream().map(Element::getTextContent).toList(),
+                "servlet is compile-only for web, so web needs it to compile; log is runtime-only and left out");
+        Document libClasspath = xml(mono.resolve("lib/.classpath"));
+        assertEquals(0, select(libClasspath, "/classpath/classpathentry[@kind='lib']").size(), "the runtime-only artifact is left out");
+        assertEquals("enabled", properties(mono.resolve("lib/.settings/org.eclipse.jdt.core.prefs"))
+                .getProperty("org.eclipse.jdt.core.compiler.release"), "each member has its own compiler settings");
+
+        Document appProject = xml(mono.resolve("app/.project"));
+        assertEquals(List.of("lib"), select(appProject, "/projectDescription/projects/project").stream().map(Element::getTextContent).toList());
+        Document appClasspath = xml(mono.resolve("app/.classpath"));
+        Element member = one(appClasspath, "/classpath/classpathentry[@path='/lib']");
+        assertEquals("src", member.getAttribute("kind"));
+        assertEquals(null, testAttribute(member));
+        assertEquals(List.of("ingot-testkit-java"), select(appProject, "//link/name").stream().map(Element::getTextContent).toList(),
+                "lib's packages come through its project, not as links of app's own");
+        assertEquals("true", testAttribute(one(appClasspath, "/classpath/classpathentry[@path='ingot-testkit-java']")));
+
+        assertEquals(0, select(xml(mono.resolve(".project")), "//link").size(), "the root requires nothing itself");
+    }
+
+    // ---- Links committed by the repository (ING-45)
+
+    @Test
+    void aProjectFileCommittedAsALinkIsNotWrittenThrough() throws Exception {
+        Path victim = Files.writeString(tmp.resolve("victim.txt"), "keep me\n");
+        Files.createSymbolicLink(app.resolve(".project"), victim);
+        Run r = run(app, "ide", "sync", "--eclipse");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains(".project is a symbolic link"), r.err());
+        assertEquals("keep me\n", Files.readString(victim), "the file outside the checkout is untouched");
+    }
+
+    @Test
+    void anIdeaDirectoryCommittedAsALinkIsNotWrittenThrough() throws Exception {
+        Path elsewhere = Files.createDirectories(tmp.resolve("elsewhere"));
+        Files.createSymbolicLink(app.resolve(".idea"), elsewhere);
+        Run r = run(app, "ide", "sync", "--idea");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains(".idea is a symbolic link"), r.err());
+        try (Stream<Path> s = Files.list(elsewhere)) {
+            assertEquals(0, s.count(), "nothing was written through the link");
+        }
+    }
+
+    @Test
+    void aWorkspaceMemberThatIsALinkIsRefused() throws Exception {
+        Path mono = Files.createDirectories(tmp.resolve("linked"));
+        Path outside = Files.createDirectories(tmp.resolve("outside-member"));
+        Files.writeString(outside.resolve("ingot.toml"), GitFixture.packageManifest("lib"));
+        Files.createSymbolicLink(mono.resolve("lib"), outside);
+        Files.writeString(mono.resolve("ingot.toml"),
+                "[package]\nname = \"linked\"\n\n[workspace]\nrepository = \"example.com/acme/linked\"\nmembers = [\"lib\"]\n");
+        Run r = run(mono, "ide", "sync");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains("lib is a symbolic link"), r.err());
+        try (Stream<Path> s = Files.list(outside)) {
+            assertEquals(List.of("ingot.toml"), s.map(p -> p.getFileName().toString()).toList(), "no IDE file was written there");
+        }
+    }
+
     @Test
     void usageErrorsExitWithTwo() {
         assertEquals(2, run(app, "ide").code());

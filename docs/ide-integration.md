@@ -164,6 +164,8 @@ $ ingot ide sync --no-fetch   # download nothing; use the trees already in the c
 | `.settings/org.eclipse.jdt.core.prefs` | Same | Compliance, source and target set to the root's `java`, with `--release` enabled |
 | `.idea/modules.xml`, `<name>.iml` | IntelliJ IDEA | The root module with the same standard folders |
 | `.idea/ingot/ingot.<name>.iml` | IntelliJ IDEA | One module per git package, grouped under `ingot`, whose content root is the cached tree, with `src/main/java` and `src/main/resources` marked |
+| `.idea/ingot/members/<name>.iml` | IntelliJ IDEA | One module per [workspace member](manifest.md#workspace), named after its package, whose content root is the member's directory, with its standard folders |
+| `<member>/.project`, `<member>/.classpath`, `<member>/.settings/` | Eclipse JDT and jdt.ls | One Java project per workspace member in its own directory, described like the root's |
 | `.idea/libraries/ingot_*.xml` | IntelliJ IDEA | One project library per Maven passthrough artifact found locally, with its sources jar |
 | `.idea/misc.xml` | IntelliJ IDEA | The project SDK named after the root's `java` (for example `25`) and its language level |
 
@@ -175,10 +177,33 @@ How the model maps to the files:
 - **Scopes follow the graph.** A package that only `[dev-dependencies]` reach is marked
   for tests (the `test` attribute in Eclipse, scope `TEST` in IntelliJ), and so is a Maven
   artifact that only tests use. IntelliJ module dependencies follow each package's own
-  `dependencies` and are exported, so a dependency's API types reach its consumers. Dependency
-  [kinds](manifest.md#dependency-kinds) are not mapped yet: a compile-only, runtime-only or
-  optional dependency of a package is listed like a compile one, so the editor may accept a
-  reference that `ingot build`, Gradle or Maven reject.
+  `dependencies`, and those its consumers see are exported, so a dependency's API types reach
+  its consumers.
+- **Workspace members are projects.** In a [workspace](manifest.md#workspace), every member is
+  an IntelliJ module and an Eclipse project of its own. A dependency on a member is a module
+  dependency (IntelliJ) or a project dependency (Eclipse, `kind="src" path="/<member>"` and the
+  member in `.project`'s `<projects>`), never a git package. Each project links the packages it
+  compiles itself; a member's packages reach the projects that require it through that member.
+  Root and member names must differ, since both editors name projects after `[package] name`.
+- **Kinds map to scopes.** [Dependency kinds](manifest.md#dependency-kinds) (`dependencyKinds`
+  and the `kind` of Maven entries in the model) become IDE scopes:
+
+  | Kind | IntelliJ scope | Exported to consumers (IntelliJ) | Eclipse JDT |
+  | :-- | :-- | :-- | :-- |
+  | `compile` | `COMPILE` | yes | On the class path |
+  | `compile-only` | `PROVIDED` | no | On the class path |
+  | `runtime-only` | `RUNTIME` | yes | Left out |
+  | `optional = true` | `COMPILE` | no | On the class path |
+  | dev-dependency | `TEST` | no | On the class path with the `test` attribute |
+
+  The root exports nothing: it has no consumers. JDT has no provided or runtime scope, and a
+  project compiles the sources of every package it links, so an Eclipse project links each
+  package its own compile needs, the compile-only and optional dependencies of its packages
+  included; a runtime-only package or artifact is left out, since nothing compiles against it.
+  Limits: in Eclipse a launch configuration misses runtime-only dependencies and includes
+  compile-only ones, and the root sees the compile-only dependencies of its packages, so the
+  editor can accept a reference that `ingot build`, Gradle or Maven reject. IntelliJ follows the
+  kinds as the build does.
 - **`provides` is honored.** A Maven entry with `providedBy` set is never listed as a
   library; the providing package is used instead.
 - **Maven artifacts are passed through, not resolved.** Ingot does not download Maven
@@ -202,7 +227,8 @@ Rules:
   names and the local Maven repository. A file whose content did not change is not
   written, so a second run prints `IDE files are up to date` and leaves every byte and
   timestamp as it was. Modules and libraries in `.idea/ingot/` and `.idea/libraries/ingot_*`
-  that the model no longer names are removed.
+  that the model no longer names are removed, and so are member modules in
+  `.idea/ingot/members/`.
 - **No hidden network.** Like `ingot model`, a sync answers from `ingot.lock` and the cache
   when they are current, with no git host contacted. Otherwise it resolves and fetches as
   `ingot model` does. With `--no-fetch`, trees are read from the mirrors already in the
@@ -214,7 +240,10 @@ Rules:
   and `/out/` (the output folders the files name). A line already covered, such as an
   existing `.idea/`, is not added twice. `ide sync` itself never edits `.gitignore`, a file
   under version control the user did not ask it to touch; when lines are missing it
-  prints a `hint:` with them.
+  prints a `hint:` with them, including each member's Eclipse files (`/lib/.project`, ...).
+- **Run anywhere in the workspace.** Run in a member's directory, `ide sync` writes the
+  files of the whole workspace at its root
+  ([commands in a member directory](manifest.md#commands-in-a-member-directory)).
 
 A Build Server Protocol server is a later option if file generation proves too static; it
 is deliberately not the first step because BSP support differs between editors.
