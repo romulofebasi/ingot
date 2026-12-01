@@ -172,6 +172,35 @@ path. To use an optional integration, declare the same dependency in your build,
 The kinds of the root `ingot.toml` change nothing in your build: you choose the configuration
 of each dependency in `build.gradle.kts`, as before.
 
+### Annotation processors
+
+A package that declares annotation processors under `[build]` runs them only when your
+`ingot.toml` allows them under `[allow-processors]`
+([manifest](manifest.md#annotation-processors), [ADR-0020](adr/0020-annotation-processors.md)).
+Otherwise the build fails during configuration, before anything is downloaded or compiled, and
+the error prints the lines to add.
+
+- The package's project gets the declared coordinates as `annotationProcessor` dependencies and
+  its options as `-Akey=value` compiler arguments. Gradle resolves them from your repositories,
+  like any `maven:` dependency of a package. The substitutions of packages and `provides` do not
+  apply to that configuration: a processor path is its own graph.
+- Its `ingotProcessors` task hands the resolved jars to the core before `compileJava` (and
+  `ingotCompile`) runs: a jar whose SHA-256 differs from its `[[processor]]` entry in `ingot.lock`
+  fails the build and never runs; a new jar is recorded, or with `-Pingot.locked=true` fails
+  ([lockfile](lockfile.md#annotation-processors)). The task reads its inputs through providers
+  and keeps no state, so the configuration cache stores it and it runs on every build.
+- In binary mode a package with processors, and every package that compiles against it, needs
+  Gradle to resolve the processor path, so the first build compiles it as a project and
+  `ingotCompile` stores Ingot's compile of it, with `-proc:full` and that processor path, as for
+  [packages that need Maven artifacts](#binary-mode). Generated sources are in its sources jar.
+  The key names the SHA-256 of every pinned processor jar, so the build that first pins the path
+  stores nothing; the next one stores the output, and the one after consumes the jar and runs no
+  processor.
+- The processors, their options and their pinned bytes are part of the output's key, so a new
+  processor version, or other bytes for it on another project, is another output.
+- Let IntelliJ IDEA build with Gradle (Build and run using Gradle, the default): its own
+  compiler would run a package project's `annotationProcessor` path without `ingotProcessors`.
+
 ### Forks: `provides`
 
 A package that lists a Maven coordinate in `provides` (see
@@ -267,17 +296,18 @@ output is compiled again by the next build without invalidating it.
 path: the packages it requires except runtime-only ones, and what they export to compiles,
 transitively ([ADR-0017](adr/0017-dependency-kinds.md)), with `javac --release <java> -g -proc:none -encoding UTF-8`, where
 `<java>` is the package's `java` key (default 25), as in source mode. Annotation processors
-do not run, as in source mode, where a package's processor path is empty. `src/main/resources`
-goes into the jar. Jars have sorted entries and a fixed time, so the same inputs on the same
+do not run, as in source mode, where a package's processor path is empty, unless the package
+declares them and you allow them ([annotation processors](#annotation-processors)).
+`src/main/resources` goes into the jar. Jars have sorted entries and a fixed time, so the same inputs on the same
 JDK give the same bytes. Tests of a package are not compiled.
 
 **The key.** An output is identified by the SHA-256 of: the version of Ingot's compile
 recipe; the vendor and version of the JDK that compiles (the daemon's); the options and the
 release; the package's path, version, commit and content hash; the same for every package it
 compiles against, transitively, compile-only and optional dependencies included; the Maven
-artifacts of that closure; and, for each dependency that is not `compile`, its kind and
+artifacts of that closure; for each dependency that is not `compile`, its kind and
 selected version, which its metadata states (a runtime-only dependency enters the key only
-this way). A package compiled
+this way); and the package's annotation processors with their versions and options. A package compiled
 against another version of one of its dependencies, or by another JDK, is another output. So:
 
 - Two projects that select the same versions share every output. A project that selects

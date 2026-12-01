@@ -5,6 +5,7 @@ import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.parallel.Parallel;
+import br.com.febasi.ingot.processor.Processors;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.source.Materialized;
@@ -31,6 +32,13 @@ import org.apache.maven.project.MavenProject;
 import org.apache.maven.project.ProjectBuilder;
 import org.apache.maven.project.ProjectBuildingException;
 import org.apache.maven.project.ProjectBuildingRequest;
+import org.eclipse.aether.RepositorySystem;
+import org.eclipse.aether.artifact.Artifact;
+import org.eclipse.aether.artifact.DefaultArtifact;
+import org.eclipse.aether.collection.CollectRequest;
+import org.eclipse.aether.resolution.ArtifactResult;
+import org.eclipse.aether.resolution.DependencyRequest;
+import org.eclipse.aether.resolution.DependencyResolutionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -57,12 +65,16 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
 
     private final IngotReactor reactor;
     private final ProjectBuilder projectBuilder;
+    private final RepositorySystem repositorySystem;
     private Map<String, Path> poms = Map.of();
+    private Path root;
+    private boolean locked;
 
     @Inject
-    public IngotLifecycleParticipant(IngotReactor reactor, ProjectBuilder projectBuilder) {
+    public IngotLifecycleParticipant(IngotReactor reactor, ProjectBuilder projectBuilder, RepositorySystem repositorySystem) {
         this.reactor = reactor;
         this.projectBuilder = projectBuilder;
+        this.repositorySystem = repositorySystem;
     }
 
     @Override
@@ -78,7 +90,8 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
             throw new MavenExecutionException("ingot: there is no " + ManifestParser.FILE_NAME + " in " + root
                     + ". The Ingot extension reads it next to the .mvn directory; create one with `ingot init`.", manifest);
         }
-        boolean locked = flag(session, "ingot.locked");
+        this.root = root;
+        locked = flag(session, "ingot.locked");
         boolean refresh = flag(session, "ingot.refresh");
         GitSource source = new GitSource(home(session), new GitRunner(), w -> LOGGER.warn("ingot: warning: {}", w));
         if (flag(session, "ingot.verify")) {
@@ -101,9 +114,12 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
                 p.manifest().mavenDependencies().forEach(d -> kinds.put(d.coordinate() + ":" + d.version(), d.kind()));
                 packages.add(new IngotReactor.Package(p.path(), p.manifest().pkg().name(), p.version(), p.commit(),
                         m.directory().toAbsolutePath().normalize(), p.manifest().pkg().java(), p.dependencies(), maven,
-                        p.manifest().pkg().provides(), kinds));
+                        p.manifest().pkg().provides(), kinds, p.manifest().build().processors().stream().map(ap -> ap.gav()).toList(),
+                        p.manifest().build().optionArguments()));
             }
             providesNoPackageCoordinate(r.resolution());
+            // ADR-0020: a package runs annotation processors only when the root manifest allows each one.
+            Processors.requireAllowed(workspace.manifest(), r.resolution());
             List<IngotReactor.Member> members = workspace.members().stream()
                     .map(m -> new IngotReactor.Member(m.path(), m.directory().toAbsolutePath().normalize())).toList();
             reactor.reset(modules, packages, members);
@@ -182,6 +198,8 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
             }
         }
 
+        verifyProcessors(session, top);
+
         if (!added.isEmpty()) {
             List<MavenProject> all = new ArrayList<>(added.values());
             all.addAll(session.getAllProjects());
@@ -191,6 +209,48 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
             session.setProjects(selected);
         }
         reactor.projects(added);
+    }
+
+    /**
+     * ADR-0020: resolves the processor path of every package that declares processors with Maven's
+     * repository system and the top-level project's repositories, as the compiler plugin resolves
+     * its {@code annotationProcessorPaths}, and hands it to the core, which checks each jar against
+     * {@code ingot.lock} and records the new ones, before any module is compiled.
+     */
+    private void verifyProcessors(MavenSession session, MavenProject top) throws MavenExecutionException {
+        for (IngotReactor.Package p : reactor.packages()) {
+            if (p.processors().isEmpty()) {
+                continue;
+            }
+            CollectRequest collect = new CollectRequest();
+            for (String gav : p.processors()) {
+                String[] f = gav.split(":", 3);
+                collect.addDependency(new org.eclipse.aether.graph.Dependency(new DefaultArtifact(f[0], f[1], "jar", f[2]),
+                        "runtime"));
+            }
+            collect.setRepositories(top.getRemoteProjectRepositories());
+            List<Processors.Jar> jars = new ArrayList<>();
+            try {
+                DependencyRequest request = new DependencyRequest(collect, null);
+                for (ArtifactResult result : repositorySystem.resolveDependencies(session.getRepositorySession(), request)
+                        .getArtifactResults()) {
+                    Artifact a = result.getArtifact();
+                    String artifact = a.getGroupId() + ":" + a.getArtifactId();
+                    if (!a.getExtension().equals("jar") || !a.getClassifier().isEmpty()) {
+                        artifact += ":" + a.getExtension() + (a.getClassifier().isEmpty() ? "" : ":" + a.getClassifier());
+                    }
+                    jars.add(new Processors.Jar(artifact, a.getVersion(), a.getFile().toPath()));
+                }
+                if (Processors.verify(root, p.path(), p.processors(), jars, locked)) {
+                    LOGGER.info("ingot: pinned the annotation processor path of {} in {}", p.path(), root.resolve("ingot.lock"));
+                }
+            } catch (DependencyResolutionException e) {
+                throw new MavenExecutionException("ingot: cannot resolve the annotation processors of " + p.path() + ": "
+                        + e.getMessage(), e);
+            } catch (IngotException e) {
+                throw new MavenExecutionException("ingot: " + e.getMessage(), poms.get(p.path()).toFile());
+            }
+        }
     }
 
     /**

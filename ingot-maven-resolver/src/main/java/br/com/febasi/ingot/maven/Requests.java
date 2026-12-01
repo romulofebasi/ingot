@@ -158,7 +158,7 @@ final class Requests {
     }
 
     /** Maven Central first (the root's {@code central} replaces its URL), then the root's others in order. */
-    private static List<MavenRepository> repositories(Manifest root) {
+    static List<MavenRepository> repositories(Manifest root) {
         List<MavenRepository> out = new ArrayList<>();
         MavenRepository central = new MavenRepository(MavenRepository.CENTRAL, MavenRepository.CENTRAL_URL, false);
         for (MavenRepository r : root.mavenRepositories()) {

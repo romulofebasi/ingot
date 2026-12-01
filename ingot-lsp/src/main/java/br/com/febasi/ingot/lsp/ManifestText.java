@@ -16,6 +16,21 @@ import java.util.Optional;
  * manifest is correct.
  */
 final class ManifestText {
+    /**
+     * The name of the table that holds {@code line}: the last {@code [name]} header above it, or
+     * {@code null} before the first one.
+     */
+    static String tableAt(String[] lines, int line) {
+        for (int i = Math.min(line, lines.length - 1); i >= 0; i--) {
+            String s = lines[i].strip();
+            if (s.startsWith("[") && !s.startsWith("[[")) {
+                int end = s.indexOf(']');
+                return end < 0 ? null : s.substring(1, end).strip();
+            }
+        }
+        return null;
+    }
+
     /** The dependency tables whose keys are package paths or Maven coordinates. */
     static final List<String> DEPENDENCY_TABLES = List.of("dependencies", "dev-dependencies");
 

@@ -165,10 +165,23 @@ jar as separate steps of your release, the same way you would run them on any ja
 
 ## Annotation processors
 
-Not run: `javac` gets `-proc:none`, as binary mode does, so no code from a dependency runs at
-build time. When a compile fails and a class path jar declares processors, the error says so.
-Consented processors in manifests are ING-43; the compile step already takes a processor path
-for it. Until then, a project that needs Lombok, MapStruct or Dagger builds with a bridge.
+A package runs the annotation processors it declares under `[build]`
+([manifest](manifest.md#annotation-processors), [ADR-0020](adr/0020-annotation-processors.md)):
+
+- A git package of the build list runs them only when the root manifest allows each one under
+  `[allow-processors]`; otherwise every command fails before anything is downloaded or compiled.
+  The root package and the workspace members are your code and need no consent.
+- `ingot-maven-resolver` resolves each package's processor path as its own graph (the declared
+  processors and their runtime dependencies) from `[maven-repositories]`, separate from the
+  `[[maven]]` graph. Every jar is pinned in the `[[processor]]` entries of `ingot.lock`, under the
+  package path, or `.` for the root package ([lockfile](lockfile.md#annotation-processors)); a
+  jar with other bytes fails the build and never runs. When the lock pins every jar and the files
+  are in `$INGOT_HOME/maven/repository`, nothing is resolved or contacted.
+- `javac` gets `-proc:full`, that processor path and `-Akey=value` for each option, which enter
+  the fingerprint. Generated sources go to `build/generated/main`, not into the jar. Without
+  processors, `javac` gets `-proc:none`, so no code from a dependency runs at build time; when a
+  compile then fails and a class path jar declares processors, the error says so.
+- Test sources compile without processors.
 
 ## Limits
 
@@ -190,7 +203,7 @@ effort. What it would take, module by module:
 | `ingot-cli` | Also a generated `version.properties` (a build-time step), the `application` start scripts and the GraalVM native image |
 | `ingot-gradle-plugin` | Compiles against `gradleApi()`, which is not published to Maven Central; its functional tests run Gradle TestKit |
 | `ingot-maven-extension` | Bundles the core into its jar and its functional tests unpack Maven distributions |
-| `ingot-bench` | JMH runs an annotation processor (ING-43) |
+| `ingot-bench` | JMH's annotation processor can be declared in `[build]` (ADR-0020); its benchmarks also need the JMH runner and the build logic around it |
 
 The first row is within reach with three additive features: test fixtures between members,
 per-package javac options, and test JVM properties. The others need build logic, which ADR-0009

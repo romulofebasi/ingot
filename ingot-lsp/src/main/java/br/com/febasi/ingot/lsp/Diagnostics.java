@@ -17,6 +17,8 @@ import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.manifest.PackagePath;
+import br.com.febasi.ingot.processor.Processors;
+import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.MajorConflictException;
 import br.com.febasi.ingot.resolve.Resolver;
 import br.com.febasi.ingot.source.PackageSource;
@@ -55,6 +57,7 @@ final class Diagnostics {
     static final String TWO_MAJORS = "two-majors";
     static final String UPDATE_AVAILABLE = "update-available";
     static final String TAG_MOVED = "tag-moved";
+    static final String PROCESSORS_NOT_ALLOWED = "processors-not-allowed";
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
 
@@ -88,10 +91,47 @@ final class Diagnostics {
         Diagnostics d = new Diagnostics(text);
         Optional<Manifest> manifest = d.manifest(text);
         if (manifest.isPresent() && dir != null) {
-            d.resolutionRoot(manifest.get(), dir).ifPresent(root -> d.lock(root, dir, offline));
+            Optional<Manifest> root = d.resolutionRoot(manifest.get(), dir);
+            root.ifPresent(r -> d.lock(r, dir, offline));
+            root.ifPresent(r -> d.processors(manifest.get(), r, offline));
             d.freshness(manifest.get(), dir, records);
         }
         return d.out;
+    }
+
+    /**
+     * The build list as the cache alone knows it, for {@code manifest} whose requirements (with a
+     * workspace's members) are {@code root}; empty when the cache cannot answer. Never contacts a host.
+     */
+    static Optional<Resolution> cachedResolution(Manifest root, Set<String> members, Optional<PackageSource> cache) {
+        if (cache.isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(new Resolver(cache.get()).resolveWithLock(root, members).resolution());
+        } catch (IngotException e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * ADR-0020: a package of the cached build list that declares annotation processors the
+     * buffer's {@code [allow-processors]} does not allow, which would fail the build. Reported on
+     * the dependency when the root requires it directly, on {@code [dependencies]} otherwise.
+     */
+    private void processors(Manifest manifest, Manifest root, Supplier<Optional<PackageSource>> offline) {
+        Optional<Resolution> resolution = cachedResolution(root, members, offline.get());
+        if (resolution.isEmpty()) {
+            return;
+        }
+        for (Processors.Denied denied : Processors.denied(manifest, resolution.get())) {
+            Position at = keys.getOrDefault(denied.path(), dependencies);
+            out.add(diagnostic(range(lines, at), ERROR, PROCESSORS_NOT_ALLOWED, denied.path() + " " + denied.version()
+                    + " declares annotation processors that [allow-processors] does not allow: "
+                    + String.join(", ", denied.processors().stream().map(ap -> ap.spelling()).toList())
+                    + ". Processors run code at build time, so the build fails until you review them and allow each one:\n"
+                    + Processors.consentLines(manifest, List.of(denied)).strip()));
+        }
     }
 
     /**

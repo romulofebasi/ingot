@@ -27,7 +27,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * while a fetch writes to it: objects are written before the refs that name them, and refs
  * are replaced by rename.
  */
-final class MirrorLock implements AutoCloseable {
+public final class MirrorLock implements AutoCloseable {
     private static final Map<Path, ReentrantLock> LOCAL = new ConcurrentHashMap<>();
 
     private final ReentrantLock local;
@@ -41,7 +41,7 @@ final class MirrorLock implements AutoCloseable {
     }
 
     /** Waits until this thread holds the lock of {@code mirror}. Interrupting the wait abandons it. */
-    static MirrorLock acquire(Path mirror) {
+    public static MirrorLock acquire(Path mirror) {
         Path file = mirror.resolveSibling(mirror.getFileName() + ".lock").toAbsolutePath().normalize();
         ReentrantLock local = LOCAL.computeIfAbsent(file, f -> new ReentrantLock());
         try {

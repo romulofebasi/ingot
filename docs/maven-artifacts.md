@@ -240,6 +240,15 @@ List<Path> test = maven.classpath(MavenScope.TEST);
 does exactly this, and the JVM distribution of the CLI carries both modules. The native image does not:
 it hands the standalone commands to a JVM ([native image](native-image.md#what-runs-native-what-runs-on-a-jvm)).
 
+## Annotation processors
+
+In standalone mode the same module resolves the processor path of each package that declares
+annotation processors ([ADR-0020](adr/0020-annotation-processors.md) rule 10): the declared
+processors as the direct dependencies of their own graph, runtime scope, from the repositories
+above, never mediated with the requests of this page (`MavenResolver.processorPath`). The jars are pinned in the
+`[[processor]]` section of the lock ([lockfile.md](lockfile.md#annotation-processors)), not in
+`[[maven]]`.
+
 ## Limits
 
 - No BOM import in `ingot.toml`: a BOM that a POM imports applies, but the root cannot import one

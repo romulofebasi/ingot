@@ -154,8 +154,8 @@ class ManifestParserTest {
     @CsvSource(delimiter = '|', quoteCharacter = '~', textBlock = """
             missing package   | [dependencies]                                     | ingot.toml:1:1: missing [package] table
             missing name      | [package]\\njava = "25"                            | ingot.toml:1:1: [package] needs a name, for example name = "money-java"
-            unknown top key   | name = "x"                                         | ingot.toml:1:1: unknown key "name" (expected [package], [dependencies], [dev-dependencies], [workspace] or [maven-repositories])
-            unknown pkg key   | [package]\\nname = "x"\\nversoin = "1"             | ingot.toml:3:1: unknown key "versoin" in [package] (expected one of description, java, license, main, module, name, provides, transport)
+            unknown top key   | name = "x"                                         | ingot.toml:1:1: unknown key "name" (expected [package], [dependencies], [dev-dependencies], [workspace], [maven-repositories], [build] or [allow-processors])
+            unknown pkg key   | [package]\\nname = "x"\\nversoin = "1"          | ingot.toml:3:1: unknown key "versoin" in [package] (expected one of description, java, license, main, module, name, provides, transport)
             bad name          | [package]\\nname = "Money"                         | ingot.toml:2:8: name must be lowercase letters, digits and '-', starting with a letter
             bad java          | [package]\\nname = "x"\\njava = "25.0"             | ingot.toml:3:8: java must be a release number such as "25"
             array as dep      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = ["1"] | ingot.toml:4:20: expected a string, an inline table or a version, found an array
@@ -201,5 +201,57 @@ class ManifestParserTest {
     void rejectsInvalidManifestsWithPositions(String name, String input, String message) {
         TomlException e = assertThrows(TomlException.class, () -> ManifestParser.parse("ingot.toml", input.replace("\\n", "\n")));
         assertEquals(message, e.getMessage());
+    }
+
+    @Test
+    void readsAnnotationProcessorsTheirOptionsAndTheRootsConsent() {
+        Manifest m = ManifestParser.parse("ingot.toml", """
+                [package]
+                name = "money"
+
+                [build]
+                annotation-processors = ["maven:org.projectlombok:lombok:1.18.36", "maven:org.mapstruct:mapstruct-processor:1.6.3"]
+                processor-options = { "mapstruct.defaultComponentModel" = "spring", "a.b_c" = "x=y z" }
+
+                [allow-processors]
+                "github.com/acme/money-java" = ["maven:org.projectlombok:lombok"]
+                "github.com/acme/mono/lib" = []
+                """);
+        assertEquals(List.of(new AnnotationProcessor("org.projectlombok", "lombok", "1.18.36"),
+                new AnnotationProcessor("org.mapstruct", "mapstruct-processor", "1.6.3")), m.build().processors());
+        assertEquals("org.projectlombok:lombok:1.18.36", m.build().processors().getFirst().gav());
+        assertEquals(java.util.Map.of("mapstruct.defaultComponentModel", "spring", "a.b_c", "x=y z"), m.build().options());
+        assertEquals(List.of("a.b_c=x=y z", "mapstruct.defaultComponentModel=spring"), m.build().optionArguments());
+        assertEquals(java.util.Map.of("github.com/acme/money-java", List.of("org.projectlombok:lombok"), "github.com/acme/mono/lib", List.of()),
+                m.allowedProcessors());
+        Manifest none = ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST);
+        assertEquals(List.of(), none.build().processors());
+        assertEquals(java.util.Map.of(), none.allowedProcessors());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', quoteCharacter = '~', textBlock = """
+            build key        | [build]\\nprocessors = []                                                     | unknown key "processors" in [build] (expected one of annotation-processors, processor-options)
+            not an array     | [build]\\nannotation-processors = "maven:a:b:1"                               | annotation-processors must be an array of "maven:group:artifact:version" strings
+            no version       | [build]\\nannotation-processors = ["maven:a:b"]                               | annotation-processors entries must look like "maven:group:artifact:version", found maven:a:b
+            git processor    | [build]\\nannotation-processors = ["github.com/acme/gen"]                     | git packages as processors are not supported (ADR-0020), found github.com/acme/gen
+            range            | [build]\\nannotation-processors = ["maven:a:b:[1.0,2.0)"]                     | annotation processor "maven:a:b:[1.0,2.0)" needs an exact version
+            snapshot         | [build]\\nannotation-processors = ["maven:a:b:1.0-SNAPSHOT"]                  | annotation processor "maven:a:b:1.0-SNAPSHOT" needs an exact version
+            latest           | [build]\\nannotation-processors = ["maven:a:b:LATEST"]                        | annotation processor "maven:a:b:LATEST" needs an exact version
+            twice            | [build]\\nannotation-processors = ["maven:a:b:1", "maven:a:b:2"]              | annotation processor "maven:a:b" is listed twice
+            option key       | [build]\\nprocessor-options = { "a b" = "x" }                                 | processor option "a b" must be Java identifiers separated by dots, as javac -A requires
+            option dash      | [build]\\nprocessor-options = { "-processor" = "x" }                          | processor option "-processor" must be Java identifiers separated by dots, as javac -A requires
+            option boolean   | [build]\\nprocessor-options = { "a" = true }                                  | processor option "a" must be a string
+            option control   | [build]\\nprocessor-options = { "a" = "x\\ty" }                             | processor option "a" must not contain line breaks or control characters
+            options array    | [build]\\nprocessor-options = ["a=b"]                                         | processor-options must be an inline table of strings
+            allow not array  | [allow-processors]\\n"github.com/a/b" = "maven:x:y"                           | [allow-processors] "github.com/a/b" must be an array of "maven:group:artifact" strings
+            allow version    | [allow-processors]\\n"github.com/a/b" = ["maven:x:y:1.0"]                     | [allow-processors] entries name a processor without a version, such as "maven:org.projectlombok:lombok", found maven:x:y:1.0
+            allow wildcard   | [allow-processors]\\n"github.com/a/b" = ["*"]                                 | there is no wildcard
+            allow bad path   | [allow-processors]\\n"acme/b" = ["maven:x:y"]                                 | [allow-processors] "acme/b": a package path needs a host
+            """)
+    void rejectsInvalidProcessorDeclarations(String name, String input, String message) {
+        String toml = "[package]\nname = \"x\"\n" + input.replace("\\n", "\n");
+        TomlException e = assertThrows(TomlException.class, () -> ManifestParser.parse("ingot.toml", toml));
+        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains(message), e.getMessage());
     }
 }

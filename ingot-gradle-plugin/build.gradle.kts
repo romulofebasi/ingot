@@ -13,6 +13,7 @@ description = "Gradle settings plugin that includes Ingot git packages as java-l
 
 dependencies {
     testImplementation(testFixtures(project(":ingot-core")))
+    testImplementation(testFixtures(project(":ingot-maven-resolver")))
 }
 
 gradlePlugin {

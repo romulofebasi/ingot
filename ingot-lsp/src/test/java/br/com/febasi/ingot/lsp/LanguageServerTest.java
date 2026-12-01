@@ -643,4 +643,69 @@ class LanguageServerTest {
         List<Map<String, Object>> fresh = freshness(change(text));
         assertTrue(((String) fresh.getFirst().get("message")).startsWith("1.7.0 and 2.0.0 (new major) are available"), fresh.toString());
     }
+
+    // Annotation processors (ING-43, ADR-0020)
+
+    private static final String GEN = "example.com/acme/gen";
+
+    /** A package that declares two processors, required by the manifest on line 7; the manifest is saved and locked. */
+    private String processorPackage(String... extra) throws Exception {
+        GitFixture gen = GitFixture.create(tmp.resolve("gen"));
+        gen.manifest("[package]\nname = \"gen\"\n\n[build]\nannotation-processors = [\"maven:org.projectlombok:lombok:1.18.36\","
+                + " \"maven:org.mapstruct:mapstruct-processor:1.6.3\"]\n");
+        gen.commit("gen");
+        gen.tag("v1.0.0");
+        String[] lines = new String[extra.length + 1];
+        lines[0] = "\"" + GEN + "\" = { version = \"1.0.0\", git = \"" + gen.url() + "\" }";
+        System.arraycopy(extra, 0, lines, 1, extra.length);
+        String text = manifest(moneyVersion("1.4.0"), lines);
+        save(text);
+        lock();
+        git.reset();
+        return text;
+    }
+
+    @Test
+    void aDependencyWhoseProcessorsTheRootDoesNotAllowIsReportedFromTheCache() throws Exception {
+        String text = processorPackage();
+
+        List<Map<String, Object>> diagnostics = open(text);
+        Map<String, Object> d = diagnostics.stream().filter(x -> "processors-not-allowed".equals(x.get("code"))).findFirst()
+                .orElseThrow(() -> new AssertionError(diagnostics.toString()));
+        assertEquals(1L, d.get("severity"));
+        assertEquals(7L, map(rangeOf(d).get("start")).get("line"), "on the requirement of " + GEN);
+        String message = (String) d.get("message");
+        assertTrue(message.startsWith(GEN + " 1.0.0 declares annotation processors that [allow-processors] does not allow:"
+                + " maven:org.projectlombok:lombok:1.18.36, maven:org.mapstruct:mapstruct-processor:1.6.3"), message);
+        assertTrue(message.endsWith("[allow-processors]\n\"" + GEN
+                + "\" = [\"maven:org.projectlombok:lombok\", \"maven:org.mapstruct:mapstruct-processor\"]"), message);
+
+        List<Map<String, Object>> partly = change(text + "\n[allow-processors]\n\"" + GEN + "\" = [\"maven:org.projectlombok:lombok\"]\n");
+        String still = (String) partly.stream().filter(x -> "processors-not-allowed".equals(x.get("code"))).findFirst()
+                .orElseThrow().get("message");
+        assertFalse(still.contains("lombok:1.18.36"), still);
+
+        List<Map<String, Object>> allowed = change(text + "\n[allow-processors]\n\"" + GEN
+                + "\" = [\"maven:org.projectlombok:lombok\", \"maven:org.mapstruct:mapstruct-processor\"]\n");
+        assertTrue(allowed.stream().noneMatch(x -> "processors-not-allowed".equals(x.get("code"))), allowed.toString());
+        assertEquals(List.of(), git.networkCalls());
+    }
+
+    @Test
+    void completionOffersTheBuildKeysAndTheConsentLineOfEachPackageWithoutTheNetwork() throws Exception {
+        String text = processorPackage("", "[build]", "", "[allow-processors]", "");
+        open(text);
+        String[] lines = ManifestText.lines(text);
+        int build = java.util.Arrays.asList(lines).indexOf("[build]") + 1;
+        int allow = java.util.Arrays.asList(lines).indexOf("[allow-processors]") + 1;
+
+        assertEquals(List.of("annotation-processors", "processor-options"),
+                labels(client.request("textDocument/completion", textPosition(build, 0))));
+        Object consent = client.request("textDocument/completion", textPosition(allow, 0));
+        assertEquals(List.of(GEN), labels(consent));
+        Map<String, Object> edit = map(map(list(map(consent).get("items")).getFirst()).get("textEdit"));
+        assertEquals("\"" + GEN + "\" = [\"maven:org.projectlombok:lombok\", \"maven:org.mapstruct:mapstruct-processor\"]",
+                edit.get("newText"));
+        assertEquals(List.of(), git.networkCalls());
+    }
 }

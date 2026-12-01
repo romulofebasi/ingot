@@ -195,7 +195,7 @@ class StandaloneBuildTest {
         write(app, "src/main/java/app/App.java", "package app; class App { Generated g; }\n");
         IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
         assertTrue(e.getMessage().contains("lombokish-1.0.jar declares annotation processors"), e.getMessage());
-        assertTrue(e.getMessage().contains("ING-43"), e.getMessage());
+        assertTrue(e.getMessage().contains("docs/manifest.md#annotation-processors"), e.getMessage());
     }
 
     // class paths by kind ----------------------------------------------------------------------------

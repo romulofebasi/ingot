@@ -20,6 +20,7 @@ dependencies {
     // Maven provides its API at run time: the equivalent of the provided scope.
     compileOnly("org.apache.maven:maven-core:$mavenVersion")
     testImplementation(testFixtures(project(":ingot-core")))
+    testImplementation(testFixtures(project(":ingot-maven-resolver")))
 }
 
 interface Injected {

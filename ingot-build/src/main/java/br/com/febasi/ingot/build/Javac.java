@@ -24,9 +24,9 @@ import javax.tools.ToolProvider;
  * {@code --release <java> -g -encoding UTF-8}, no implicit source path, and annotation
  * processing off ({@code -proc:none}) unless a processor path is given.
  *
- * <p>The processor path is the extension point of ING-43: standalone mode passes an empty one
- * until manifests can declare processors with the consumer's consent, so no code from a
- * dependency runs at build time.
+ * <p>The processor path is that of the package's declared annotation processors (ADR-0020),
+ * checked against {@code ingot.lock}; it is empty for a package without them, so no code from a
+ * dependency runs at build time unless the root manifest allowed it.
  */
 final class Javac {
     /** The options besides {@code --release}, as binary mode compiles packages. Part of the fingerprint. */
@@ -44,6 +44,14 @@ final class Javac {
 
     /** The options for {@code release} and {@code processorPath}, as they enter the fingerprint. */
     static List<String> options(String release, List<Path> processorPath) {
+        return options(release, processorPath, List.of());
+    }
+
+    /**
+     * {@link #options(String, List)} with the processor options ({@code key=value}, ADR-0020),
+     * each passed as {@code -Akey=value} when processing is on.
+     */
+    static List<String> options(String release, List<Path> processorPath, List<String> processorOptions) {
         List<String> options = new ArrayList<>(List.of("--release", release));
         options.addAll(OPTIONS);
         if (processorPath.isEmpty()) {
@@ -52,6 +60,7 @@ final class Javac {
             options.add("-proc:full");
             options.add("-processorpath");
             options.add(String.join(java.io.File.pathSeparator, processorPath.stream().map(Path::toString).toList()));
+            processorOptions.forEach(o -> options.add("-A" + o));
         }
         return options;
     }
@@ -79,6 +88,13 @@ final class Javac {
             Files.createDirectories(classes);
             files.setLocationFromPaths(module ? StandardLocation.MODULE_PATH : StandardLocation.CLASS_PATH, classpath);
             files.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(classes));
+            if (options.contains("-processorpath")) {
+                // Sources processors generate go next to the classes, not into them (ADR-0020).
+                Path generated = generated(classes);
+                delete(generated);
+                Files.createDirectories(generated);
+                files.setLocationFromPaths(StandardLocation.SOURCE_OUTPUT, List.of(generated));
+            }
             ok = Boolean.TRUE.equals(javac.getTask(notes, files, diagnostics, options, null, files.getJavaFileObjectsFromPaths(sources))
                     .call());
         } catch (IOException e) {
@@ -97,6 +113,22 @@ final class Javac {
             String hint = processorHint(classpath, options);
             throw new IngotException("cannot compile " + what + " (javac " + String.join(" ", options.subList(0, 2)) + " of "
                     + compilerId() + "):\n" + String.join("\n", errors) + hint);
+        }
+    }
+
+    /** {@code build/generated/<set>} for {@code build/classes/<set>}: the sources processors generated. */
+    static Path generated(Path classes) {
+        return classes.getParent().resolveSibling("generated").resolve(classes.getFileName());
+    }
+
+    private static void delete(Path dir) throws IOException {
+        if (!Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        try (java.util.stream.Stream<Path> walk = Files.walk(dir)) {
+            for (Path p : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.delete(p);
+            }
         }
     }
 
@@ -140,9 +172,9 @@ final class Javac {
             }
             try (ZipFile zip = new ZipFile(p.toFile())) {
                 if (zip.getEntry(PROCESSORS) != null) {
-                    return "\nnote: " + p.getFileName() + " declares annotation processors, and standalone mode runs none yet: consented"
-                            + " processors are ING-43. Build a project that needs them with the Gradle or Maven bridge"
-                            + " (docs/standalone.md#annotation-processors).";
+                    return "\nnote: " + p.getFileName() + " declares annotation processors, which do not run from the class path."
+                            + " A package runs the processors it declares under [build] annotation-processors, and a dependency's"
+                            + " only when the root manifest allows them (docs/manifest.md#annotation-processors).";
                 }
             } catch (IOException e) {
                 // Not a jar: javac reported it already.

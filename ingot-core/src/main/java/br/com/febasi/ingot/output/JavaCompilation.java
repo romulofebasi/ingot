@@ -4,7 +4,9 @@ import br.com.febasi.ingot.IngotException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.StringWriter;
+import java.io.Writer;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -37,8 +39,10 @@ import javax.tools.ToolProvider;
 /**
  * The compile recipe of binary mode: {@code javax.tools} in the calling thread, class files
  * kept in memory, and jars written with sorted entries and a fixed time, so the same inputs
- * on the same JDK always give the same bytes. Annotation processors never run
- * ({@code -proc:none}), as in source mode, where a package's processor path is empty.
+ * on the same JDK always give the same bytes. Annotation processors run only when the package
+ * declares them (ADR-0020): then {@code -proc:full} with the declared processor path set
+ * explicitly, so a processor on the class path never runs, and the files they generate are kept
+ * in memory too. Otherwise {@code -proc:none}.
  */
 final class JavaCompilation {
     /** The options every package is compiled with, besides {@code --release}. Part of the key. */
@@ -51,6 +55,9 @@ final class JavaCompilation {
 
     /** The jar and the sources jar of one package. */
     record Jars(byte[] jar, byte[] sources) {}
+
+    /** What one {@code javac} run wrote: class files and other class output by jar entry, generated sources by path. */
+    private record Written(SortedMap<String, byte[]> classes, SortedMap<String, byte[]> sources) {}
 
     private JavaCompilation() {}
 
@@ -66,11 +73,20 @@ final class JavaCompilation {
      * @throws CompileException with javac's errors when the package does not compile
      */
     static Jars compile(Output o, List<Path> classpath) {
+        return compile(o, classpath, List.of());
+    }
+
+    /**
+     * {@link #compile(Output, List)} with {@code processorPath}, the jars of {@code o}'s declared
+     * annotation processors and their dependencies. Generated sources go into the sources jar,
+     * under their package path, and other files a processor writes as class output into the jar.
+     */
+    static Jars compile(Output o, List<Path> classpath, List<Path> processorPath) {
         Path root = o.sources();
         List<Path> sources = files(root.resolve(JAVA)).stream().filter(p -> p.toString().endsWith(".java")).toList();
-        SortedMap<String, byte[]> classes = sources.isEmpty() ? new TreeMap<>() : javac(o, sources, classpath);
-        SortedMap<String, byte[]> jar = new TreeMap<>(classes);
-        SortedMap<String, byte[]> sourcesJar = new TreeMap<>();
+        Written written = sources.isEmpty() ? new Written(new TreeMap<>(), new TreeMap<>()) : javac(o, sources, classpath, processorPath);
+        SortedMap<String, byte[]> jar = new TreeMap<>(written.classes());
+        SortedMap<String, byte[]> sourcesJar = new TreeMap<>(written.sources());
         for (Path p : files(root.resolve(RESOURCES))) {
             byte[] content = read(p);
             String name = relative(root.resolve(RESOURCES), p);
@@ -83,7 +99,20 @@ final class JavaCompilation {
         return new Jars(zip(jar), zip(sourcesJar));
     }
 
-    private static SortedMap<String, byte[]> javac(Output o, List<Path> sources, List<Path> classpath) {
+    /** The options of a package that runs processors: {@link #OPTIONS} with {@code -proc:full}, then each {@code -A}. */
+    static List<String> options(Output o) {
+        if (o.processors().isEmpty()) {
+            return OPTIONS;
+        }
+        List<String> out = new ArrayList<>();
+        for (String option : OPTIONS) {
+            out.add(option.equals("-proc:none") ? "-proc:full" : option);
+        }
+        o.processorOptions().forEach(a -> out.add("-A" + a));
+        return out;
+    }
+
+    private static Written javac(Output o, List<Path> sources, List<Path> classpath, List<Path> processorPath) {
         JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
         if (javac == null) {
             throw new IngotException("binary mode compiles packages with javax.tools, and the Java runtime "
@@ -91,32 +120,42 @@ final class JavaCompilation {
         }
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         SortedMap<String, byte[]> classes = new TreeMap<>();
+        SortedMap<String, byte[]> generated = new TreeMap<>();
         boolean module = sources.stream().anyMatch(p -> p.getFileName().toString().equals("module-info.java"));
         try (StandardJavaFileManager standard = javac.getStandardFileManager(diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
             standard.setLocationFromPaths(module ? StandardLocation.MODULE_PATH : StandardLocation.CLASS_PATH, classpath);
+            if (!o.processors().isEmpty()) {
+                standard.setLocationFromPaths(StandardLocation.ANNOTATION_PROCESSOR_PATH, processorPath);
+            }
             JavaFileManager memory = new ForwardingJavaFileManager<>(standard) {
                 @Override
                 public JavaFileObject getJavaFileForOutput(JavaFileManager.Location location, String className,
                         JavaFileObject.Kind kind, FileObject sibling) throws IOException {
-                    if (kind != JavaFileObject.Kind.CLASS) {
-                        return super.getJavaFileForOutput(location, className, kind, sibling);
+                    if (kind == JavaFileObject.Kind.CLASS) {
+                        return new MemoryFile(className.replace('.', '/') + ".class", kind, classes);
                     }
-                    String entry = className.replace('.', '/') + ".class";
-                    return new SimpleJavaFileObject(URI.create("memory:///" + entry), kind) {
-                        @Override
-                        public OutputStream openOutputStream() {
-                            return new ByteArrayOutputStream() {
-                                @Override
-                                public void close() {
-                                    classes.put(entry, toByteArray());
-                                }
-                            };
-                        }
-                    };
+                    if (kind == JavaFileObject.Kind.SOURCE) {
+                        // A source a processor generates (ADR-0020): compiled with the package and shipped in its sources jar.
+                        return new MemoryFile(className.replace('.', '/') + ".java", kind, generated);
+                    }
+                    return super.getJavaFileForOutput(location, className, kind, sibling);
+                }
+
+                @Override
+                public FileObject getFileForOutput(JavaFileManager.Location location, String packageName, String relativeName,
+                        FileObject sibling) throws IOException {
+                    String dir = packageName.isEmpty() ? "" : packageName.replace('.', '/') + "/";
+                    if (location == StandardLocation.CLASS_OUTPUT) {
+                        return new MemoryFile(dir + relativeName, JavaFileObject.Kind.OTHER, classes);
+                    }
+                    if (location == StandardLocation.SOURCE_OUTPUT) {
+                        return new MemoryFile(dir + relativeName, JavaFileObject.Kind.OTHER, generated);
+                    }
+                    throw new IOException("a processor may write only class or source output, not to " + location.getName());
                 }
             };
             List<String> options = new ArrayList<>(List.of("--release", o.release()));
-            options.addAll(OPTIONS);
+            options.addAll(options(o));
             StringWriter notes = new StringWriter();
             Boolean ok = javac.getTask(notes, memory, diagnostics, options, null, standard.getJavaFileObjectsFromPaths(sources))
                     .call();
@@ -130,7 +169,51 @@ final class JavaCompilation {
             // javac rejects an option, such as a --release this JDK does not support.
             throw new IngotException("cannot compile " + o.path() + " " + o.version() + ": " + e.getMessage(), e);
         }
-        return classes;
+        return new Written(classes, generated);
+    }
+
+    /**
+     * A file {@code javac} writes, kept in {@code into} under {@code entry} when it is closed and
+     * readable again, as {@code javac} reads the sources processors generate.
+     */
+    private static final class MemoryFile extends SimpleJavaFileObject {
+        private final String entry;
+        private final SortedMap<String, byte[]> into;
+
+        MemoryFile(String entry, JavaFileObject.Kind kind, SortedMap<String, byte[]> into) {
+            super(URI.create("memory:///" + entry), kind);
+            this.entry = entry;
+            this.into = into;
+        }
+
+        @Override
+        public OutputStream openOutputStream() {
+            return new ByteArrayOutputStream() {
+                @Override
+                public void close() {
+                    into.put(entry, toByteArray());
+                }
+            };
+        }
+
+        @Override
+        public Writer openWriter() {
+            return new OutputStreamWriter(openOutputStream(), StandardCharsets.UTF_8);
+        }
+
+        @Override
+        public CharSequence getCharContent(boolean ignoreEncodingErrors) throws IOException {
+            byte[] content = into.get(entry);
+            if (content == null) {
+                throw new IOException(entry + " was not written");
+            }
+            return new String(content, StandardCharsets.UTF_8);
+        }
+
+        @Override
+        public java.io.InputStream openInputStream() throws IOException {
+            return new java.io.ByteArrayInputStream(getCharContent(false).toString().getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     private static String errors(Path root, DiagnosticCollector<JavaFileObject> diagnostics, String notes) {
@@ -144,10 +227,13 @@ final class JavaCompilation {
                 continue;
             }
             String where = "";
-            if (d.getSource() != null) {
+            if (d.getSource() != null && "file".equals(d.getSource().toUri().getScheme())) {
                 Path file = Path.of(d.getSource().toUri());
                 where = (file.startsWith(root) ? root.relativize(file).toString().replace('\\', '/') : file.toString())
                         + ":" + d.getLineNumber() + ": ";
+            } else if (d.getSource() != null) {
+                // A source a processor generated, kept in memory.
+                where = "generated " + d.getSource().toUri().getPath().substring(1) + ":" + d.getLineNumber() + ": ";
             }
             lines.add("  " + where + "error: " + d.getMessage(Locale.ROOT));
         }

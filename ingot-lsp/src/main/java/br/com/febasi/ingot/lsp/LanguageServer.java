@@ -12,8 +12,11 @@ import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.DependencyKind;
+import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.manifest.PackagePath;
+import br.com.febasi.ingot.processor.Processors;
+import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
 import br.com.febasi.ingot.source.TaggedVersion;
@@ -254,6 +257,7 @@ public final class LanguageServer {
         Optional<Target> target = target(params);
         List<Map<String, Object>> items = new ArrayList<>();
         if (target.isEmpty()) {
+            processorCompletion(params, items);
             return obj("isIncomplete", false, "items", items);
         }
         Target t = target.get();
@@ -299,6 +303,68 @@ public final class LanguageServer {
                     "textEdit", obj("range", range(dep.line(), value.contentStart(), value.end()), "newText", text)));
         }
         return obj("isIncomplete", false, "items", items);
+    }
+
+    /** What each key of {@code [build]} means, shown next to it in completion (ADR-0020). */
+    private static final Map<String, String> BUILD_KEYS = Map.of(
+            "annotation-processors", "[\"maven:group:artifact:version\"]: processors this package's sources need; consumers must allow them",
+            "processor-options", "{ \"key\" = \"value\" }: passed to the processors as -Akey=value");
+
+    /**
+     * ADR-0020: on a key line of {@code [build]}, its keys; on a key line of
+     * {@code [allow-processors]}, the line that allows each package of the cached build list
+     * whose processors are not all allowed yet. Nothing is fetched.
+     */
+    private void processorCompletion(Map<String, Object> params, List<Map<String, Object>> items) {
+        String uri = (String) map(params.get("textDocument")).get("uri");
+        Document doc = uri == null ? null : documents.get(uri);
+        if (doc == null) {
+            return;
+        }
+        Map<String, Object> pos = map(params.get("position"));
+        int line = integer(pos.get("line"));
+        String[] lines = ManifestText.lines(doc.text());
+        if (line < 0 || line >= lines.length) {
+            return;
+        }
+        String typed = lines[line].substring(0, Math.min(integer(pos.get("character")), lines[line].length()));
+        if (typed.contains("=")) {
+            return;
+        }
+        String table = ManifestText.tableAt(lines, line);
+        if ("build".equals(table)) {
+            for (Map.Entry<String, String> k : new java.util.TreeMap<>(BUILD_KEYS).entrySet()) {
+                items.add(obj("label", k.getKey(), "kind", 10, "detail", k.getValue(),
+                        "textEdit", obj("range", range(line, 0, lines[line].length()), "newText", k.getKey() + " = ")));
+            }
+        } else if ("allow-processors".equals(table)) {
+            Path dir = directory(uri);
+            Manifest manifest;
+            Manifest root;
+            java.util.Set<String> members;
+            try {
+                manifest = ManifestParser.parse(ManifestParser.FILE_NAME, doc.text());
+                List<Workspace.Member> local = dir == null ? List.of() : Workspace.members(manifest, dir);
+                members = Workspace.memberPaths(local);
+                root = Workspace.resolutionRoot(manifest, local);
+            } catch (IngotException e) {
+                return;
+            }
+            Optional<Resolution> resolution = Diagnostics.cachedResolution(root, members, offline());
+            if (resolution.isEmpty()) {
+                return;
+            }
+            for (Processors.Denied d : Processors.denied(manifest, resolution.get())) {
+                List<String> all = new ArrayList<>(manifest.allowedProcessors().getOrDefault(d.path(), List.of()));
+                d.processors().forEach(ap -> all.add(ap.coordinate()));
+                String text = Processors.line(d.path(), all);
+                items.add(obj("label", d.path(), "kind", 9,
+                        "detail", "allows " + String.join(", ", d.processors().stream().map(ap -> ap.spelling()).toList())
+                                + " to run at build time",
+                        "filterText", "\"" + d.path(),
+                        "textEdit", obj("range", range(line, 0, lines[line].length()), "newText", text)));
+            }
+        }
     }
 
     // Hover
