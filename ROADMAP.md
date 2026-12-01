@@ -15,7 +15,7 @@ Last updated: 2026-11-30
 | **v0.4.0** | IDE experience | Shipped in v0.5.0 |
 | **v0.5.0** | Maven bridge, vendoring and trusted export | Tagged |
 | **v0.6.0** | Private libraries in CI and freshness | Tagged |
-| **v0.7.0** | Standalone build and native distribution | In progress |
+| **v0.7.0** | Standalone build and native distribution | Tagged (GitHub only; Maven Central and the Plugin Portal on going public) |
 | **v0.8.0** | Explain and account: `ingot why`, SBOM and licenses | Planned |
 | **v0.9.0** | Supply chain trust: signed tags, trust policy, verified semver | Planned |
 | **v1.0.0** | Stable contracts and public organization | Planned |
@@ -95,7 +95,6 @@ febasi-standards ADR-0004 as commands, and update information without slower bui
 - `ING-43` Annotation processors by explicit opt-in.
 - `ING-44` Build customization across bridge and standalone modes.
 - `ING-46` Publication to Maven Central and the Gradle Plugin Portal.
-- `ING-47` Dependency updates: Maven API baseline and Gradle actions.
 
 ### v0.8.0 - Explain and account
 
@@ -104,6 +103,9 @@ Answers people and auditors ask every week, from the record the lock already kee
 
 - `ING-48` `ingot why` and `why-not`.
 - `ING-49` SBOM (CycloneDX, SPDX) and license policy ([ADR-0023](docs/adr/0023-sbom-and-license-policy.md)).
+- `ING-56` Cold resolution: fewer git processes, pipelined levels, per-host job defaults.
+- `ING-57` Avoid the macOS git shim.
+- `ING-47` Schema validator migration and the gradle/actions v6 decision.
 
 ### v0.9.0 - Supply chain trust
 
