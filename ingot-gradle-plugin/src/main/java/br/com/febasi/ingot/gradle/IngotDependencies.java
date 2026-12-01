@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.gradle.api.GradleException;
-import org.gradle.api.artifacts.Dependency;
+import org.gradle.api.artifacts.ModuleDependency;
 import org.gradle.api.artifacts.dsl.DependencyHandler;
 
 /**
@@ -36,26 +36,31 @@ public class IngotDependencies {
     }
 
     /** {@link #dependency(String)}, for {@code ingot("...")} in Kotlin. */
-    public Dependency invoke(String path) {
+    public ModuleDependency invoke(String path) {
         return dependency(path);
     }
 
     /** {@link #dependency(String)}, for {@code ingot("...")} in Groovy. */
-    public Dependency call(String path) {
+    public ModuleDependency call(String path) {
         return dependency(path);
     }
 
     /**
      * A dependency on a package: its project when it is built from source, its module with the
      * selected version when it is compiled in binary mode. Fails when it is not in the build list.
+     *
+     * <p>Either way it is a {@link ModuleDependency}, so the Kotlin DSL accepts a configuration
+     * block such as {@code implementation(ingot("...")) { exclude(group = "...", module = "...") }}.
      */
-    public Dependency dependency(String path) {
+    public ModuleDependency dependency(String path) {
         Optional<IngotBuild.Member> member = build.member(path);
         if (member.isPresent()) {
-            return dependencies.project(Map.of("path", member.get().projectPath()));
+            return (ModuleDependency) dependencies.project(Map.of("path", member.get().projectPath()));
         }
         IngotBuild.Package p = known(path);
-        return p.project() ? dependencies.project(Map.of("path", build.projectPath(path))) : dependencies.create(p.module());
+        return (ModuleDependency) (p.project()
+                ? dependencies.project(Map.of("path", build.projectPath(path)))
+                : dependencies.create(p.module()));
     }
 
     /**

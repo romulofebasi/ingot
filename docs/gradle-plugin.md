@@ -97,6 +97,12 @@ dependencies {
 A path that is not in the build list fails the build and lists the packages that are.
 Every package of the build list is accepted, including transitive ones.
 
+`ingot("<path>")` is a module dependency (a project dependency in source mode), so Gradle's own
+configuration block applies, for example
+`implementation(ingot("<path>")) { exclude(group = "github.com.acme", module = "decimal-java") }`
+to drop a transitive package from that dependency. Where scopes, shading, ProGuard and signing
+live is in [build customization](build-customization.md).
+
 The extension also offers:
 
 | Member | Returns |

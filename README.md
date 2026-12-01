@@ -307,6 +307,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
 - [Maven core extension](docs/maven-extension.md): setup, coordinates, locked mode, IDE check
 - [Standalone mode](docs/standalone.md): `ingot build`, `test`, `run` and `package` without Gradle or Maven
+- [Build customization](docs/build-customization.md): where scopes, exclusions, shading, ProGuard, signing and other build steps live in each mode
 - [Maven artifacts in standalone mode](docs/maven-artifacts.md): `ingot-maven-resolver`, mediation, `provides`, repositories, credentials, the `[[maven]]` lock section
 - [IDE integration](docs/ide-integration.md)
 - [Native image](docs/native-image.md): building the native CLI and its reachability metadata

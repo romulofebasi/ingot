@@ -849,4 +849,79 @@ class IngotMavenExtensionTest {
         assertTrue(r.says("package com.acme.api does not exist"), r.output());
         assertTrue(r.says("package com.acme.plugin does not exist"), r.output());
     }
+
+    // ING-44 (docs/build-customization.md): the consumer's scopes and exclusions apply to packages.
+
+    /** A Main that compiles against {@code compiledUse} and prints which package classes are on its runtime class path. */
+    private void probe(String compiledUse) throws Exception {
+        write("src/main/java/com/acme/billing/Main.java", """
+                package com.acme.billing;
+
+                public class Main {
+                    static String compiled() {
+                        return %s;
+                    }
+
+                    public static void main(String[] args) {
+                        for (String c : new String[] {"com.acme.money.Money", "com.acme.decimal.Decimal"}) {
+                            System.out.println(c + " " + present(c));
+                        }
+                    }
+
+                    private static boolean present(String c) {
+                        try {
+                            Class.forName(c);
+                            return true;
+                        } catch (ClassNotFoundException e) {
+                            return false;
+                        }
+                    }
+                }
+                """.formatted(compiledUse));
+    }
+
+    @Test
+    void aProvidedPackageIsCompiledAgainstAndAbsentAtRunTime() throws Exception {
+        pom("""
+                    <dependency>
+                      <groupId>example.com.acme</groupId>
+                      <artifactId>money</artifactId>
+                      <version>1.4.0</version>
+                      <scope>provided</scope>
+                    </dependency>
+                """);
+        probe("new com.acme.money.Money(1).text() + com.acme.decimal.Decimal.format(1)");
+
+        Run r = maven("package").succeeded();
+
+        assertTrue(r.says("com.acme.money.Money false"), "provided: compiled against, not on the runtime class path\n" + r.output());
+        assertTrue(r.says("com.acme.decimal.Decimal false"), r.output());
+    }
+
+    @Test
+    void anExcludedTransitivePackageIsOnNoClassPath() throws Exception {
+        pom("""
+                    <dependency>
+                      <groupId>example.com.acme</groupId>
+                      <artifactId>money</artifactId>
+                      <version>1.4.0</version>
+                      <exclusions>
+                        <exclusion>
+                          <groupId>example.com.acme</groupId>
+                          <artifactId>decimal</artifactId>
+                        </exclusion>
+                      </exclusions>
+                    </dependency>
+                """);
+        probe("com.acme.decimal.Decimal.format(1)");
+
+        Run compile = maven("package").failed();
+        assertTrue(compile.says("package com.acme.decimal does not exist"), "excluded from the compile class path\n" + compile.output());
+
+        probe("new com.acme.money.Money(1).toString()");
+        Run r = maven("package").succeeded();
+
+        assertTrue(r.says("com.acme.money.Money true"), r.output());
+        assertTrue(r.says("com.acme.decimal.Decimal false"), "excluded from the runtime class path\n" + r.output());
+    }
 }

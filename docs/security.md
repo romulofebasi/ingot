@@ -125,7 +125,8 @@ the network. Ingot treats it as build-time code from a dependency
   its path was resolved for and a digest of its entries. A lock that does not match it (an entry
   added, swapped or removed by hand, for a package or for the root) never answers: the path is
   resolved again from the declared processors, and a locked build fails. The digest is not a
-  signature; an editor who recomputes it is caught by review of the lock diff.
+  signature; an editor who recomputes it is caught by review of the lock diff, or by a CI run
+  that resolves again from the manifests ([CI recipes](ci.md#re-resolving-from-the-manifests)).
 - **Outputs name their processor bytes.** The key of a compiled package names the SHA-256 of
   every pinned processor jar, so projects that share `INGOT_HOME` with other processor bytes
   never share an output, and nothing is stored before the path is pinned.

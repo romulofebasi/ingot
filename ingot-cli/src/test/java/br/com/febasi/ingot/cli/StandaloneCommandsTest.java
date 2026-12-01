@@ -81,6 +81,21 @@ class StandaloneCommandsTest {
         assertTrue(Files.isRegularFile(app.resolve("build/dist/lib/greeting-1.0.0.jar")), r.out());
     }
 
+    /** ING-44 (docs/build-customization.md): the fat jar is the input of a separate shading, ProGuard or signing step. */
+    @Test
+    void packageFatWritesOneJarThatRunsWithJavaJarAnywhere() throws Exception {
+        Run r = run("package", "--fat");
+        assertEquals(0, r.code(), r.err());
+        Path moved = Files.copy(app.resolve("build/dist/app-all.jar"), tmp.resolve("elsewhere.jar"));
+
+        Process p = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-jar", moved.toString(), "x")
+                .directory(tmp.toFile()).redirectErrorStream(true).start();
+        String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+
+        assertEquals(1, p.waitFor(), output);
+        assertEquals("hello x", output, "the git package's classes are inside the jar");
+    }
+
     @Test
     void aCompileErrorExitsWithOne() throws Exception {
         Files.writeString(app.resolve("src/main/java/app/Broken.java"), "package app; class Broken { int x = ; }\n");

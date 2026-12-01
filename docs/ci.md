@@ -39,6 +39,26 @@ after fixing the lock: a moved tag is never accepted automatically; if the new c
 legitimate, delete that `[[package]]` entry from `ingot.lock`, run `ingot lock` and review the
 change.
 
+## Re-resolving from the manifests
+
+Offline checks (`--locked` on the fast path, `--verify`) compare the build with `ingot.lock`.
+The lock's digests (`inputs`, `maven-inputs`, `[[processor-path]]`) are plain SHA-256, not keyed:
+a hand-edited lock whose digests were recomputed passes them, and only review of the lock diff
+or a run that resolves again from the manifests catches it (security review of ING-43). So CI
+should also resolve from the manifests, on a schedule or on protected branches:
+
+| Mode | Command | Re-resolves |
+| :-- | :-- | :-- |
+| Standalone | `ingot build --locked --refresh` | Every git package from its host, the Maven graph and every package's processor path; any difference with the lock fails |
+| Gradle bridge | `./gradlew build -Pingot.locked=true -Pingot.refresh=true` | Every git package from its host. Gradle resolves processor paths and Maven artifacts itself on every build, and the core checks processor jars against the lock |
+| Maven bridge | `mvn verify -Dingot.locked=true -Dingot.refresh=true` | The same, with Maven resolving |
+
+The [drift workflow](#drift-watch) runs `ingot lock --locked --refresh`, which re-reads git
+packages only: `ingot lock` does not resolve Maven artifacts or processor paths. For a standalone
+project with `maven:` dependencies or annotation processors, replace that command in the template
+with `ingot build --locked --refresh`. See also
+[build customization](build-customization.md#ci-re-resolve-from-the-manifests).
+
 ## Update pull requests
 
 Once a week the updates workflow reads `ingot outdated --format json` and, for every direct
