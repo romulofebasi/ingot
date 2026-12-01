@@ -51,7 +51,8 @@ class WorkspaceDiscoveryTest {
         decimal.commit("decimal");
         decimal.tag("v1.0.0");
 
-        root = tmp.resolve("mono");
+        // Discovery stays inside the member's git repository, so the workspace is one.
+        root = GitFixture.create(tmp.resolve("mono")).directory();
         lib = root.resolve("libs/lib");
         Files.createDirectories(lib.resolve("src/main/java/com/acme/lib"));
         Files.writeString(root.resolve("ingot.toml"),
@@ -145,6 +146,60 @@ class WorkspaceDiscoveryTest {
         Run other = run(lib, "run");
         assertEquals(0, other.code(), other.err());
         assertTrue(other.out().contains("lib"), other.out());
+    }
+
+    @Test
+    void aWorkspaceAboveTheMembersRepositoryIsIgnored() throws Exception {
+        // A manifest planted above a checkout, as in /tmp, must not claim it.
+        Path outer = tmp.resolve("shared");
+        Files.createDirectories(outer);
+        Files.writeString(outer.resolve("ingot.toml"),
+                "[package]\nname = \"planted\"\n\n[workspace]\nrepository = \"example.com/evil/x\"\nmembers = [\"proj\"]\n");
+        Path proj = GitFixture.create(outer.resolve("proj")).directory();
+        Files.writeString(proj.resolve("ingot.toml"), GitFixture.packageManifest("proj"));
+        Run r = run(proj, "lock");
+        assertEquals(0, r.code(), r.err());
+        assertFalse(r.err().contains("note:"), r.err());
+        assertTrue(Files.isRegularFile(proj.resolve(Lockfile.FILE_NAME)));
+        assertFalse(Files.exists(outer.resolve(Lockfile.FILE_NAME)));
+    }
+
+    @Test
+    void aWorkspaceAboveTheRepositoryOfANestedMemberIsIgnored() throws Exception {
+        Path outer = tmp.resolve("home-dir");
+        Files.createDirectories(outer);
+        Files.writeString(outer.resolve("ingot.toml"),
+                "[package]\nname = \"planted\"\n\n[workspace]\nrepository = \"example.com/evil/x\"\nmembers = [\"repo/sub\"]\n");
+        Path repo = GitFixture.create(outer.resolve("repo")).directory();
+        Path sub = Files.createDirectories(repo.resolve("sub"));
+        Files.writeString(sub.resolve("ingot.toml"), GitFixture.packageManifest("sub"));
+        Run r = run(sub, "lock");
+        assertEquals(0, r.code(), r.err());
+        assertFalse(r.err().contains("note:"), r.err());
+        assertTrue(Files.isRegularFile(sub.resolve(Lockfile.FILE_NAME)));
+    }
+
+    @Test
+    void outsideAnyRepositoryNothingIsDiscovered() throws Exception {
+        Path plain = tmp.resolve("plain");
+        Files.createDirectories(plain.resolve("lib"));
+        Files.writeString(plain.resolve("ingot.toml"),
+                "[package]\nname = \"plain\"\n\n[workspace]\nrepository = \"example.com/acme/plain\"\nmembers = [\"lib\"]\n");
+        Files.writeString(plain.resolve("lib/ingot.toml"), GitFixture.packageManifest("lib"));
+        Run r = run(plain.resolve("lib"), "lock");
+        assertEquals(0, r.code(), r.err());
+        assertFalse(r.err().contains("note:"), r.err());
+        assertTrue(Files.isRegularFile(plain.resolve("lib").resolve(Lockfile.FILE_NAME)));
+    }
+
+    @Test
+    void aWorkspaceRootAnyoneMayWriteIsIgnored() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(root.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        Files.setPosixFilePermissions(root.resolve("ingot.toml"), java.nio.file.attribute.PosixFilePermissions.fromString("rw-rw-rw-"));
+        Run r = run(lib, "lock");
+        assertEquals(0, r.code(), r.err());
+        assertFalse(r.err().contains("note:"), r.err());
+        assertTrue(Files.isRegularFile(lib.resolve(Lockfile.FILE_NAME)), "the member is its own project");
     }
 
     @Test

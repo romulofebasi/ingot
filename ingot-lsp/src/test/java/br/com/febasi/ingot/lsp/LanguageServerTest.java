@@ -342,6 +342,7 @@ class LanguageServerTest {
     @Test
     void aMemberIsCheckedAgainstItsWorkspaceRootsLockAndLockedThere() throws Exception {
         // ING-45: a member has no lock of its own; the root's lock is the one that applies.
+        GitFixture.create(app);
         save("[package]\nname = \"billing\"\n\n[workspace]\nrepository = \"example.com/acme/billing\"\nmembers = [\"core\"]\n");
         Path core = Files.createDirectories(app.resolve("core"));
         String member = GitFixture.packageManifest("core", "\"" + DECIMAL + "\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }");

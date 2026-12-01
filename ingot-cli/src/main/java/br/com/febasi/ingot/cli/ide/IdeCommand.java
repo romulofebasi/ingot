@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.cli.ide;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.SafeTree;
 import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
@@ -69,14 +70,14 @@ public final class IdeCommand {
         }
         int changed = 0;
         for (Map.Entry<String, String> f : files.entrySet()) {
-            if (write(dir.resolve(f.getKey()), f.getValue())) {
+            if (write(dir, f.getKey(), f.getValue())) {
                 out.println("wrote " + f.getKey());
                 changed++;
             }
         }
         if (idea) {
             for (String stale : stale(dir, files.keySet())) {
-                delete(dir.resolve(stale));
+                delete(dir, stale);
                 out.println("removed " + stale);
                 changed++;
             }
@@ -140,7 +141,13 @@ public final class IdeCommand {
 
     private static List<String> listed(Path dir, String sub, java.util.function.Predicate<String> ours) {
         Path d = dir.resolve(sub);
-        if (!Files.isDirectory(d)) {
+        try {
+            // Listing through a link would remove files outside the project.
+            SafeTree.requireNoLinks(dir, sub, "the project in " + dir);
+        } catch (IOException e) {
+            throw new IngotException("cannot read " + d + ": " + e.getMessage(), e);
+        }
+        if (!Files.isDirectory(d, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             return List.of();
         }
         try (Stream<Path> s = Files.list(d)) {
@@ -150,26 +157,32 @@ public final class IdeCommand {
         }
     }
 
-    /** Writes {@code content} unless the file already holds exactly it. */
-    private static boolean write(Path file, String content) {
+    /**
+     * Writes {@code content} to {@code relative} below {@code dir} unless the file already holds
+     * exactly it. No name on the way may be a symbolic link, the file itself included, so a
+     * repository that commits {@code .project} or {@code .idea} as a link cannot make a sync
+     * write outside the checkout (ING-45).
+     */
+    private static boolean write(Path dir, String relative, String content) {
         byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
         try {
-            if (Files.isRegularFile(file) && Arrays.equals(Files.readAllBytes(file), bytes)) {
+            Path file = SafeTree.prepare(dir, relative, false, "the project in " + dir);
+            if (Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Arrays.equals(Files.readAllBytes(file), bytes)) {
                 return false;
             }
-            Files.createDirectories(file.getParent());
             Files.write(file, bytes);
             return true;
         } catch (IOException e) {
-            throw new IngotException("cannot write " + file + ": " + e.getMessage(), e);
+            throw new IngotException("cannot write " + dir.resolve(relative) + ": " + e.getMessage(), e);
         }
     }
 
-    private static void delete(Path file) {
+    private static void delete(Path dir, String relative) {
         try {
-            Files.deleteIfExists(file);
+            SafeTree.requireNoLinks(dir, relative.substring(0, relative.lastIndexOf('/')), "the project in " + dir);
+            Files.deleteIfExists(dir.resolve(relative));
         } catch (IOException e) {
-            throw new IngotException("cannot remove " + file + ": " + e.getMessage(), e);
+            throw new IngotException("cannot remove " + dir.resolve(relative) + ": " + e.getMessage(), e);
         }
     }
 

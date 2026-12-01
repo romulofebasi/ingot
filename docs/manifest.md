@@ -373,6 +373,10 @@ note: /work/mono/libs/lib is the member libs/lib of the workspace in /work/mono;
   `ingot.toml` against the workspace root's lock, and its "Run ingot lock" action locks the root.
 - A directory the nearest workspace does not list, or a directory without `ingot.toml`, is not
   redirected.
+- The search stays in the member's git repository: it stops at the nearest directory with a
+  `.git` entry and finds nothing outside a repository. A root owned by another user or writable
+  by everyone is not used, and a member directory that is a symbolic link is refused
+  ([security](security.md#workspace-discovery)).
 
 ## The TOML subset
 

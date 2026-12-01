@@ -164,15 +164,34 @@ public final class Workspace {
      * Empty when {@code dir} has no {@code ingot.toml}, when that nearest workspace does not list
      * it, or when there is none. Ancestors whose manifest has no {@code [workspace]}, or cannot be
      * read, are passed over. Reads manifests only; no git, no network.
+     *
+     * <p>The search stays inside the git repository that holds {@code dir}: it stops at the
+     * nearest directory with a {@code .git} entry, and finds nothing when there is none, so a
+     * manifest planted above a checkout (in {@code /tmp}, a shared home) never claims it. A
+     * workspace root, or its {@code ingot.toml}, that another user owns or anyone may write is
+     * not used either (ING-45, docs/security.md#workspace-discovery).
      */
     public static Optional<Enclosing> enclosing(Path dir) {
         Path start = dir.toAbsolutePath().normalize();
-        if (!Files.isRegularFile(start.resolve(ManifestParser.FILE_NAME))) {
+        if (!Files.isRegularFile(start.resolve(ManifestParser.FILE_NAME), LinkOption.NOFOLLOW_LINKS)) {
             return Optional.empty();
         }
-        for (Path a = start.getParent(); a != null; a = a.getParent()) {
-            if (!Files.isRegularFile(a.resolve(ManifestParser.FILE_NAME))) {
+        Path repository = null;
+        for (Path a = start; a != null; a = a.getParent()) {
+            if (Files.exists(a.resolve(".git"), LinkOption.NOFOLLOW_LINKS)) {
+                repository = a;
+                break;
+            }
+        }
+        if (repository == null || repository.equals(start)) {
+            return Optional.empty();
+        }
+        for (Path a = start.getParent(); a != null && a.startsWith(repository); a = a.getParent()) {
+            if (!Files.isRegularFile(a.resolve(ManifestParser.FILE_NAME), LinkOption.NOFOLLOW_LINKS)) {
                 continue;
+            }
+            if (!ownTrusted(a) || !ownTrusted(a.resolve(ManifestParser.FILE_NAME))) {
+                return Optional.empty();
             }
             Optional<br.com.febasi.ingot.manifest.WorkspaceInfo> ws;
             try {
@@ -189,6 +208,23 @@ public final class Workspace {
     }
 
     /**
+     * Whether {@code p} belongs to the user running Ingot and is not writable by everyone, where
+     * the file system says (POSIX); elsewhere, true.
+     */
+    private static boolean ownTrusted(Path p) {
+        try {
+            java.nio.file.attribute.PosixFileAttributes a = Files.readAttributes(p,
+                    java.nio.file.attribute.PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return a.owner().getName().equals(System.getProperty("user.name"))
+                    && !a.permissions().contains(java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE);
+        } catch (UnsupportedOperationException e) {
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
      * The members of the workspace whose root manifest is {@code root}, read from {@code dir};
      * empty without a {@code [workspace]} table. For tools that hold the root manifest
      * themselves, such as an editor buffer.
@@ -198,7 +234,13 @@ public final class Workspace {
         root.workspaceInfo().ifPresent(w -> {
             for (String subdir : w.members()) {
                 Path memberDir = dir.resolve(subdir).normalize();
-                if (!Files.isDirectory(memberDir)) {
+                try {
+                    // A member is a directory of the checkout, never a link out of it (ING-45).
+                    SafeTree.requireNoLinks(dir, subdir, "the workspace in " + dir);
+                } catch (IOException e) {
+                    throw new IngotException("cannot read workspace member " + subdir + " of " + dir + ": " + e.getMessage(), e);
+                }
+                if (!Files.isDirectory(memberDir, LinkOption.NOFOLLOW_LINKS)) {
                     throw new IngotException("workspace member " + subdir + " is not a directory of " + dir);
                 }
                 Manifest m = ManifestParser.read(memberDir);

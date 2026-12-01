@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.source.git;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.SafeTree;
 import br.com.febasi.ingot.Volumes;
 import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.hash.ContentHash;
@@ -305,11 +306,21 @@ public final class GitSource implements PackageSource {
         }
         Path dir = treeDirectory(ref, label, commit);
         byte[] manifest = files.get(ManifestParser.FILE_NAME);
+        String what = "the cached sources of " + ref.path() + " at commit " + abbreviate(commit);
+        SafeTree.checkFolding(files.keySet(), what);
         if (Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
             String onDisk = ContentHash.ofDirectory(dir);
             if (!onDisk.equals(hash)) {
                 throw new IngotException("the cached sources in " + dir + " do not match commit " + abbreviate(commit)
                         + " of " + ref.path() + ". Delete that directory and run the command again.");
+            }
+            // The hash cannot tell a link from a file holding its target, so a cache entry, which
+            // holds regular files only, never stands for a tree with a link (ING-45).
+            Optional<Path> link = TreeRecords.firstLink(dir);
+            if (link.isPresent()) {
+                throw new IngotException("the cached sources in " + dir + " hold the symbolic link " + dir.relativize(link.get())
+                        + ", and a cache entry carries regular files only, so it cannot stand for that tree. Run `ingot fetch`"
+                        + " to check it from git, or delete the directory.");
             }
         } else {
             Path tmp = null;
@@ -317,11 +328,7 @@ public final class GitSource implements PackageSource {
                 Files.createDirectories(dir.getParent());
                 tmp = Files.createTempDirectory(dir.getParent(), ".tmp-");
                 for (Map.Entry<String, byte[]> f : files.entrySet()) {
-                    Path target = tmp.resolve(f.getKey()).normalize();
-                    if (!target.startsWith(tmp) || target.equals(tmp) || f.getKey().indexOf('\\') >= 0) {
-                        throw new IngotException("the cached sources of " + ref.path() + " name the unsafe path " + f.getKey());
-                    }
-                    Files.createDirectories(target.getParent());
+                    Path target = SafeTree.prepare(tmp, f.getKey(), true, what);
                     store.place(f.getValue(), digests.get(f.getKey()), target, false);
                 }
                 try {
@@ -600,6 +607,7 @@ public final class GitSource implements PackageSource {
             digests.put(header[0], ContentHash.fileDigest(content));
             i = nl + 1 + size + 1;
         }
+        SafeTree.checkFolding(blobs.stream().map(Blob::path).toList(), ref.path() + " at commit " + abbreviate(commit));
         for (Blob b : blobs) {
             if (b.mode().equals(LINK)) {
                 String target = new String(contents.get(b.oid()), StandardCharsets.UTF_8);
@@ -699,15 +707,20 @@ public final class GitSource implements PackageSource {
         try {
             Files.createDirectories(dir.getParent());
             tmp = Files.createTempDirectory(dir.getParent(), ".tmp-");
+            String what = ref.path() + " at commit " + abbreviate(commit);
+            // Regular files first, links last, and never through a link: a name that a file system
+            // folds onto a link written earlier cannot carry a later write outside the tree.
             for (Blob b : tree.blobs()) {
-                Path target = tmp.resolve(b.path());
-                Files.createDirectories(target.getParent());
-                byte[] content = tree.contents().get(b.oid());
-                if (b.mode().equals(LINK)) {
-                    Files.createSymbolicLink(target, Path.of(new String(content, StandardCharsets.UTF_8)));
-                    continue;
+                if (!b.mode().equals(LINK)) {
+                    Path target = SafeTree.prepare(tmp, b.path(), true, what);
+                    store.place(tree.contents().get(b.oid()), tree.digests().get(b.oid()), target, b.mode().equals("100755"));
                 }
-                store.place(content, tree.digests().get(b.oid()), target, b.mode().equals("100755"));
+            }
+            for (Blob b : tree.blobs()) {
+                if (b.mode().equals(LINK)) {
+                    Path target = SafeTree.prepare(tmp, b.path(), true, what);
+                    Files.createSymbolicLink(target, Path.of(new String(tree.contents().get(b.oid()), StandardCharsets.UTF_8)));
+                }
             }
             // Before the tree is visible under its final name, so a refused tree is never used.
             checkLinks(ref, commit, tree, tmp);

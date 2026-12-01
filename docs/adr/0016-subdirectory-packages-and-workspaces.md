@@ -220,6 +220,22 @@ a build would read a file of the consumer's machine that no hash covers.
    checked once more on its first use after the upgrade. This is a behavior change for root
    packages, stated in the release notes ([security.md](../security.md#symbolic-links)).
 
+5. Security review of this amendment (2026-11-30). Trees were written in git order with
+   directories created through links, a pattern that predates it (0.5.0, 0.6.0). On a file
+   system that folds case or Unicode normalization, a package carrying `A -> .` and a directory
+   `a/` could fold that directory onto the link and write files outside `INGOT_HOME/src` before
+   any check ran. Trees are now written with no name followed: two paths that fold into one are
+   refused on every machine before anything is written, every directory on the way is created
+   one name at a time and must be a real directory, regular files come first and links last,
+   and the check of rule 2 still runs on the written tree. Trees imported from a cache directory
+   are written the same way; a cache entry never stands for a tree on disk that holds a link,
+   and an imported record is not trusted for such a tree. This is a security fix, stated as such
+   in the release notes.
+6. Workspace discovery (item 2) stops at the member's git repository root and finds nothing
+   outside a repository, and ignores a root owned by another user or writable by everyone, so a
+   planted manifest above a checkout cannot claim it. Members that are links are refused, and
+   `ingot ide sync` never writes, lists or deletes through a link.
+
 ### 5. No virtual workspace root (declined)
 
 A root without `[package]` would make `root` in `ingot.model/1` optional, which every

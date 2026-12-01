@@ -1,0 +1,85 @@
+package br.com.febasi.ingot;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** ING-45: writes below a tree never follow a link, whoever planted it, on every file system. */
+class SafeTreeTest {
+    @TempDir
+    Path tmp;
+
+    private Path root;
+    private Path outside;
+
+    @BeforeEach
+    void dirs() throws Exception {
+        root = Files.createDirectories(tmp.resolve("tree"));
+        outside = Files.createDirectories(tmp.resolve("outside"));
+    }
+
+    private List<String> outsideFiles() throws Exception {
+        try (Stream<Path> s = Files.walk(outside)) {
+            return s.filter(p -> !p.equals(outside)).map(p -> outside.relativize(p).toString()).sorted().toList();
+        }
+    }
+
+    @Test
+    void aPlantedLinkOnTheWayIsRefusedAndNothingIsCreatedThroughIt() throws Exception {
+        Files.createSymbolicLink(root.resolve("a"), outside);
+        IngotException e = assertThrows(IngotException.class, () -> SafeTree.prepare(root, "a/b/c.txt", true, "the tree"));
+        assertTrue(e.getMessage().contains("a is a symbolic link"), e.getMessage());
+        assertEquals(List.of(), outsideFiles(), "no directory was created through the link");
+    }
+
+    @Test
+    void aLinkAsTheTargetIsRefusedEvenWhenOverwritingIsAllowed() throws Exception {
+        Files.createSymbolicLink(root.resolve("c.txt"), outside.resolve("victim"));
+        assertThrows(IngotException.class, () -> SafeTree.prepare(root, "c.txt", false, "the tree"));
+        assertThrows(IngotException.class, () -> SafeTree.prepare(root, "c.txt", true, "the tree"));
+    }
+
+    @Test
+    void directoriesAreCreatedOneByOneAndAnExistingFileIsRefusedWhenFresh() throws Exception {
+        Path target = SafeTree.prepare(root, "a/b/c.txt", true, "the tree");
+        assertEquals(root.resolve("a/b/c.txt"), target);
+        assertTrue(Files.isDirectory(root.resolve("a/b")));
+        Files.writeString(target, "x");
+        assertThrows(IngotException.class, () -> SafeTree.prepare(root, "a/b/c.txt", true, "the tree"));
+        assertEquals(target, SafeTree.prepare(root, "a/b/c.txt", false, "the tree"), "an IDE file may be rewritten");
+    }
+
+    @Test
+    void unsafePathsAreRefused() {
+        for (String p : List.of("../x", "a/../../x", "/etc/x", "a//b", "a\\b", "./a")) {
+            assertThrows(IngotException.class, () -> SafeTree.prepare(root, p, true, "the tree"), p);
+        }
+    }
+
+    @Test
+    void requireNoLinksRefusesALinkOnTheWayOrAtTheEnd() throws Exception {
+        Files.createDirectories(root.resolve(".idea"));
+        Files.createSymbolicLink(root.resolve(".idea/ingot"), outside);
+        assertThrows(IngotException.class, () -> SafeTree.requireNoLinks(root, ".idea/ingot", "the project"));
+        assertThrows(IngotException.class, () -> SafeTree.requireNoLinks(root, ".idea/ingot/x.iml", "the project"));
+        SafeTree.requireNoLinks(root, ".idea/missing/x.iml", "the project");
+    }
+
+    @Test
+    void foldingComparesCaseNormalizationAndIgnorableCharacters() {
+        assertEquals(SafeTree.fold("Readme"), SafeTree.fold("README"));
+        assertEquals(SafeTree.fold("café"), SafeTree.fold("café"));
+        assertEquals(SafeTree.fold("a‌b"), SafeTree.fold("ab"));
+        assertThrows(IngotException.class, () -> SafeTree.checkFolding(List.of("src/A.java", "src/a.java"), "the tree"));
+        assertThrows(IngotException.class, () -> SafeTree.checkFolding(List.of("Lib", "lib/x"), "the tree"));
+        SafeTree.checkFolding(List.of("src/a/One.java", "src/a/Two.java", "src/b.java"), "the tree");
+    }
+}

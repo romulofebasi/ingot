@@ -145,7 +145,61 @@ class SymbolicLinksTest {
         String commit = lib.git("commit-tree", tree, "-p", "HEAD", "-m", "aliased").strip();
         lib.git("tag", "v1.1.0", commit);
         IngotException e = refused("1.1.0");
-        assertTrue(e.getMessage().contains("the symbolic link a/b/c/up -> ../../.."), e.getMessage());
+        // Refused before anything is written: the names fold into one.
+        assertTrue(e.getMessage().contains("has the paths A and a"), e.getMessage());
+    }
+
+    /** Adds {@code path} to the fixture's index as a blob with {@code mode}, without a file on disk. */
+    private void index(String mode, String path, String content) throws Exception {
+        lib.git("-c", "core.ignorecase=false", "-c", "core.precomposeunicode=false", "update-index", "--add", "--cacheinfo",
+                mode + "," + blob(content) + "," + path);
+    }
+
+    private void commitIndex(String tag) {
+        String tree = lib.git("write-tree").strip();
+        lib.git("tag", tag, lib.git("commit-tree", tree, "-p", "HEAD", "-m", tag).strip());
+    }
+
+    /** Every file named {@code name} under the temporary directory, outside the fixture repositories. */
+    private List<Path> found(String name) throws Exception {
+        try (java.util.stream.Stream<Path> walk = Files.walk(tmp)) {
+            return walk.filter(p -> p.getFileName().toString().equals(name)).toList();
+        }
+    }
+
+    @Test
+    void pathsThatFoldIntoOneAreRefusedOnEveryFileSystemBeforeAnythingIsWritten() throws Exception {
+        index("120000", "A", ".");
+        index("100644", "a/PWNED.txt", "x\n");
+        commitIndex("v1.1.0");
+        IngotException e = refused("1.1.0");
+        assertTrue(e.getMessage().contains("has the paths A and a, which name the same file"), e.getMessage());
+        assertEquals(List.of(), found("PWNED.txt"), "nothing of the tree was written");
+    }
+
+    @Test
+    void namesThatDifferOnlyInUnicodeNormalizationAreRefused() throws Exception {
+        index("100644", "café/One.txt", "1\n");
+        index("100644", "café/Two.txt", "2\n");
+        commitIndex("v1.1.0");
+        IngotException e = refused("1.1.0");
+        assertTrue(e.getMessage().contains("which name the same file"), e.getMessage());
+    }
+
+    @Test
+    void theCaseFoldingEscapeWritesNothingOutsideTheTree() throws Exception {
+        Files.createDirectories(tmp.resolve("Probe"));
+        assumeTrue(Files.exists(tmp.resolve("probe")), "only a case-insensitive volume folds A and a");
+        // The security review's experiment: UP passes the target rule (depth 5, climbs 5), but with
+        // A and a/B folded onto the root it is written three levels deep, so a file below it
+        // would land two levels above the tree.
+        index("120000", "A", ".");
+        index("120000", "a/B", ".");
+        index("120000", "a/b/c/d/e/UP", "../../../../..");
+        index("100644", "a/b/c/d/e/up/PWNED.txt", "pwned\n");
+        commitIndex("v1.1.0");
+        refused("1.1.0");
+        assertEquals(List.of(), found("PWNED.txt"), "no file was written anywhere");
     }
 
     /** The content hash of the checkout, as Ingot hashes the tree of its commit: every file but .git. */

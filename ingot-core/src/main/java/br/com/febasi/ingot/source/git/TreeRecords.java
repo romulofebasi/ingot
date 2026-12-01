@@ -92,6 +92,10 @@ final class TreeRecords {
             }
             values[i] = lines[i + 1].substring(prefix.length());
         }
+        if (imported && firstLink(tree).isPresent()) {
+            // A cache entry holds regular files only; a tree with a link was not written from one (ING-45).
+            return Optional.empty();
+        }
         Optional<String[]> now = identity(tree);
         if (now.isEmpty() || !values[0].equals(ref.path()) || !values[1].equals(commit) || !values[2].equals(hash)
                 || !values[3].equals(relative(tree)) || !values[4].equals(now.get()[0]) || !values[5].equals(now.get()[1])) {
@@ -103,6 +107,15 @@ final class TreeRecords {
             return Optional.of(new VerifiedTree(new Materialized(tree, hash), m));
         } catch (RuntimeException e) {
             return Optional.empty();
+        }
+    }
+
+    /** The first symbolic link below {@code tree}, without following any; empty when there is none or it cannot be read. */
+    static Optional<Path> firstLink(Path tree) {
+        try (Stream<Path> walk = Files.walk(tree)) {
+            return walk.filter(Files::isSymbolicLink).findFirst();
+        } catch (IOException | RuntimeException e) {
+            return Optional.of(tree);
         }
     }
 

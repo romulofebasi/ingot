@@ -512,6 +512,46 @@ class IdeSyncTest {
         assertEquals(0, select(xml(mono.resolve(".project")), "//link").size(), "the root requires nothing itself");
     }
 
+    // ---- Links committed by the repository (ING-45)
+
+    @Test
+    void aProjectFileCommittedAsALinkIsNotWrittenThrough() throws Exception {
+        Path victim = Files.writeString(tmp.resolve("victim.txt"), "keep me\n");
+        Files.createSymbolicLink(app.resolve(".project"), victim);
+        Run r = run(app, "ide", "sync", "--eclipse");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains(".project is a symbolic link"), r.err());
+        assertEquals("keep me\n", Files.readString(victim), "the file outside the checkout is untouched");
+    }
+
+    @Test
+    void anIdeaDirectoryCommittedAsALinkIsNotWrittenThrough() throws Exception {
+        Path elsewhere = Files.createDirectories(tmp.resolve("elsewhere"));
+        Files.createSymbolicLink(app.resolve(".idea"), elsewhere);
+        Run r = run(app, "ide", "sync", "--idea");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains(".idea is a symbolic link"), r.err());
+        try (Stream<Path> s = Files.list(elsewhere)) {
+            assertEquals(0, s.count(), "nothing was written through the link");
+        }
+    }
+
+    @Test
+    void aWorkspaceMemberThatIsALinkIsRefused() throws Exception {
+        Path mono = Files.createDirectories(tmp.resolve("linked"));
+        Path outside = Files.createDirectories(tmp.resolve("outside-member"));
+        Files.writeString(outside.resolve("ingot.toml"), GitFixture.packageManifest("lib"));
+        Files.createSymbolicLink(mono.resolve("lib"), outside);
+        Files.writeString(mono.resolve("ingot.toml"),
+                "[package]\nname = \"linked\"\n\n[workspace]\nrepository = \"example.com/acme/linked\"\nmembers = [\"lib\"]\n");
+        Run r = run(mono, "ide", "sync");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains("lib is a symbolic link"), r.err());
+        try (Stream<Path> s = Files.list(outside)) {
+            assertEquals(List.of("ingot.toml"), s.map(p -> p.getFileName().toString()).toList(), "no IDE file was written there");
+        }
+    }
+
     @Test
     void usageErrorsExitWithTwo() {
         assertEquals(2, run(app, "ide").code());
