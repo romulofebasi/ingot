@@ -9,11 +9,6 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-    ignore:
-      # gradle/actions v6 puts its caching component under Gradle's proprietary Terms of Use;
-      # upgrading accepts them for Febasi. Kept on v5 until the maintainer decides (ING-47).
-      - dependency-name: "gradle/actions*"
-        versions: [">=6"]
   - package-ecosystem: gradle
     directory: /
     schedule:
