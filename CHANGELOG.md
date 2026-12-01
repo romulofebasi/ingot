@@ -4,6 +4,29 @@ All notable changes to this project are documented here. Follows Conventional
 Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
 Versions before the baseline predate this changelog.
 
+## [0.7.0-rc.1] - 2026-12-01
+
+### Features
+- **ING-44** Document build customization across bridge and standalone modes (#106) ([`e0c50f9`](https://github.com/romulofebasi/ingot/commit/e0c50f9378c4c834926f422b5f5aa07388656451)) [#106](https://github.com/romulofebasi/ingot/issues/106)
+- **ING-43** Run annotation processors of packages by explicit opt-in (#90) ([`c210018`](https://github.com/romulofebasi/ingot/commit/c210018e22c830b6065baf32a6572b3fd3c3aa58)) [#90](https://github.com/romulofebasi/ingot/issues/90)
+- **ING-46** Publish to Maven Central and the Gradle Plugin Portal from release tags (#92) ([`506def1`](https://github.com/romulofebasi/ingot/commit/506def1ceeb2655f618f65d6a9241ded414a7662)) [#92](https://github.com/romulofebasi/ingot/issues/92)
+- **ING-16** Add the standalone build: ingot build, test, run and package (#89) ([`175c77d`](https://github.com/romulofebasi/ingot/commit/175c77dfffe416180201a82717551163aed92884)) [#89](https://github.com/romulofebasi/ingot/issues/89)
+- **ING-34** Resolve Maven artifacts for standalone mode (#73) ([`84ab59b`](https://github.com/romulofebasi/ingot/commit/84ab59b46fcef059d28bac4ab5d43f84d3397660)) [#73](https://github.com/romulofebasi/ingot/issues/73)
+- **ING-42** Add dependency kinds: compile-only, runtime-only and optional (#80) ([`e8bb279`](https://github.com/romulofebasi/ingot/commit/e8bb279077a2c9233c63136a846f00a92c21e7c6)) [#80](https://github.com/romulofebasi/ingot/issues/80)
+- **ING-21** Add packages in repository subdirectories and workspaces (#77) ([`9675cf4`](https://github.com/romulofebasi/ingot/commit/9675cf4b9cb54091dcd09ab25013477dd5ee3007)) [#77](https://github.com/romulofebasi/ingot/issues/77)
+- **ING-17** Ship the CLI as a native image with release archives and an installer (#71) ([`1b353a8`](https://github.com/romulofebasi/ingot/commit/1b353a841016de0b4e6394255fd6d0b3c80da64e)) [#71](https://github.com/romulofebasi/ingot/issues/71)
+
+### Bug Fixes
+- **ING-45** Refuse escaping links, write trees without following links, bound workspace discovery (#105) ([`3566918`](https://github.com/romulofebasi/ingot/commit/3566918688dc3f1574344618ac053649fce00b12)) [#105](https://github.com/romulofebasi/ingot/issues/105)
+
+### Documentation
+- **ING-35** Review the implementation language against the budgets at v0.7.0 (#102) ([`b4a903b`](https://github.com/romulofebasi/ingot/commit/b4a903bf1ea4fc8a8f893e415a701d1313c2341d)) [#102](https://github.com/romulofebasi/ingot/issues/102)
+- **ING-48** Add scoping ADRs and milestones for v0.8.0 to v1.2.0 (#101) ([`85d5edc`](https://github.com/romulofebasi/ingot/commit/85d5edcfe9cafb381f2eb9d8967ece2f69fcaf36)) [#101](https://github.com/romulofebasi/ingot/issues/101)
+- **ING-18** License Ingot under Apache 2.0 and prepare the public repository (#82) ([`1d9e5ca`](https://github.com/romulofebasi/ingot/commit/1d9e5ca84f9a555e1b58ca430b27417bd398fa72)) [#82](https://github.com/romulofebasi/ingot/issues/82)
+- **ING-44** Correct stale and broken statements in the README (#78) ([`7fb7a60`](https://github.com/romulofebasi/ingot/commit/7fb7a603a460c2bb4f587f044eb21c0f1449ebbb)) [#78](https://github.com/romulofebasi/ingot/issues/78)
+
+### Miscellaneous
+- **ING-47** Apply the safe dependency updates and test Maven 3.10 (#87) ([`0bb9f60`](https://github.com/romulofebasi/ingot/commit/0bb9f602ecfa747ced340a9aef197f44e61918ad)) [#87](https://github.com/romulofebasi/ingot/issues/87)
 ## [0.6.0] - 2026-11-30
 
 ### Features
