@@ -4,7 +4,7 @@ All notable changes to this project are documented here. Follows Conventional
 Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
 Versions before the baseline predate this changelog.
 
-## [0.7.0-rc.1] - 2026-12-01
+## [0.7.0] - 2026-12-01
 
 ### Features
 - **ING-44** Document build customization across bridge and standalone modes (#106) ([`e0c50f9`](https://github.com/romulofebasi/ingot/commit/e0c50f9378c4c834926f422b5f5aa07388656451)) [#106](https://github.com/romulofebasi/ingot/issues/106)
@@ -24,6 +24,9 @@ Versions before the baseline predate this changelog.
 - **ING-48** Add scoping ADRs and milestones for v0.8.0 to v1.2.0 (#101) ([`85d5edc`](https://github.com/romulofebasi/ingot/commit/85d5edcfe9cafb381f2eb9d8967ece2f69fcaf36)) [#101](https://github.com/romulofebasi/ingot/issues/101)
 - **ING-18** License Ingot under Apache 2.0 and prepare the public repository (#82) ([`1d9e5ca`](https://github.com/romulofebasi/ingot/commit/1d9e5ca84f9a555e1b58ca430b27417bd398fa72)) [#82](https://github.com/romulofebasi/ingot/issues/82)
 - **ING-44** Correct stale and broken statements in the README (#78) ([`7fb7a60`](https://github.com/romulofebasi/ingot/commit/7fb7a603a460c2bb4f587f044eb21c0f1449ebbb)) [#78](https://github.com/romulofebasi/ingot/issues/78)
+
+### Continuous Integration
+- **ING-46** Publish final tags only when INGOT_PUBLISH is true (#107) ([`722157b`](https://github.com/romulofebasi/ingot/commit/722157b4bf7b237bc81434a5b2ded2aeb4c8e213)) [#107](https://github.com/romulofebasi/ingot/issues/107)
 
 ### Miscellaneous
 - **ING-47** Apply the safe dependency updates and test Maven 3.10 (#87) ([`0bb9f60`](https://github.com/romulofebasi/ingot/commit/0bb9f602ecfa747ced340a9aef197f44e61918ad)) [#87](https://github.com/romulofebasi/ingot/issues/87)
