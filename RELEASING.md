@@ -170,6 +170,14 @@ steps 1 and 2, upload the bundle with `publishingType=USER_MANAGED` so Central v
 run `publishPlugins --validate-only`. A release candidate therefore proves the credentials
 and the bundle before the final tag.
 
+A final tag publishes only when the repository variable `INGOT_PUBLISH` is `true`
+(Settings, Secrets and variables, Actions, Variables). Without it, a final tag behaves like a
+pre-release in steps 3 and 4: Central validates the bundle and drops it, the Plugin Portal
+validates the plugin, and the release stays on GitHub. Publishing is irreversible and makes
+the sources public, so the variable is set on the day the repository goes public
+([going public](docs/maintainers/going-public.md)). A version released on GitHub before that
+day is published by re-running the tag's `publish` job once the variable is set.
+
 The first version of a new plugin waits for a one-time approval by the Plugin Portal
 maintainers, which can take a few days; later versions are available at once.
 

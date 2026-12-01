@@ -15,7 +15,9 @@ name: Release
 # publishes them: Maven Central first, the Gradle Plugin Portal second. It is the only job
 # that runs in the `release` environment and the only one that sees its secrets. A
 # pre-release tag (`-rc.N` and the like) only validates: Central checks the bundle and the
-# deployment is dropped, and the Plugin Portal runs `publishPlugins --validate-only`.
+# deployment is dropped, and the Plugin Portal runs `publishPlugins --validate-only`. A final
+# tag publishes only when the repository variable INGOT_PUBLISH is `true`; until then (while
+# the repository is private) it validates the same way, so a release stays on GitHub.
 
 on:
   push:
@@ -131,6 +133,8 @@ jobs:
     env:
       VERSION_TAG: ${{ github.ref_name }}
       PRERELEASE: ${{ contains(github.ref_name, '-') }}
+      # Publishing is irreversible and makes the sources public: only with INGOT_PUBLISH=true.
+      VALIDATE_ONLY: ${{ contains(github.ref_name, '-') || vars.INGOT_PUBLISH != 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -182,7 +186,7 @@ jobs:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
         run: |
-          if [ "$PRERELEASE" = true ]; then
+          if [ "$VALIDATE_ONLY" = true ]; then
             sh scripts/publish-central.sh build/staging/repository "$VERSION" --validate-only
           else
             sh scripts/publish-central.sh build/staging/repository "$VERSION"
@@ -197,7 +201,7 @@ jobs:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           marker="https://plugins.gradle.org/m2/br/com/febasi/ingot/br.com.febasi.ingot.gradle.plugin/$VERSION/br.com.febasi.ingot.gradle.plugin-$VERSION.pom"
-          if [ "$PRERELEASE" = true ]; then
+          if [ "$VALIDATE_ONLY" = true ]; then
             ./gradlew --no-configuration-cache :ingot-gradle-plugin:publishPlugins --validate-only
           elif curl -fsS -o /dev/null --head "$marker"; then
             echo "The plugin $VERSION is already on the Plugin Portal; nothing to publish"
@@ -210,6 +214,8 @@ jobs:
           {
             if [ "$PRERELEASE" = true ]; then
               echo "Pre-release $VERSION_TAG: Central validated the bundle and it was dropped; the Plugin Portal validated the plugin. Nothing was published."
+            elif [ "$VALIDATE_ONLY" = true ]; then
+              echo "$VERSION_TAG: INGOT_PUBLISH is not true, so Central validated the bundle and it was dropped, and the Plugin Portal validated the plugin. Nothing was published; the release is on GitHub only."
             else
               echo "Published $VERSION to Maven Central and the Gradle Plugin Portal."
               echo
