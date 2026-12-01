@@ -1,0 +1,6 @@
+{
+  "trigger": "push",
+  "ref": "v0.7.0",
+  "commit": "bacf0f6c47acd2e4e42fef2d73de3c54559bbc83",
+  "runUrl": "https://github.com/romulofebasi/ingot/actions/runs/46646414509"
+}
