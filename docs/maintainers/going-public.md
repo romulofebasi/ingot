@@ -66,7 +66,15 @@ need a person. Run them in order; each is safe to repeat.
    $ sh scripts/repo-settings.sh febasi-labs/ingot
    ```
 
-   Every line should say `ok`. Add the maintainers as required reviewers of the `release`
+   Every line should say `ok`. Then allow publishing to Maven Central and the Gradle Plugin
+   Portal, which release tags only validate until this is set (RELEASING.md):
+
+   ```console
+   $ gh variable set INGOT_PUBLISH --body true -R febasi-labs/ingot
+   ```
+
+   To publish a version that was released on GitHub before the repository went public,
+   re-run the `publish` job of its tag. Add the maintainers as required reviewers of the `release`
    environment (Settings, Environments), which a private repository on this plan cannot do,
    so a `v*` tag waits for approval before anything is published. In the web UI, create the
    Discussions categories **Q&A** (answerable) and **Ideas** (with upvotes), and pin a
