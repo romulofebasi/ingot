@@ -5,6 +5,7 @@ import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.parallel.Batch;
 import br.com.febasi.ingot.parallel.Parallel;
+import br.com.febasi.ingot.parallel.Prefetch;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
 import br.com.febasi.ingot.source.TaggedVersion;
@@ -207,12 +208,99 @@ public final class Resolver {
      * what the source keeps open (ING-56).
      */
     private Outcome resolve(Manifest root, Set<String> local, List<Edge> edges) {
-        try (PackageSource.Session _ = source.session()) {
-            return traverse(root, local, edges);
+        try (PackageSource.Session _ = source.session(); Ahead ahead = ahead(root, local)) {
+            return traverse(root, local, edges, ahead);
         }
     }
 
-    private Outcome traverse(Manifest root, Set<String> local, List<Edge> edges) {
+    /**
+     * The reads to start ahead of their level, or {@code null}: only without a lock (a cold
+     * cache, {@code --refresh}), where what a level reads never depends on what other packages
+     * read before it, and only with more than one job.
+     */
+    private Ahead ahead(Manifest root, Set<String> local) {
+        if (cache != null || parallel.jobs() == 1) {
+            return null;
+        }
+        Set<String> skip = new HashSet<>(local);
+        root.gitDependencies().stream().filter(d -> d.requirement() instanceof Requirement.Revision).forEach(d -> skip.add(d.path()));
+        root.gitDevDependencies().stream().filter(d -> d.requirement() instanceof Requirement.Revision)
+                .forEach(d -> skip.add(d.path()));
+        return new Ahead(skip);
+    }
+
+    /**
+     * Pipelined resolution (ING-56, docs/architecture.md): the tags of a package are listed as
+     * soon as some manifest requires it, and the manifest of a required version is read as soon
+     * as its tags are listed, without waiting for the rest of the level. The traversal still
+     * reads every result level by level, in the order a sequential run does, through
+     * {@link Prefetch}, so the build list, the warnings and the first error do not change.
+     *
+     * <p>Started reads follow every requirement the traversal would follow, except those it
+     * never reads: of a root revision pin, of a workspace member, by rev outside the root, and a
+     * package already seen from another URL or subdirectory. A read the traversal never reaches
+     * (it stopped at an error first) is cancelled when the resolution ends.
+     */
+    private final class Ahead implements AutoCloseable {
+        private final Prefetch prefetch = new Prefetch(parallel);
+        /** Batches only wait for reads, which hold the host permits themselves. */
+        private final Parallel batches = Parallel.jobs(Integer.MAX_VALUE);
+        private final Set<String> skip;
+        private final Map<String, PackageRef> seen = new java.util.concurrent.ConcurrentHashMap<>();
+
+        private record Tags(PackageRef ref) {}
+
+        private record Read(PackageRef ref, Version version, String commit) {}
+
+        Ahead(Set<String> skip) {
+            this.skip = Set.copyOf(skip);
+        }
+
+        /** Starts the reads that {@code deps} lead to. */
+        void follow(List<GitDependency> deps) {
+            for (GitDependency d : deps) {
+                if (d.requirement() instanceof Requirement.Minimum min && !skip.contains(d.path())) {
+                    PackageRef ref = d.ref();
+                    PackageRef first = seen.putIfAbsent(d.path(), ref);
+                    if (first == null || first.equals(ref)) {
+                        want(ref, min.version());
+                    }
+                }
+            }
+        }
+
+        private void want(PackageRef ref, Version version) {
+            prefetch.start(new Tags(ref), group(ref), ref.url(), () -> source.versions(ref), tags -> {
+                for (TaggedVersion tv : tags) {
+                    if (tv.version().equals(version)) {
+                        prefetch.start(new Read(ref, version, tv.commit()), null, ref.url(), () -> source.manifest(ref, tv.commit()),
+                                m -> follow(m.gitDependencies()));
+                    }
+                }
+            });
+        }
+
+        /** The tags of a repository are listed once for all its packages, so they share warnings. */
+        private static String group(PackageRef ref) {
+            return "tags " + ref.url();
+        }
+
+        List<TaggedVersion> versions(PackageRef ref) {
+            return prefetch.get(new Tags(ref), group(ref), ref.url(), () -> source.versions(ref));
+        }
+
+        Manifest manifest(PackageRef ref, TaggedVersion v) {
+            return prefetch.get(new Read(ref, v.version(), v.commit()), null, ref.url(), () -> source.manifest(ref, v.commit()));
+        }
+
+        @Override
+        public void close() {
+            prefetch.close();
+        }
+    }
+
+    private Outcome traverse(Manifest root, Set<String> local, List<Edge> edges, Ahead ahead) {
+        Parallel batches = ahead == null ? parallel : ahead.batches;
         Set<String> online = new HashSet<>();
         Map<String, PackageRef> urls = new HashMap<>();
         Map<String, ResolvedPackage> revisions = new TreeMap<>();
@@ -233,12 +321,18 @@ public final class Resolver {
                 pinned.add(d);
             }
         }
+        if (ahead != null && stop == null) {
+            ahead.follow(rootDeps);
+        }
         try (Batch<Pinned> batch = parallel.start(pinned, GitDependency::url, this::pin)) {
             for (int i = 0; i < batch.size(); i++) {
                 Pinned p = batch.get(i);
                 revisions.put(p.resolved().path(), p.resolved());
                 if (!p.settled()) {
                     online.add(p.resolved().ref().url());
+                }
+                if (ahead != null) {
+                    ahead.follow(p.resolved().manifest().gitDependencies());
                 }
             }
         }
@@ -260,7 +354,7 @@ public final class Resolver {
             first.add(new Expansion(chain, r.manifest().gitDependencies(), r.path(), true, () -> {}, r.path(),
                     ResolvedPackage.REVISION));
         }
-        List<Node> frontier = expand(first, List.of(), urls, revisions, online, local, edges);
+        List<Node> frontier = expand(first, List.of(), urls, revisions, online, local, edges, ahead);
 
         while (!frontier.isEmpty()) {
             List<Node> fresh = new ArrayList<>();
@@ -271,8 +365,10 @@ public final class Resolver {
             }
             List<Expansion> next = new ArrayList<>();
             List<Step> tail = List.of();
-            try (Batch<Manifest> batch = parallel.start(fresh, n -> urls.get(n.path()).url(),
-                    n -> (n.settled() ? cache : source).manifest(urls.get(n.path()), n.version().commit()))) {
+            try (Batch<Manifest> batch = batches.start(fresh, n -> urls.get(n.path()).url(),
+                    n -> n.settled() ? cache.manifest(urls.get(n.path()), n.version().commit())
+                            : ahead != null ? ahead.manifest(urls.get(n.path()), n.version())
+                            : source.manifest(urls.get(n.path()), n.version().commit()))) {
                 for (int i = 0; i < fresh.size(); i++) {
                     Node n = fresh.get(i);
                     String key = key(n);
@@ -295,7 +391,7 @@ public final class Resolver {
                             n.path(), n.version().version().toString()));
                 }
             }
-            frontier = expand(next, tail, urls, revisions, online, local, edges);
+            frontier = expand(next, tail, urls, revisions, online, local, edges, ahead);
         }
 
         for (Map.Entry<String, Map<Long, Node>> e : majors.entrySet()) {
@@ -402,7 +498,7 @@ public final class Resolver {
      * later manifest).
      */
     private List<Node> expand(List<Expansion> sources, List<Step> tail, Map<String, PackageRef> urls,
-            Map<String, ResolvedPackage> revisions, Set<String> online, Set<String> local, List<Edge> edges) {
+            Map<String, ResolvedPackage> revisions, Set<String> online, Set<String> local, List<Edge> edges, Ahead ahead) {
         List<Step> steps = new ArrayList<>();
         Map<String, PackageRef> listed = new LinkedHashMap<>();
         Map<String, List<Version>> wanted = new HashMap<>();
@@ -449,8 +545,9 @@ public final class Resolver {
             tryCache.put(ref.path(), !online.contains(ref.url()) && lockAllows(ref, wanted.get(ref.path())));
         }
         List<Node> next = new ArrayList<>();
-        try (Batch<Listing> batch = parallel.start(refs, PackageRef::url,
-                ref -> list(ref, wanted.get(ref.path()), tryCache.get(ref.path())))) {
+        try (Batch<Listing> batch = (ahead == null ? parallel : ahead.batches).start(refs, PackageRef::url,
+                ref -> ahead != null ? new Listing(ahead.versions(ref), false)
+                        : list(ref, wanted.get(ref.path()), tryCache.get(ref.path())))) {
             for (Step s : steps) {
                 switch (s) {
                     case Report r -> r.notices().run();

@@ -181,6 +181,21 @@ resolution, trees are materialized and hashed in parallel, and `fetch`, the lock
 and `--verify` do the same per locked package. A cold resolution costs one git connection
 per repository ([minimal fetch](#minimal-fetch)).
 
+Without a lock (a cold cache, or `--refresh`) and with more than one job, the reads are
+pipelined (ING-56): the tags of a package are listed as soon as some manifest requires it,
+and the manifest of a required version is read as soon as its tags are listed, without
+waiting for the rest of its level. A fetch that finishes early therefore lets the next
+level's fetches start while slower fetches of its own level are still running, instead of
+leaving jobs idle at the end of every level. The traversal itself is unchanged: it still
+takes each result level by level, in sequential order, and only waits less, because the
+result is usually ready (`Prefetch` in the core). The reads started ahead follow the same
+requirements the traversal follows, except those it never reads (a package pinned by a root
+`rev`, a workspace member, a `rev` outside the root, a package already seen from another
+source); a read the traversal never reaches, because it stopped at an error first, is
+cancelled when resolution ends. With a lock, which repositories are read from their hosts
+depends on what earlier levels read ([settled packages](lockfile.md#settled-packages)), so
+that resolution is not pipelined; it is mostly local work.
+
 Given an existing lock, a repository whose package the lock still settles is listed from
 its mirror instead of its host, and its manifests and tree are read from the mirror
 ([settled packages](lockfile.md#settled-packages), ING-40). The decision is made per
@@ -194,20 +209,24 @@ and a semaphore per host that admits at most `INGOT_JOBS` items at once (default
 running item holds one git process and, over SSH or HTTPS, one connection to its host, so
 the bound protects the host rather than the local CPU. 8 stays below the 10 unauthenticated
 connections at which a default OpenSSH server (`MaxStartups 10:30:100`) starts dropping new
-ones, and below the 32 connections `git daemon` allows by default. The
-[reader](#reading-mirrors) of each mirror stays open between reads and only works for an
-item that holds a permit. `INGOT_JOBS=1` runs everything sequentially.
+ones, and below the 32 connections `git daemon` allows by default; the measurements behind
+keeping it are in [benchmarks.md](benchmarks.md#per-host-jobs). Reads started ahead of their
+level take the same permits. The [reader](#reading-mirrors) of each mirror stays open
+between reads and only works for an item that holds a permit. `INGOT_JOBS=1` runs
+everything sequentially, without pipelining.
 
 Nothing observable depends on the scheduling:
 
 - Work for one URL runs in order on one thread, so a `PackageSource` never sees two calls
   for the same repository at once, and the first caller of a URL lists its tags and does
-  any fetch.
+  any fetch. Reads started ahead keep the first part: works of one URL never overlap.
 - Results are consumed in the order a sequential traversal produces them. The build list,
   the requirement paths in a conflict, `ingot.lock` and `ingot.model/1` are the same at any
   `INGOT_JOBS`.
 - Warnings raised inside a parallel item are held and printed when the traversal reaches
-  that item, so they appear in sequential order.
+  that item, so they appear in sequential order. A read started ahead holds its warnings
+  until the traversal takes its result; the listing a repository's packages share reports
+  its warnings with whichever of them the traversal takes first.
 - The error reported is the one a sequential run meets first, even when a later item
   failed earlier in time. Once it is known, the items still running are interrupted (their
   git processes and helpers are killed) and the command waits for them to end before it
