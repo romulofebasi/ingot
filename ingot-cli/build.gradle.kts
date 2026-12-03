@@ -24,7 +24,7 @@ dependencies {
     testImplementation(project(":ingot-build"))
     testImplementation(testFixtures(project(":ingot-core")))
     // Test only: validates `ingot outdated --format json` against schemas/ingot.outdated-1.schema.json.
-    testImplementation("com.networknt:json-schema-validator:1.5.6")
+    testImplementation("com.networknt:json-schema-validator:3.0.9")
     // Test only: SbomCommandTest pins Maven artifacts and processors from the in-process repository (ING-49).
     testImplementation(project(":ingot-maven-resolver"))
     testImplementation(testFixtures(project(":ingot-maven-resolver")))

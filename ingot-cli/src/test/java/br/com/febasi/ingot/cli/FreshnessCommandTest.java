@@ -5,10 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import br.com.febasi.ingot.testing.CountingGit;
 import br.com.febasi.ingot.testing.GitFixture;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.networknt.schema.JsonSchemaFactory;
-import com.networknt.schema.SpecVersion;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -21,10 +19,11 @@ import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** ING-41 through {@code Main}: {@code ingot outdated}, {@code ingot update} and the update hint. */
 class FreshnessCommandTest {
@@ -120,12 +119,12 @@ class FreshnessCommandTest {
         assertEquals("", r.err());
         JsonNode doc = new ObjectMapper().readTree(r.out());
         Path schema = Path.of(System.getProperty("ingot.schemas"), "ingot.outdated-1.schema.json");
-        assertEquals(Set.of(), JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(Files.readString(schema)).validate(doc));
-        assertEquals("ingot.outdated/1", doc.get("schema").asText());
-        assertEquals(now.toString(), doc.get("checked").asText());
+        assertEquals(List.of(), SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12).getSchema(Files.readString(schema)).validate(doc));
+        assertEquals("ingot.outdated/1", doc.get("schema").asString());
+        assertEquals(now.toString(), doc.get("checked").asString());
         JsonNode m = doc.get("packages").get(1);
-        assertEquals(MONEY, m.get("path").asText());
-        assertEquals("1.5.0", m.get("compatible").get("version").asText());
+        assertEquals(MONEY, m.get("path").asString());
+        assertEquals("1.5.0", m.get("compatible").get("version").asString());
         assertTrue(m.get("latest").isNull());
         assertTrue(m.get("drift").isNull());
         assertEquals(1, doc.get("summary").get("updates").asInt());

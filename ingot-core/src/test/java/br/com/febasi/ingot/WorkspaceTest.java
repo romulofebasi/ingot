@@ -12,20 +12,19 @@ import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.GitFixture;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.networknt.schema.JsonSchema;
-import com.networknt.schema.JsonSchemaFactory;
-import com.networknt.schema.SpecVersion;
-import com.networknt.schema.ValidationMessage;
+import com.networknt.schema.Error;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** End to end over real git repositories: resolve, lock, verify, fetch and model. */
 class WorkspaceTest {
@@ -153,18 +152,18 @@ class WorkspaceTest {
         String json = Json.write(model);
 
         Path schemaFile = Path.of(System.getProperty("ingot.schemas"), "ingot.model-1.schema.json");
-        JsonSchema schema = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
+        Schema schema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
                 .getSchema(Files.readString(schemaFile));
         ObjectMapper mapper = new ObjectMapper();
         JsonNode node = mapper.readTree(json);
-        Set<ValidationMessage> errors = schema.validate(node);
-        assertEquals(Set.of(), errors, json);
+        List<Error> errors = schema.validate(node);
+        assertEquals(List.of(), errors, json);
 
         JsonNode money = node.get("packages").get(1);
-        assertEquals(MONEY, money.get("path").asText());
-        assertTrue(Files.isDirectory(Path.of(money.get("directory").asText())));
-        assertEquals("org.slf4j:slf4j-api", money.get("maven").get(0).get("coordinate").asText());
-        assertEquals("test", node.get("root").get("maven").get(0).get("scope").asText());
+        assertEquals(MONEY, money.get("path").asString());
+        assertTrue(Files.isDirectory(Path.of(money.get("directory").asString())));
+        assertEquals("org.slf4j:slf4j-api", money.get("maven").get(0).get("coordinate").asString());
+        assertEquals("test", node.get("root").get("maven").get(0).get("scope").asString());
     }
 
     @Test

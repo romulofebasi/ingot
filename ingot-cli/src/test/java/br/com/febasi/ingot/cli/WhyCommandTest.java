@@ -5,10 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import br.com.febasi.ingot.testing.CountingGit;
 import br.com.febasi.ingot.testing.GitFixture;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.networknt.schema.JsonSchemaFactory;
-import com.networknt.schema.SpecVersion;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -17,10 +15,11 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** ING-48 through {@code Main}: {@code ingot why}, {@code ingot why-not} and the pointer from {@code ingot outdated}. */
 class WhyCommandTest {
@@ -82,7 +81,7 @@ class WhyCommandTest {
     private static JsonNode valid(String json, String schemaFile) throws Exception {
         JsonNode doc = new ObjectMapper().readTree(json);
         Path schema = Path.of(System.getProperty("ingot.schemas"), schemaFile);
-        assertEquals(Set.of(), JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(Files.readString(schema)).validate(doc));
+        assertEquals(List.of(), SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12).getSchema(Files.readString(schema)).validate(doc));
         return doc;
     }
 
@@ -96,13 +95,13 @@ class WhyCommandTest {
         Run json = run("why", DECIMAL, "--json");
         assertEquals(0, json.code(), json.err());
         JsonNode doc = valid(json.out(), "ingot.why-1.schema.json");
-        assertEquals("selected", doc.get("status").asText());
-        assertEquals("0.9.1", doc.get("version").asText());
-        assertEquals(MONEY, doc.get("decisive").get("package").asText());
+        assertEquals("selected", doc.get("status").asString());
+        assertEquals("0.9.1", doc.get("version").asString());
+        assertEquals(MONEY, doc.get("decisive").get("package").asString());
         assertEquals(2, doc.get("chain").size());
-        assertEquals("root", doc.get("chain").get(0).get("by").asText());
+        assertEquals("root", doc.get("chain").get(0).get("by").asString());
         assertEquals(5, doc.get("chain").get(0).get("line").asInt());
-        assertEquals("0.9.0", doc.get("others").get(0).get("requirement").asText());
+        assertEquals("0.9.0", doc.get("others").get(0).get("requirement").asString());
         assertEquals(6, doc.get("others").get(0).get("line").asInt());
         assertEquals(List.of(), git.networkCalls(), "why answers from the lock and the mirrors");
     }
@@ -113,21 +112,21 @@ class WhyCommandTest {
         Run major = run("why-not", DECIMAL, "1.0.0", "--json");
         assertEquals(0, major.code(), major.err());
         JsonNode doc = valid(major.out(), "ingot.why-not-1.schema.json");
-        assertEquals("major", doc.get("reason").asText());
-        assertEquals("absent", doc.get("tag").get("state").asText(), "the local listings predate the tag; only --refresh reads the host");
+        assertEquals("major", doc.get("reason").asString());
+        assertEquals("absent", doc.get("tag").get("state").asString(), "the local listings predate the tag; only --refresh reads the host");
         assertEquals(2, doc.get("blocking").size());
         assertEquals(List.of(), git.networkCalls());
 
         Run refreshed = run("why-not", DECIMAL, "1.0.0", "--json", "--refresh");
         assertEquals(0, refreshed.code(), refreshed.err());
         JsonNode host = valid(refreshed.out(), "ingot.why-not-1.schema.json");
-        assertEquals("present", host.get("tag").get("state").asText());
-        assertEquals("host", host.get("tag").get("source").asText());
+        assertEquals("present", host.get("tag").get("state").asString());
+        assertEquals("host", host.get("tag").get("source").asString());
 
         Run below = run("why-not", DECIMAL, "0.9.0");
         assertEquals(0, below.code(), below.err());
         assertTrue(below.out().contains(MONEY), below.out());
-        assertEquals("below", new ObjectMapper().readTree(run("why-not", DECIMAL, "0.9.0", "--json").out()).get("reason").asText());
+        assertEquals("below", new ObjectMapper().readTree(run("why-not", DECIMAL, "0.9.0", "--json").out()).get("reason").asString());
     }
 
     @Test
