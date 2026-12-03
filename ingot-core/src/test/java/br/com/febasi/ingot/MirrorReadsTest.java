@@ -2,9 +2,11 @@ package br.com.febasi.ingot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.parallel.Parallel;
+import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.CountingGit;
@@ -87,8 +89,12 @@ class MirrorReadsTest {
                 "no git process outlives the command");
     }
 
+    /**
+     * Per repository one fetch, which creates the mirror and reports its tags, and one reader;
+     * per home one {@code git init}, for the empty repository new mirrors are copied from.
+     */
     @Test
-    void aColdLockReadsEachMirrorThroughOneProcess() throws IOException {
+    void aColdLockStartsTwoProcessesPerRepository() throws IOException {
         Path app = graph();
         int repositories = repos.size();
         for (int jobs : new int[] {1, 4}) {
@@ -96,10 +102,24 @@ class MirrorReadsTest {
             Files.deleteIfExists(app.resolve(Lockfile.FILE_NAME));
             Workspace w = new Workspace(app, new GitSource(tmp.resolve("home-" + jobs), git.runner(), m -> {}), Parallel.jobs(jobs));
             w.lock(false, true);
-            assertEquals(Map.of("cat-file", repositories, "fetch", repositories, "for-each-ref", repositories, "init", repositories),
-                    counts(git), "jobs " + jobs + ", calls: " + git.calls());
+            assertEquals(Map.of("cat-file", repositories, "fetch", repositories, "init", 1), counts(git),
+                    "jobs " + jobs + ", calls: " + git.calls());
             assertNoGitLeft();
         }
+    }
+
+    @Test
+    void aHomeMakesItsEmptyRepositoryOnce() throws IOException {
+        Path app = graph();
+        Path home = tmp.resolve("home");
+        new Workspace(app, new GitSource(home, new GitRunner(), m -> {}), Parallel.jobs(4)).lock(false, true);
+        // A new package later: its mirror is copied from the empty repository the home already has.
+        release("late", "1.0.0");
+        Files.writeString(app.resolve("ingot.toml"), Files.readString(app.resolve("ingot.toml")) + requirement("late", "1.0.0") + "\n");
+        CountingGit git = CountingGit.create(tmp.resolve("bin"));
+        new Workspace(app, new GitSource(home, git.runner(), m -> {}), Parallel.jobs(4)).lock(false, true);
+        assertEquals(0, git.calls().stream().filter("init"::equals).count(), "calls: " + git.calls());
+        assertEquals(List.of("fetch"), git.networkCalls(url("late")));
     }
 
     @Test
@@ -113,6 +133,55 @@ class MirrorReadsTest {
         new Workspace(app, new GitSource(home, git.runner(), m -> {}), Parallel.jobs(4)).lock(false, true);
         assertEquals(Map.of("cat-file", repos.size(), "ls-remote", repos.size()), counts(git), "calls: " + git.calls());
         assertNoGitLeft();
+    }
+
+    /** A git older than 2.41, which has no {@code fetch --porcelain}: the mirror is listed instead. */
+    private GitRunner gitWithoutPorcelain(Path dir, Path log) throws IOException {
+        Files.createDirectories(dir);
+        Path script = dir.resolve("old-git");
+        Files.writeString(script, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '" + log + "'\nfor a in \"$@\"; do\n"
+                + "  if [ \"$a\" = --porcelain ]; then echo \"error: unknown option \\`porcelain'\" >&2; exit 129; fi\ndone\n"
+                + "exec git \"$@\"\n");
+        assertTrue(script.toFile().setExecutable(true));
+        return new GitRunner(script.toString());
+    }
+
+    @Test
+    void aGitWithoutPorcelainFetchGetsTheSameLock() throws IOException {
+        Path app = graph();
+        repos.get("leaf").annotatedTag("v1.2.0");
+        new Workspace(app, new GitSource(tmp.resolve("home"), new GitRunner(), m -> {}), Parallel.jobs(4)).lock(false, true);
+        String expected = Files.readString(app.resolve(Lockfile.FILE_NAME));
+        Files.delete(app.resolve(Lockfile.FILE_NAME));
+        Path log = tmp.resolve("old-git.log");
+        GitRunner old = gitWithoutPorcelain(tmp.resolve("old"), log);
+        new Workspace(app, new GitSource(tmp.resolve("old-home"), old, m -> {}), Parallel.jobs(1)).lock(false, true);
+        assertEquals(expected, Files.readString(app.resolve(Lockfile.FILE_NAME)));
+        List<String> calls = Files.readAllLines(log);
+        assertEquals(repos.size() + 1, calls.stream().filter("fetch"::equals).count(), "one refused, then one per mirror: " + calls);
+        assertEquals(repos.size(), calls.stream().filter("for-each-ref"::equals).count(), "calls: " + calls);
+    }
+
+    @Test
+    void tagsReadAtCreationArePeeledLikeTheHostListsThem() throws IOException {
+        GitFixture repo = GitFixture.create(tmp.resolve("tags"));
+        repo.manifest(GitFixture.packageManifest("tags"));
+        repo.commit("first");
+        repo.tag("v1.0.0").annotatedTag("v1.1.0");
+        repo.file("a.txt", "a\n");
+        repo.commit("second");
+        repo.annotatedTag("v1.2.0");
+        PackageRef ref = new PackageRef("example.com/acme/tags", repo.url());
+        Map<String, String> expected = new TreeMap<>();
+        for (String tag : List.of("v1.0.0", "v1.1.0", "v1.2.0")) {
+            expected.put(tag, repo.git("rev-parse", tag + "^{}").strip());
+        }
+        for (GitRunner git : List.of(new GitRunner(), gitWithoutPorcelain(tmp.resolve("old"), tmp.resolve("old.log")))) {
+            Path home = tmp.resolve("home-" + expected.size() + "-" + git.hashCode());
+            Map<String, String> listed = new TreeMap<>();
+            new GitSource(home, git, m -> {}).versions(ref).forEach(v -> listed.put(v.tag(), v.commit()));
+            assertEquals(expected, listed);
+        }
     }
 
     @Test

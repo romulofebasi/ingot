@@ -42,6 +42,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -99,6 +100,8 @@ public final class GitSource implements PackageSource {
     private final Store store;
     /** The long-lived {@code git cat-file --batch} readers of the mirrors, shared by every view. */
     private final MirrorReaders readers;
+    /** Whether the git in use reports what a fetch wrote ({@code --porcelain}, git 2.41); shared by every view. */
+    private final AtomicBoolean porcelain;
     /** Whether {@link #home} was checked for a volume that adds AppleDouble files (ING-38). */
     private volatile boolean homeChecked;
 
@@ -108,11 +111,12 @@ public final class GitSource implements PackageSource {
     }
 
     public GitSource(Path home, GitRunner git, Consumer<String> warnings, Store store) {
-        this(home, git, warnings, false, true, store, new MirrorReaders(git));
+        this(home, git, warnings, false, true, store, new MirrorReaders(git), new AtomicBoolean(true));
     }
 
     private GitSource(Path home, GitRunner git, Consumer<String> warnings, boolean offline, boolean trustRecords, Store store,
-            MirrorReaders readers) {
+            MirrorReaders readers, AtomicBoolean porcelain) {
+        this.porcelain = porcelain;
         this.home = home;
         this.git = git;
         this.warnings = warnings;
@@ -144,7 +148,7 @@ public final class GitSource implements PackageSource {
      * the mirror and on disk again, as {@code --verify} asks. Fresh records are still written.
      */
     public GitSource verifying() {
-        return trustRecords ? new GitSource(home, git, warnings, offline, false, store, readers) : this;
+        return trustRecords ? new GitSource(home, git, warnings, offline, false, store, readers, porcelain) : this;
     }
 
     @Override
@@ -268,7 +272,7 @@ public final class GitSource implements PackageSource {
 
     @Override
     public Optional<PackageSource> offline() {
-        return Optional.of(offline ? this : new GitSource(home, git, warnings, true, trustRecords, store, readers));
+        return Optional.of(offline ? this : new GitSource(home, git, warnings, true, trustRecords, store, readers, porcelain));
     }
 
     /**
@@ -993,11 +997,28 @@ public final class GitSource implements PackageSource {
                 // Another process created it while this one waited for the lock.
                 return Optional.empty();
             }
-            create(ref, mirror, action);
-            return Optional.of(mirrorTags(mirror));
+            Map<String, String> fetched = create(ref, mirror, action);
+            return Optional.of(fetched == null ? mirrorTags(mirror) : peel(mirror, fetched));
         } finally {
             lock.close();
         }
+    }
+
+    /**
+     * Tag name to commit from the objects the creating fetch reported, peeling annotated tags
+     * through the mirror's reader ({@code <object>^{}}), as {@code git ls-remote} peels them.
+     * An object that does not peel (a tag of a tree or a blob) is kept as fetched.
+     */
+    private Map<String, String> peel(Path mirror, Map<String, String> fetched) {
+        List<String> objects = fetched.values().stream().distinct().toList();
+        List<CatFile.GitObject> peeled = readers.read(mirror, r -> r.read(objects.stream().map(o -> o + "^{}").toList()));
+        Map<String, String> commits = new HashMap<>();
+        for (int i = 0; i < objects.size(); i++) {
+            commits.put(objects.get(i), peeled.get(i) == null ? objects.get(i) : peeled.get(i).oid());
+        }
+        Map<String, String> tags = new LinkedHashMap<>();
+        fetched.forEach((tag, object) -> tags.put(tag, commits.get(object)));
+        return tags;
     }
 
     /**
@@ -1064,10 +1085,17 @@ public final class GitSource implements PackageSource {
      * Builds the mirror in a temporary directory next to it and renames it into place, so the
      * mirror directory, once it exists, is complete. Called with the mirror lock held, so a
      * temporary directory left for this mirror by a process that died is removed first.
+     *
+     * <p>The new mirror is a copy of the home's {@linkplain #template() empty repository}, so
+     * creating it starts one git process, the fetch (ING-56). That fetch reports the tags it
+     * wrote ({@code --porcelain}, git 2.41), which are returned, unpeeled; {@code null} when the
+     * git in use cannot report them, and the caller lists the mirror instead. A new mirror holds
+     * one pack, so the fetch skips git's automatic maintenance, a process of its own.
      */
-    private void create(PackageRef ref, Path mirror, String action) {
+    private Map<String, String> create(PackageRef ref, Path mirror, String action) {
         Path parent = mirror.getParent();
         String prefix = mirror.getFileName() + ".tmp-";
+        Path template = template(ref, action);
         Path tmp;
         try {
             Files.createDirectories(parent);
@@ -1079,13 +1107,28 @@ public final class GitSource implements PackageSource {
             throw new IngotException("cannot create a mirror in " + parent + ": " + e.getMessage(), e);
         }
         try {
-            GitRunner.Result init = git.run(null, List.of("init", "--bare", "--quiet", tmp.toString()));
-            if (init.exitCode() != 0) {
-                throw failure(ref, action, init.stderr());
+            copyTree(template, tmp);
+            Map<String, String> fetched = null;
+            GitRunner.Result r = null;
+            if (porcelain.get()) {
+                List<String> fetch = new ArrayList<>(CREATE);
+                fetch.add("--porcelain");
+                fetch.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*"));
+                r = git.run(tmp, fetch);
+                if (r.exitCode() == 129 && r.stderr().contains("porcelain")) {
+                    // git before 2.41: list the mirror once it is created.
+                    porcelain.set(false);
+                    r = null;
+                } else if (r.exitCode() == 0) {
+                    fetched = parsePorcelain(r.out());
+                }
             }
-            List<String> fetch = new ArrayList<>(SNAPSHOT);
-            fetch.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*"));
-            GitRunner.Result r = git.run(tmp, fetch);
+            if (r == null) {
+                List<String> fetch = new ArrayList<>(CREATE);
+                fetch.add("--quiet");
+                fetch.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*"));
+                r = git.run(tmp, fetch);
+            }
             if (r.exitCode() != 0) {
                 // A shallow fetch that matches no ref fails without a message, so a repository
                 // without tags (pinned by rev) is told apart from an unreachable one by listing.
@@ -1096,6 +1139,7 @@ public final class GitSource implements PackageSource {
                 if (!parseLsRemote(list.out()).isEmpty()) {
                     throw failure(ref, action, r.stderr());
                 }
+                fetched = porcelain.get() ? Map.of() : null;
             }
             try {
                 Files.move(tmp, mirror, StandardCopyOption.ATOMIC_MOVE);
@@ -1103,6 +1147,7 @@ public final class GitSource implements PackageSource {
                 Files.move(tmp, mirror);
             }
             tmp = null;
+            return fetched;
         } catch (IOException e) {
             throw new IngotException("cannot create the mirror " + mirror + ": " + e.getMessage(), e);
         } finally {
@@ -1110,6 +1155,90 @@ public final class GitSource implements PackageSource {
                 deleteQuietly(tmp);
             }
         }
+    }
+
+    /** The fetch that creates a mirror: {@link #SNAPSHOT} without git's automatic maintenance. */
+    private static final List<String> CREATE = List.of("fetch", "--force", "--no-tags", "--no-write-fetch-head", "--depth=1",
+            "--no-auto-maintenance");
+
+    /**
+     * The tags a {@code git fetch --porcelain} wrote, by name, with the object each names:
+     * lines {@code <flag> <old id> <new id> <ref>}. A rejected update ({@code !}) wrote nothing.
+     */
+    static Map<String, String> parsePorcelain(String output) {
+        Map<String, String> tags = new LinkedHashMap<>();
+        for (String line : output.split("\n")) {
+            String[] f = line.split(" ", 4);
+            if (f.length == 4 && !f[0].equals("!") && !f[0].equals("-") && f[3].startsWith("refs/tags/")) {
+                tags.put(f[3].substring("refs/tags/".length()), f[2]);
+            }
+        }
+        return tags;
+    }
+
+    /** Where the empty repository new mirrors are copied from lives, relative to the home. */
+    static final String TEMPLATE = "git/template";
+
+    /**
+     * The empty bare repository new mirrors start from, made once per home with
+     * {@code git init --bare --template=}: what {@code git init} writes for this file system
+     * ({@code HEAD}, {@code config} with the values git found for it, {@code objects},
+     * {@code refs}), without the sample hooks and other template files. Built in a temporary
+     * directory and renamed into place under its own {@link MirrorLock}, like a mirror.
+     */
+    private Path template(PackageRef ref, String action) {
+        Path template = home.resolve(TEMPLATE);
+        if (Files.isRegularFile(template.resolve("HEAD"), LinkOption.NOFOLLOW_LINKS)) {
+            return template;
+        }
+        MirrorLock lock = MirrorLock.acquire(template);
+        Path tmp = null;
+        try {
+            if (Files.isRegularFile(template.resolve("HEAD"), LinkOption.NOFOLLOW_LINKS)) {
+                return template;
+            }
+            // Only ever renamed into place complete; anything else there is damage.
+            deleteQuietly(template);
+            Files.createDirectories(template.getParent());
+            tmp = Files.createTempDirectory(template.getParent(), "template.tmp-");
+            GitRunner.Result init = git.run(null, List.of("init", "--bare", "--quiet", "--template=", tmp.toString()));
+            if (init.exitCode() != 0) {
+                throw failure(ref, action, init.stderr());
+            }
+            try {
+                Files.move(tmp, template, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, template);
+            }
+            tmp = null;
+            return template;
+        } catch (IOException e) {
+            throw new IngotException("cannot create the empty repository " + template + ": " + e.getMessage(), e);
+        } finally {
+            if (tmp != null) {
+                deleteQuietly(tmp);
+            }
+            lock.close();
+        }
+    }
+
+    /** Copies the directories and regular files under {@code from} into the existing directory {@code to}. */
+    private static void copyTree(Path from, Path to) throws IOException {
+        Files.walkFileTree(from, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
+                Files.createDirectories(to.resolve(from.relativize(dir).toString()));
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                if (attrs.isRegularFile()) {
+                    Files.copy(file, to.resolve(from.relativize(file).toString()), LinkOption.NOFOLLOW_LINKS);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     /** A warning, held in order when called from a {@link Parallel} batch. */

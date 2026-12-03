@@ -297,7 +297,7 @@ class ParallelResolutionTest {
         Run reference = run(app, home, new GitRunner(), 4, false);
         List<String> locks;
         try (Stream<Path> files = Files.list(home.resolve("git"))) {
-            locks = files.filter(f -> f.getFileName().toString().endsWith(".lock")).map(Path::toString).sorted().toList();
+            locks = files.filter(f -> f.getFileName().toString().endsWith(".git.lock")).map(Path::toString).sorted().toList();
         }
         assertEquals(repos.size(), locks.size(), "one lock file per mirror");
         // Without their mirrors, fetch --refresh must create every one of them under its lock.
