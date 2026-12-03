@@ -200,6 +200,7 @@ public final class MavenRepositoryFixture implements AutoCloseable {
         private final StringBuilder properties = new StringBuilder();
         private final StringBuilder managed = new StringBuilder();
         private final StringBuilder dependencies = new StringBuilder();
+        private final StringBuilder licenses = new StringBuilder();
         private byte[] jar;
 
         private Pom(String group, String artifact, String version) {
@@ -221,6 +222,16 @@ public final class MavenRepositoryFixture implements AutoCloseable {
 
         public Pom property(String name, String value) {
             properties.append("    <").append(name).append('>').append(value).append("</").append(name).append(">\n");
+            return this;
+        }
+
+        /** A {@code <license>}; {@code url} may be {@code null}. Several are a choice, as Maven reads them. */
+        public Pom license(String name, String url) {
+            licenses.append("    <license>\n      <name>").append(name).append("</name>\n");
+            if (url != null) {
+                licenses.append("      <url>").append(url).append("</url>\n");
+            }
+            licenses.append("    </license>\n");
             return this;
         }
 
@@ -286,6 +297,9 @@ public final class MavenRepositoryFixture implements AutoCloseable {
             xml.append(parent);
             xml.append("  <groupId>").append(group).append("</groupId>\n  <artifactId>").append(artifact).append("</artifactId>\n");
             xml.append("  <version>").append(version).append("</version>\n  <packaging>").append(packaging).append("</packaging>\n");
+            if (!licenses.isEmpty()) {
+                xml.append("  <licenses>\n").append(licenses).append("  </licenses>\n");
+            }
             if (!properties.isEmpty()) {
                 xml.append("  <properties>\n").append(properties).append("  </properties>\n");
             }

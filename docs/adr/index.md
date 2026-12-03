@@ -35,7 +35,7 @@
 | [ADR-0020](./0020-annotation-processors.md) | Annotation processors: declared by packages, allowed by the consumer, pinned in the lock | Accepted | 2026-11-30 |
 | [ADR-0021](./0021-verified-semantic-versioning.md) | Verified semantic versioning at release | Proposed | 2026-11-30 |
 | [ADR-0022](./0022-signed-tags-and-trust-policy.md) | Signed tags, a trust policy and verified binaries | Proposed | 2026-11-30 |
-| [ADR-0023](./0023-sbom-and-license-policy.md) | SBOM and license policy from the lock | Proposed | 2026-11-30 |
+| [ADR-0023](./0023-sbom-and-license-policy.md) | SBOM and license policy from the lock | Accepted | 2026-11-30 |
 | [ADR-0024](./0024-dependency-context-for-agents.md) | Dependency context for agents through MCP | Proposed | 2026-11-30 |
 | [ADR-0025](./0025-local-patches.md) | Local patches of dependencies | Proposed | 2026-11-30 |
 | [ADR-0026](./0026-organization-dependency-index.md) | An organization dependency index, shown in Eved | Proposed | 2026-11-30 |

@@ -233,6 +233,8 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 | `ingot model` | Emit `ingot.model/1` JSON for bridges and tools |
 | `ingot outdated` | Compare every locked package with its host: newer compatible and major releases, and moved or deleted tags. Read-only; `--format json` for tools ([freshness](docs/freshness.md)) |
 | `ingot update <path> [<version>]` | Raise one direct dependency (default: its newest compatible release) and write `ingot.lock` |
+| `ingot sbom` | Print a CycloneDX 1.6 (default) or SPDX 2.3 SBOM of `ingot.lock`; `--format spdx`, `--output <file>` ([SBOM and licenses](docs/sbom.md)) |
+| `ingot licenses` | List the license of every locked package, unknown ones flagged; `--policy <file>` fails CI on a violation, `--json` for tools |
 | `ingot build` | Compile the package and workspace members with javac into `build/libs`, against the locked git packages and Maven artifacts; skipped when nothing changed ([standalone mode](docs/standalone.md)) |
 | `ingot test` | Build, then run the tests with the JUnit Platform console launcher; `--tests <pattern>`, `--tag <expr>` |
 | `ingot run [-- <args>]` | Build, then run `[package] main` with the runtime class path |
@@ -303,6 +305,7 @@ The brand rules are in [docs/brand.md](docs/brand.md).
 - [The store](docs/store.md): the content-addressed store, link modes and `ingot store prune`
 - [Cache directories](docs/cache.md): `ingot store export` and `import` for CI and team caches, with a GitHub Actions example
 - [Freshness](docs/freshness.md): `ingot outdated`, `ingot update` and update hints
+- [SBOM and licenses](docs/sbom.md): `ingot sbom` (CycloneDX, SPDX), `ingot licenses` and license policies
 - [CI recipes](docs/ci.md): locked builds, the moved-tag watch and update pull requests
 - [Gradle settings plugin](docs/gradle-plugin.md): setup, `ingot(...)`, locked mode, IDE check
 - [Maven core extension](docs/maven-extension.md): setup, coordinates, locked mode, IDE check

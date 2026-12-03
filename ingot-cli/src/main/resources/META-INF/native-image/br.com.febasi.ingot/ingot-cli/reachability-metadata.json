@@ -48,6 +48,9 @@
   "resources": [
     {
       "glob": "br/com/febasi/ingot/cli/version.properties"
+    },
+    {
+      "glob": "br/com/febasi/ingot/sbom/spdx-licenses.tsv"
     }
   ]
 }

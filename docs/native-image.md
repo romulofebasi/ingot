@@ -70,6 +70,8 @@ program uses. Ingot keeps that list in
 It is recorded by the GraalVM tracing agent, not written by hand, and holds:
 
 - the `version.properties` resource that `ingot --version` reads;
+- the SPDX License List (`spdx-licenses.tsv`) that `ingot sbom` and `ingot licenses` read
+  ([SBOM and licenses](sbom.md));
 - the JDK security providers behind `MessageDigest` SHA-256 (content hashes, record keys)
   and the `SecureRandom` that names temporary files (with the SHA-1 it mixes in);
 - the CLDR locale data the JDK loads for number and date formatting;
@@ -101,7 +103,8 @@ Review the diff: an entry for an Ingot class means new reflection, which ADR-000
 `resolve` and `resolve --json`, `tree`, `fetch` with `--verify`, `--refresh`, `--export` and
 `--import`, `model` and `model --no-fetch`, `vendor` and `vendor --verify`, `ide sync`, the
 three store link modes, `store status`, `store prune`, `outdated` in text, JSON and
-`--exit-code`, `update`, an `lsp` session with `didOpen`, completion and hover, and the
+`--exit-code`, `update`, `sbom` in both formats, `licenses` with `--json` and a `--policy` that
+fails, an `lsp` session with `didOpen`, completion and hover, and the
 standalone `build`, a no-op `build --locked`, `run` with its exit code, `package` and `test`,
 which go through the JVM hand-off with the jars `nativeSmokeTest` copies to
 `build/native/nativeCompile/lib`) against git repositories it builds in a temporary directory. A new command belongs in that script.
