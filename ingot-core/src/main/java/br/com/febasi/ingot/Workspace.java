@@ -4,6 +4,7 @@ import br.com.febasi.ingot.bundle.Bundle;
 import br.com.febasi.ingot.bundle.BundleSource;
 import br.com.febasi.ingot.bundle.Provenance;
 import br.com.febasi.ingot.freshness.Freshness;
+import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.lock.ProcessorLockEntry;
@@ -17,6 +18,7 @@ import br.com.febasi.ingot.manifest.PackageInfo;
 import br.com.febasi.ingot.model.ModelBuilder;
 import br.com.febasi.ingot.parallel.Batch;
 import br.com.febasi.ingot.parallel.Parallel;
+import br.com.febasi.ingot.resolve.Explanation;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.resolve.Resolver;
@@ -896,6 +898,61 @@ public final class Workspace {
             }
         }
         return out;
+    }
+
+    /**
+     * Resolves again, keeping every requirement read, to explain the build list
+     * ({@code ingot why} and {@code ingot why-not}, docs/why.md). Without {@code refresh} it
+     * reads the local mirrors only and never contacts a host: the tags each mirror holds are
+     * the host's as last fetched, so the build list is the one {@code ingot lock} wrote unless
+     * a manifest changed since or a host moved a tag ({@link Explanation#lock()} tells). With
+     * {@code refresh} the hosts answer, as for {@code ingot resolve}. Nothing is written.
+     */
+    public Explanation explain(boolean refresh) {
+        PackageSource from = refresh ? source : source.offline().orElseThrow(() -> new IngotException(
+                "this source has no local cache to explain from; pass --refresh to read the git hosts"));
+        Resolver.Trace trace;
+        try {
+            trace = new Resolver(from, parallel).trace(resolutionRoot(), memberPaths());
+        } catch (IngotException e) {
+            if (refresh) {
+                throw e;
+            }
+            throw new IngotException("cannot explain from the local cache without the network: " + e.getMessage()
+                    + "\nRun `ingot fetch` first, or pass --refresh to read the git hosts.", e);
+        }
+        List<Explanation.Member> local = members().stream()
+                .map(m -> new Explanation.Member(m.path(), m.manifest().source(), m.manifest())).toList();
+        return new Explanation(trace, dir, local, lockfile());
+    }
+
+    /**
+     * What is known of the tag of {@code version} of {@code ref}: with {@code refresh}, the
+     * host's tags now (the listing is kept as the freshness record); otherwise the freshness
+     * record of the last host read, then the tags of the local mirror, and unknown when there is
+     * neither. Never contacts a host without {@code refresh}.
+     */
+    public Explanation.Tag tag(PackageRef ref, Version version, boolean refresh) {
+        String name = ref.tag(version);
+        if (refresh) {
+            boolean present = source.hostVersions(ref).stream().anyMatch(t -> t.tag().equals(name));
+            return new Explanation.Tag(name, present ? Explanation.TagState.PRESENT : Explanation.TagState.ABSENT, "host", Instant.now());
+        }
+        Optional<FreshnessRecords.Entry> record = source.home().flatMap(home -> new FreshnessRecords(home).read(ref.url()));
+        if (record.isPresent() && record.get().tag(name).isPresent()) {
+            return new Explanation.Tag(name, Explanation.TagState.PRESENT, "freshness", record.get().read());
+        }
+        Optional<List<TaggedVersion>> mirror = source.cachedVersions(ref);
+        if (mirror.isPresent() && mirror.get().stream().anyMatch(t -> t.tag().equals(name))) {
+            return new Explanation.Tag(name, Explanation.TagState.PRESENT, "mirror", null);
+        }
+        if (record.isPresent()) {
+            return new Explanation.Tag(name, Explanation.TagState.ABSENT, "freshness", record.get().read());
+        }
+        if (mirror.isPresent()) {
+            return new Explanation.Tag(name, Explanation.TagState.ABSENT, "mirror", null);
+        }
+        return new Explanation.Tag(name, Explanation.TagState.UNKNOWN, null, null);
     }
 
     private Freshness.Report report(LockEntry e, String requirement, boolean direct) {

@@ -401,7 +401,22 @@ class LanguageServerTest {
         assertTrue(value.contains("| Resolved | 0.9.1 (tag `v0.9.1`) |"), value);
         assertTrue(value.contains("| Commit | `" + commit(decimal, "v0.9.1") + "` |"), value);
         assertTrue(value.contains("| Required by | this manifest, " + MONEY + " 1.4.0 |"), value);
+        assertTrue(value.contains("| Selected by | the root requires " + DECIMAL + " 0.9.1 (ingot.toml:6) |"),
+                "both name 0.9.1; the root's requirement is read first: " + value);
+        assertTrue(value.contains("`ingot why " + DECIMAL + "`"), value);
         assertEquals(range(5, 0, DECIMAL.length() + 2), rangeOf(hover));
+    }
+
+    @Test
+    void hoverNamesTheRequirementThatSetTheVersion() throws Exception {
+        decimal.tag("v0.9.0");
+        String text = manifest(moneyVersion("1.4.0")).replace("version = \"0.9.1\", git", "version = \"0.9.0\", git");
+        save(text);
+        lock();
+        open(text);
+        String value = (String) map(map(client.request("textDocument/hover", textPosition(5, 10))).get("contents")).get("value");
+        assertTrue(value.contains("| Selected by | " + MONEY + " 1.4.0 requires " + DECIMAL + " 0.9.1 (" + MONEY + "@"), value);
+        assertEquals(List.of(), git.networkCalls(), "the explanation is read from the mirrors");
     }
 
     @Test

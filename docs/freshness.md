@@ -25,6 +25,7 @@ github.com/acme/time-java     2.1.0 (2026-08-30)  -           -       tag v2.1.0
 
 error: tag v2.1.0 of github.com/acme/time-java moved: ingot.lock has commit 5be27d4f0c1a..., the host now has 9f8e7d6c5b4a.... If the new commit is legitimate, delete that [[package]] entry from ingot.lock and run `ingot lock`, so the change is visible in review.
 
+`ingot why-not <path> <version>` explains what holds a package back, for example `ingot why-not github.com/acme/money-java 1.5.0`
 3 packages checked in 0.4s: 1 compatible update, 1 new major version, 1 moved tag (direct dependencies; `ingot update <path>` applies one)
 ```
 
@@ -56,6 +57,10 @@ What it does and does not do:
   online, not by `outdated`.
 - A host that cannot be read is reported on its row (`?`) and in the errors; the others are
   still reported.
+- **Held back.** When a package has a newer release, the text names
+  [`ingot why-not`](why.md#ingot-why-not), which says what keeps that release out of the
+  build list: a requirement, a major boundary, or nothing at all (then `ingot update` would
+  take it). An indirect package is named first.
 
 ### Exit codes
 

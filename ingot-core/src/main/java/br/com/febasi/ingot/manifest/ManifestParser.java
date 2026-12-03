@@ -495,7 +495,7 @@ public final class ManifestParser {
         if (version.isBlank()) {
             throw new TomlException(e.valuePosition(), "\"" + key + "\" needs a version");
         }
-        return new MavenDependency(ga[0], ga[1], version, kind);
+        return new MavenDependency(ga[0], ga[1], version, kind, e.keyPosition());
     }
 
     private static GitDependency git(String key, TomlTable.Entry e, boolean dev) {
@@ -505,7 +505,7 @@ public final class ManifestParser {
                     + (key.contains(":") ? " (Maven coordinates start with \"maven:\")" : ""));
         }
         if (e.value() instanceof String s) {
-            return new GitDependency(key, minimum(s, e.valuePosition()), null);
+            return new GitDependency(key, minimum(s, e.valuePosition()), null, "", DependencyKind.COMPILE, e.keyPosition());
         }
         if (!(e.value() instanceof TomlTable t)) {
             throw new TomlException(e.valuePosition(), "expected a string, an inline table or a version, found "
@@ -538,7 +538,7 @@ public final class ManifestParser {
         if (git != null && git.isBlank()) {
             throw new TomlException(t.entry("git").valuePosition(), "git must be a URL");
         }
-        return new GitDependency(key, req, git, subdir, kind(t, dev));
+        return new GitDependency(key, req, git, subdir, kind(t, dev), e.keyPosition());
     }
 
     /**

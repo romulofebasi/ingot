@@ -73,6 +73,11 @@ expect "$("$bin" -C "$tmp/app" resolve)" "example.com/smoke/base 1.0.0" "resolve
 step "tree"
 expect "$("$bin" -C "$tmp/app" tree)" "example.com/smoke/lib 1.0.0" "tree"
 
+step "why, why-not"
+expect "$("$bin" -C "$tmp/app" why example.com/smoke/base)" "<- decisive" "why"
+expect "$("$bin" -C "$tmp/app" why example.com/smoke/base --json)" "ingot.why/1" "why --json"
+expect "$("$bin" -C "$tmp/app" why-not example.com/smoke/base 2.0.0 --json)" "\"reason\": \"major\"" "why-not --json"
+
 step "fetch --verify"
 expect "$("$bin" -C "$tmp/app" fetch --verify)" "verified 2 packages" "fetch"
 
