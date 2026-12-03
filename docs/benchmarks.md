@@ -697,7 +697,7 @@ A first baseline run earlier the same day gave the same before numbers within 8%
 | `ingot --version`, native image | 50 ms | No native image yet. On the JVM, `--version` takes 38 ms (median of 10, informal timing outside the harness) | Not measured | Not measurable |
 | No-op `lock --locked`, 50 packages, warm | 100 ms native, 400 ms JVM | 6.94 s at 0 ms, 17.55 s at 50 ms | 109 ms at 0 ms, 127 ms at 50 ms (p95 429 ms) | JVM budget met on main, not in v0.2.0; native not measurable |
 | One dependency changed, 50 packages, 50 ms | 1 s | `update-one` 18.03 s | 27.27 s (noisy run); 2.21 s with ING-28, 2.35 s with ING-29; 893 ms with ING-40 | Met with ING-40 (3 runs, one laptop) |
-| Cold, 100 packages, depth 5, 100 ms | 3 s | 74.24 s | 87.50 s (noisy run); 15.84 s with ING-28, 12.95 s with ING-29 | Not met |
+| Cold, 100 packages, depth 5, 100 ms | 3 s | 74.24 s | 87.50 s (noisy run); 15.84 s with ING-28, 12.95 s with ING-29; 9.87 s with ING-56 (4.84 s at `INGOT_JOBS=32`) | Not met ([cold budget](#the-cold-budget)) |
 | Three projects sharing dependencies, disk | 1.2 times one project | 1.013 | 1.013 at 100 packages, 1.129 at 10; 1.145 at 10 with the store (ING-31), logical bytes | Met |
 
 Parallel resolution (ING-28), minimal fetch (ING-29) and settled packages (ING-40) are
@@ -948,6 +948,129 @@ Both steps are kept. Clone was tried first to create a mirror in one command: `g
 (`--single-branch`, which ignores an extra `remote.origin.fetch` refspec), or every branch
 tip (`--no-single-branch`, which a negative refspec does not narrow), so it cannot fetch
 exactly every tag without branches, as [minimal fetch](architecture.md#minimal-fetch) requires.
+
+**Step 2, pipelined resolution** ([parallel resolution](architecture.md#parallel-resolution)):
+without a lock, a package's dependencies are listed as soon as its manifest is read, not
+after the slowest fetch of its level. Same session and method as step 1b; load average 14 to
+19 for `cold`, 5 to 7 for `warm` and `no-op`.
+
+| Scenario | Packages | Latency | Step 1b | Step 2 | Change |
+| :-- | --: | --: | --: | --: | --: |
+| cold | 10 | 0 ms | 600 ms | 598 ms | 0% |
+| cold | 10 | 50 ms | 1.72 s | 1.71 s | 0% |
+| cold | 50 | 0 ms | 2.19 s | 2.11 s | -3% |
+| cold | 50 | 50 ms | 4.30 s | 3.42 s | -21% |
+| warm | 10 | 0 ms | 279 ms | 279 ms | 0% |
+| warm | 10 | 50 ms | 903 ms | 915 ms | +1% |
+| warm | 50 | 0 ms | 624 ms | 438 ms | -30% |
+| warm | 50 | 50 ms | 1.66 s | 1.11 s | -33% |
+| no-op | 10 / 50 | 0 ms | 103 / 115 ms | 105 / 116 ms | within 2% |
+| no-op | 10 / 50 | 50 ms | 103 / 114 ms | 103 / 115 ms | within 1% |
+
+With 10 packages each level of the graph is 2 packages, all fetched in one wave, so there is
+no level barrier to remove. `warm` has no lock either, so it is pipelined too: its listings
+(`ls-remote`) no longer wait for the level. The no-op reads the lock and is unchanged.
+
+**The budget scenario.** `cold`, 100 packages, depth 5, 100 ms, n = 3 after the priming run,
+load average 8 to 12:
+
+| Build | `INGOT_JOBS` | Median |
+| :-- | --: | --: |
+| `main` at `8754392` (before ING-56) | 8 | 11.16 s |
+| After ING-56 | 8 | 9.87 s |
+| After ING-56 | 16 | 6.57 s |
+| After ING-56 | 32 | 4.84 s |
+
+### Per-host jobs
+
+`cold`, 50 packages, after ING-56, n = 3 per cell after one warmup, load average 4 to 12:
+
+| `INGOT_JOBS` | 50 ms | 100 ms |
+| --: | --: | --: |
+| 4 | 4.21 s | 6.44 s |
+| 8 | 3.84 s | 5.03 s |
+| 16 | 3.57 s | 4.38 s |
+| 32 | 3.54 s | 4.50 s |
+
+On this harness more jobs keep helping up to 16 at 50 packages and up to 32 at 100 packages:
+a cold resolution is latency bound, about 3 round trips per fetch (below), and the harness
+host accepts 32 connections. The default stays 8, because the data is from one loopback
+`git daemon` and the limit protects real hosts:
+
+- OpenSSH, the server of most self-hosted git over SSH, drops new unauthenticated
+  connections beyond `MaxStartups 10:30:100`; 8 stays below it. GitHub, GitLab.com and
+  Bitbucket do not publish a concurrency limit for git over HTTPS or SSH, and abuse
+  protection on shared hosts is not something to probe from a laptop.
+- A higher default per scheme (HTTPS) would need measurements against real hosts, with
+  credentials, that this change could not make. `INGOT_JOBS=16` or `32` is the documented
+  lever for a host the user knows accepts it.
+
+### Round trips per fetch
+
+Counted with `GIT_TRACE_PACKET` on the fetch that creates a mirror (protocol v2): the
+server's capability advertisement on connect, `command=ls-refs` (one round trip), then
+`command=fetch` with `deepen 1` and `done` in the same request (one round trip, the pack
+comes back in the answer). That is the minimum for fetching every tag without knowing their
+names: `ls-refs` cannot be skipped. A fetch by id into an existing mirror skips `ls-refs` but
+negotiates (no `done` in the first request), so it also costs two.
+
+- `fetch --negotiation-tip` limits the commits a fetch offers as common; a new mirror has
+  none, and a fetch by id of a tagged commit offers few, so it saves nothing here. Not used.
+- `transfer.bundleURI`: not used (the host would have to publish bundles).
+- HTTPS: git keeps one connection per process across the requests of one fetch; separate
+  processes cannot share one, so there is nothing for Ingot to change.
+- SSH: each fetch pays the TCP and SSH handshakes and authentication, several round trips
+  before the git protocol starts. OpenSSH connection sharing removes them after the first
+  connection to a host. Ingot never changes the user's SSH configuration; a user who wants
+  it can add, for their own host:
+
+  ```text
+  Host git.example.com
+      ControlMaster auto
+      ControlPath ~/.ssh/cm-%C
+      ControlPersist 60s
+  ```
+
+  The server's `MaxSessions` (10 by default in OpenSSH) then bounds the fetches sharing one
+  connection, so keep `INGOT_JOBS` at or below it. Hosts that run their own SSH server may
+  not allow sessions to be shared; check with the host before relying on it.
+
+### Kernel time on macOS
+
+CPU of `ingot` and every git process it starts (`/usr/bin/time -p` around the command),
+`cold`, 50 packages, 0 ms, n = 3, load average 5 to 8. The `git daemon` serving the harness
+runs outside the measured tree but on the same cores.
+
+| Build | Jobs | Wall | User | System |
+| :-- | --: | --: | --: | --: |
+| Before ING-56 | 1 | 6.06 s | 2.20 s | 3.07 s |
+| After ING-56 | 1 | 3.95 s | 1.17 s | 2.22 s |
+| Before ING-56 | 8 | 3.00 s | 2.96 s | 15.22 s |
+| After ING-56 | 8 | 2.43 s | 1.97 s | 13.94 s |
+
+Sequentially, system time falls with the number of processes (a third of them are gone).
+At 8 jobs it stays near 14 s for a run that takes 2.4 s: the kernel time of concurrent git
+processes on macOS is not per process started. What remains per repository are the fetch
+and the processes git itself starts for it (`index-pack` or `unpack-objects`, a
+`rev-list` connectivity check, and on the server side `upload-pack` and `pack-objects`), all
+of which map, read and write pack files at once. `fs_usage` needs root and was not run;
+`sample` on a git process shows only user stacks. So where the system time goes, beyond
+"many short processes writing small files concurrently on APFS", stays unmeasured. It is
+also why the harness flatters Linux less than macOS: the server's processes share the same
+cores here.
+
+### The cold budget
+
+ADR-0011 sets 3 s for `cold`, 100 packages, depth 5, 100 ms. After ING-56 it takes 9.87 s at
+the default 8 jobs and 4.84 s at 32: not met. With 8 jobs per host the budget cannot be met
+over the network on this harness: 100 fetches of about 3 round trips each, 8 at a time,
+spend at least 100 x 3 x 100 ms / 8 = 3.75 s waiting on the network before any local work,
+and the depth adds a chain of 5 fetches (1.5 s) that pipelining overlaps but cannot remove.
+Against a real host every connection also pays its TCP and TLS or SSH handshakes. The budget
+is reachable only with more connections per host than the default allows, or with fewer
+fetches (one per repository is already the minimum without a server-side index). An
+amendment of ADR-0011 is proposed with this data in the pull request of ING-56 and not
+applied here.
 
 ## Noise and limits
 
