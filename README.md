@@ -235,6 +235,8 @@ Details and the plan per editor: [docs/ide-integration.md](docs/ide-integration.
 | `ingot update <path> [<version>]` | Raise one direct dependency (default: its newest compatible release) and write `ingot.lock` |
 | `ingot sbom` | Print a CycloneDX 1.6 (default) or SPDX 2.3 SBOM of `ingot.lock`; `--format spdx`, `--output <file>` ([SBOM and licenses](docs/sbom.md)) |
 | `ingot licenses` | List the license of every locked package, unknown ones flagged; `--policy <file>` fails CI on a violation, `--json` for tools |
+| `ingot why <path>` | Show the requirement chain, with each manifest and line, that selected a package's version; offline, `--json` for tools ([why](docs/why.md)) |
+| `ingot why-not <path> <version>` | Explain why a version is not selected: the requirement, the major boundary, a pre-release or a missing tag ([why](docs/why.md)) |
 | `ingot build` | Compile the package and workspace members with javac into `build/libs`, against the locked git packages and Maven artifacts; skipped when nothing changed ([standalone mode](docs/standalone.md)) |
 | `ingot test` | Build, then run the tests with the JUnit Platform console launcher; `--tests <pattern>`, `--tag <expr>` |
 | `ingot run [-- <args>]` | Build, then run `[package] main` with the runtime class path |

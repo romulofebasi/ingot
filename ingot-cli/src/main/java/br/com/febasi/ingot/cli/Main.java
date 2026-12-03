@@ -11,12 +11,14 @@ import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.model.ModelBuilder;
 import br.com.febasi.ingot.parallel.Parallel;
+import br.com.febasi.ingot.resolve.Explanation;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.store.Store;
+import br.com.febasi.ingot.version.Version;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
@@ -79,6 +81,11 @@ public final class Main {
                          (--format cyclonedx|spdx, --output <file>, --timestamp <time>)
               licenses   List the license of every locked package; --policy <file>
                          exits with 3 when a license violates the policy
+              why <path> The requirement chain that selected the version of a package,
+                         with each manifest and line; offline unless --refresh
+              why-not <path> <version>
+                         Why a version is not selected: the requirement, the major
+                         boundary, a pre-release or a missing tag; offline unless --refresh
               build      Compile the package (and workspace members) into build/libs
                          with javac, against the locked git packages and Maven
                          artifacts; skipped when nothing changed (standalone mode)
@@ -113,12 +120,14 @@ public final class Main {
               --offline      (build, test, run, package) Never contact a Maven repository
               --member <name>
                              (run, package) The workspace member to run or package
-              --refresh      (lock, fetch, model, sbom, licenses) Ask the git hosts even when ingot.lock
+              --refresh      (lock, fetch, model, sbom, licenses, why, why-not) Ask the git
+                             hosts even when ingot.lock
                              and the cache already answer, so moved tags are checked
               --verify       (lock, fetch, model) Hash every cached source tree again
                              instead of trusting its verification record
                              (vendor) Check vendor/ingot against ingot.lock, offline
               --json         (resolve) Print ingot.model/1 without fetching sources
+                             (why, why-not) Print ingot.why/1 or ingot.why-not/1
                              (outdated) Same as --format json
                              (licenses) Print ingot.licenses/1
               --format <f>   (outdated) text (default) or json (ingot.outdated/1)
@@ -258,6 +267,8 @@ public final class Main {
                 case "update" -> update(dir, args.subList(1, args.size()));
                 case "sbom" -> new SbomCommand(out, err, env, home(), this::workspace, version()).sbom(dir, args.subList(1, args.size()));
                 case "licenses" -> new SbomCommand(out, err, env, home(), this::workspace, version()).licenses(dir, args.subList(1, args.size()));
+                case "why" -> why(dir, args.subList(1, args.size()));
+                case "why-not" -> whyNot(dir, args.subList(1, args.size()));
                 case "lsp" -> lsp(options);
                 case "store" -> store(dir, args.subList(1, args.size()));
                 case "ide" -> new br.com.febasi.ingot.cli.ide.IdeCommand(out, err, env, git).run(dir, args.subList(1, args.size()));
@@ -404,6 +415,53 @@ public final class Main {
         }
         out.println(r.lock().changed() ? "wrote " + Lockfile.FILE_NAME : Lockfile.FILE_NAME + " is up to date");
         return OK;
+    }
+
+    /** {@code ingot why <path>} (docs/why.md): exit 1 when nothing in the build list requires it. */
+    private int why(Path dir, List<String> args) {
+        List<String> positional = args.stream().filter(a -> !a.startsWith("-")).toList();
+        Set<String> options = new HashSet<>(args);
+        options.removeAll(positional);
+        allow(options, "why", "--json", "--refresh");
+        if (positional.size() != 1) {
+            throw new UsageException("why needs one package path: ingot why <path>");
+        }
+        Explanation e = workspace(dir).explain(options.contains("--refresh"));
+        Explanation.Why w = e.why(positional.getFirst());
+        if (options.contains("--json")) {
+            out.print(Json.write(w.json()));
+        } else {
+            WhyReport.lockNote(e.lock(), err);
+            WhyReport.why(w, out);
+        }
+        return w.status() == Explanation.Status.ABSENT ? FAILED : OK;
+    }
+
+    /** {@code ingot why-not <path> <version>} (docs/why.md): exit 1 when nothing in the build list requires the package. */
+    private int whyNot(Path dir, List<String> args) {
+        List<String> positional = args.stream().filter(a -> !a.startsWith("-")).toList();
+        Set<String> options = new HashSet<>(args);
+        options.removeAll(positional);
+        allow(options, "why-not", "--json", "--refresh");
+        if (positional.size() != 2) {
+            throw new UsageException("why-not needs a package path and a version: ingot why-not <path> <version>");
+        }
+        String text = positional.get(1);
+        Version version = Version.tryParse(text.startsWith("v") && Version.fromTag(text).isPresent() ? text.substring(1) : text)
+                .orElseThrow(() -> new UsageException("\"" + text + "\" is not a semantic version (for example 1.4.0)"));
+        boolean refresh = options.contains("--refresh");
+        Workspace ws = workspace(dir);
+        Explanation e = ws.explain(refresh);
+        String path = positional.getFirst();
+        Explanation.Tag tag = e.resolution().find(path).map(p -> ws.tag(p.ref(), version, refresh)).orElse(null);
+        Explanation.WhyNot n = e.whyNot(path, version, tag);
+        if (options.contains("--json")) {
+            out.print(Json.write(n.json()));
+        } else {
+            WhyReport.lockNote(e.lock(), err);
+            WhyReport.whyNot(n, out);
+        }
+        return n.reason() == Explanation.Reason.ABSENT ? FAILED : OK;
     }
 
     /** Removes {@code flag} and its value from {@code args}; {@code null} when the flag is absent. */

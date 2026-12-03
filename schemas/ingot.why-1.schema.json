@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.why-1.schema.json",
+  "title": "ingot.why/1",
+  "description": "The output of `ingot why <path> --json`: why a package is at its version under minimal version selection, as the requirement chain from the root (docs/why.md). Fields are only added within /1; consumers ignore unknown fields.",
+  "type": "object",
+  "required": ["schema", "path", "status", "version", "commit", "lock", "decisive", "chain", "others", "replaces", "providedBy"],
+  "properties": {
+    "schema": { "const": "ingot.why/1" },
+    "path": { "type": "string", "minLength": 1, "description": "The package path asked about, or maven:group:artifact." },
+    "status": {
+      "enum": ["selected", "pinned", "member", "provided", "maven", "processor", "absent"],
+      "description": "selected: in the build list at the version MVS chose. pinned: fixed by a root rev. member: a workspace member, built from the workspace. provided: a maven: coordinate a selected package provides. maven: a maven: coordinate handed to Gradle or Maven. processor: an annotation processor, resolved apart from the build list. absent: nothing reached requires it."
+    },
+    "version": {
+      "type": ["string", "null"],
+      "description": "The selected version; rev for a pin; for provided, the version of the providing package; otherwise null."
+    },
+    "commit": { "oneOf": [{ "$ref": "#/$defs/commit" }, { "type": "null" }] },
+    "lock": {
+      "enum": ["current", "stale", "absent"],
+      "description": "Whether ingot.lock records the build list explained: stale when a manifest changed since `ingot lock`."
+    },
+    "decisive": {
+      "oneOf": [{ "$ref": "#/$defs/requirement" }, { "type": "null" }],
+      "description": "The requirement that set the version: the first, in traversal order, that names the selected version, or the root rev pin."
+    },
+    "chain": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/requirement" },
+      "description": "From the root (or a workspace member) to decisive, which is last. Each item is required by the package and version the item before names."
+    },
+    "others": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/requirement" },
+      "description": "Every other requirement on the package, in traversal order: met (satisfied), ignored under a pin (overridden), or for a maven: coordinate, replaced or passed through."
+    },
+    "replaces": {
+      "type": "array",
+      "description": "For a package that provides Maven coordinates, the maven: requirements it replaces.",
+      "items": {
+        "type": "object",
+        "required": ["coordinate", "requirements"],
+        "properties": {
+          "coordinate": { "type": "string", "description": "group:artifact" },
+          "requirements": { "type": "array", "items": { "$ref": "#/$defs/requirement" } }
+        }
+      }
+    },
+    "providedBy": { "type": ["string", "null"], "description": "For status provided, the package that replaces the coordinate." }
+  },
+  "$defs": {
+    "commit": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" },
+    "requirement": {
+      "type": "object",
+      "required": ["by", "package", "version", "selected", "file", "line", "requires", "requirement", "kind", "effect"],
+      "properties": {
+        "by": { "enum": ["root", "member", "package"] },
+        "package": { "type": ["string", "null"], "description": "The requiring package or member; null for the root manifest." },
+        "version": {
+          "type": ["string", "null"],
+          "description": "The version of the requiring package, rev for a root rev pin; null for the root and members."
+        },
+        "selected": {
+          "type": "boolean",
+          "description": "The requiring version is in the build list. false when a higher version of it superseded it; MVS still counts its requirements."
+        },
+        "file": {
+          "type": ["string", "null"],
+          "description": "The manifest: relative to the project for the root and members, path@commit/ingot.toml for a package."
+        },
+        "line": { "type": ["integer", "null"], "minimum": 1, "description": "The line of the requirement's key in file." },
+        "requires": { "type": "string", "description": "The package path, or maven:group:artifact." },
+        "requirement": { "type": "string", "description": "As written: a version such as 1.4.0, or rev <commit>." },
+        "kind": { "enum": ["compile", "compile-only", "runtime-only", "optional", "dev"] },
+        "effect": { "enum": ["decisive", "satisfied", "pin", "overridden", "replaced", "passed-through"] }
+      }
+    }
+  }
+}

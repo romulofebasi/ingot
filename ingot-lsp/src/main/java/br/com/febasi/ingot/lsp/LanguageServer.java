@@ -16,6 +16,7 @@ import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.manifest.PackagePath;
 import br.com.febasi.ingot.processor.Processors;
+import br.com.febasi.ingot.resolve.Explanation;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
@@ -411,7 +412,23 @@ public final class LanguageServer {
             }
         }
         md.append("| Required by | ").append(String.join(", ", requirers)).append(" |\n");
+        decisive(lockDirectory(dir), dep.key()).ifPresent(r -> md.append("| Selected by | ").append(r.describe()).append(" |\n\n")
+                .append("`ingot why ").append(dep.key()).append("` shows the whole chain; `ingot why-not ").append(dep.key())
+                .append(" <version>` says why another version is not selected."));
         return obj("contents", obj("kind", "markdown", "value", md.toString()), "range", range);
+    }
+
+    /**
+     * The requirement that set the version of {@code path} (ING-48, docs/why.md), explained from
+     * the saved manifests and the local mirrors without contacting a host; empty when the cache
+     * cannot answer.
+     */
+    private Optional<Explanation.Requirement> decisive(Path dir, String path) {
+        try {
+            return Optional.ofNullable(new Workspace(dir, online()).explain(false).why(path).decisive());
+        } catch (IngotException e) {
+            return Optional.empty();
+        }
     }
 
     // Code actions

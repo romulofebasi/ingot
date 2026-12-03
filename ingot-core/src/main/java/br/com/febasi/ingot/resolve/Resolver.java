@@ -11,8 +11,10 @@ import br.com.febasi.ingot.source.TaggedVersion;
 import br.com.febasi.ingot.version.Requirement;
 import br.com.febasi.ingot.version.Version;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -90,6 +92,27 @@ public final class Resolver {
         }
     }
 
+    /**
+     * One requirement a manifest read during resolution states, in the order a sequential
+     * breadth-first traversal reads them (ING-48, docs/why.md). Every requirement of every
+     * visited version is here, also those of a version a higher one superseded, because MVS
+     * counts them all (ADR-0003).
+     *
+     * @param from the path of the requiring package, or {@code null} for the root manifest (in a
+     *     workspace, the root and every member: {@link GitDependency#at} names the file)
+     * @param fromVersion the version of the requiring package, {@value ResolvedPackage#REVISION}
+     *     for a root {@code rev} pin, or {@code null} for the root
+     * @param dev declared in the root's {@code [dev-dependencies]}
+     */
+    public record Edge(String from, String fromVersion, GitDependency dependency, boolean dev) {}
+
+    /** A resolution and every requirement it read, in traversal order. */
+    public record Trace(Outcome outcome, List<Edge> edges) {
+        public Trace {
+            edges = List.copyOf(edges);
+        }
+    }
+
     /** A resolver with the concurrency limit of {@code INGOT_JOBS}. */
     public Resolver(PackageSource source) {
         this(source, Parallel.fromEnvironment());
@@ -128,7 +151,13 @@ public final class Resolver {
      * The requirements of one manifest, in declaration order. {@code reported} replays the
      * warnings of reading that manifest; {@code check} applies the rules of non-root manifests.
      */
-    private record Expansion(List<String> chain, List<GitDependency> deps, String where, boolean check, Runnable reported) {}
+    private record Expansion(List<String> chain, List<GitDependency> deps, String where, boolean check, Runnable reported,
+            String from, String fromVersion, Set<GitDependency> dev) {
+        Expansion(List<String> chain, List<GitDependency> deps, String where, boolean check, Runnable reported, String from,
+                String fromVersion) {
+            this(chain, deps, where, check, reported, from, fromVersion, Set.of());
+        }
+    }
 
     /** A requirement on a tagged version, looked up among the package's tags. */
     private record Want(PackageRef ref, Version version, List<String> chain) {}
@@ -159,6 +188,21 @@ public final class Resolver {
      * would hold two copies of it.
      */
     public Outcome resolveWithLock(Manifest root, Set<String> local) {
+        return resolve(root, local, null);
+    }
+
+    /**
+     * {@link #resolveWithLock(Manifest, Set)}, keeping every requirement it read, so that
+     * {@link Explanation} can say why each package is at its version. Selection is the same.
+     */
+    public Trace trace(Manifest root, Set<String> local) {
+        List<Edge> edges = new ArrayList<>();
+        Outcome outcome = resolve(root, local, edges);
+        return new Trace(outcome, edges);
+    }
+
+    /** {@code edges}, when not {@code null}, receives every requirement read, in traversal order. */
+    private Outcome resolve(Manifest root, Set<String> local, List<Edge> edges) {
         Set<String> online = new HashSet<>();
         Map<String, PackageRef> urls = new HashMap<>();
         Map<String, ResolvedPackage> revisions = new TreeMap<>();
@@ -198,12 +242,15 @@ public final class Resolver {
         Set<String> visited = new HashSet<>();
 
         List<Expansion> first = new ArrayList<>();
-        first.add(new Expansion(List.of("root"), rootDeps, "root", false, () -> {}));
+        Set<GitDependency> dev = Collections.newSetFromMap(new IdentityHashMap<>());
+        dev.addAll(root.gitDevDependencies());
+        first.add(new Expansion(List.of("root"), rootDeps, "root", false, () -> {}, null, null, dev));
         for (ResolvedPackage r : revisions.values()) {
             List<String> chain = List.of("root", r.path() + "@" + r.commit().substring(0, 12));
-            first.add(new Expansion(chain, r.manifest().gitDependencies(), r.path(), true, () -> {}));
+            first.add(new Expansion(chain, r.manifest().gitDependencies(), r.path(), true, () -> {}, r.path(),
+                    ResolvedPackage.REVISION));
         }
-        List<Node> frontier = expand(first, List.of(), urls, revisions, online, local);
+        List<Node> frontier = expand(first, List.of(), urls, revisions, online, local, edges);
 
         while (!frontier.isEmpty()) {
             List<Node> fresh = new ArrayList<>();
@@ -234,10 +281,11 @@ public final class Resolver {
                         break;
                     }
                     manifests.put(key, m);
-                    next.add(new Expansion(append(n.chain(), key), m.gitDependencies(), key, true, () -> batch.report(at)));
+                    next.add(new Expansion(append(n.chain(), key), m.gitDependencies(), key, true, () -> batch.report(at),
+                            n.path(), n.version().version().toString()));
                 }
             }
-            frontier = expand(next, tail, urls, revisions, online, local);
+            frontier = expand(next, tail, urls, revisions, online, local, edges);
         }
 
         for (Map.Entry<String, Map<Long, Node>> e : majors.entrySet()) {
@@ -344,7 +392,7 @@ public final class Resolver {
      * later manifest).
      */
     private List<Node> expand(List<Expansion> sources, List<Step> tail, Map<String, PackageRef> urls,
-            Map<String, ResolvedPackage> revisions, Set<String> online, Set<String> local) {
+            Map<String, ResolvedPackage> revisions, Set<String> online, Set<String> local, List<Edge> edges) {
         List<Step> steps = new ArrayList<>();
         Map<String, PackageRef> listed = new LinkedHashMap<>();
         Map<String, List<Version>> wanted = new HashMap<>();
@@ -362,6 +410,9 @@ public final class Resolver {
                     steps.add(new Fail(e));
                     cut = true;
                     break;
+                }
+                if (edges != null) {
+                    edges.add(new Edge(x.from(), x.fromVersion(), d, x.dev().contains(d)));
                 }
                 if (!revisions.containsKey(d.path()) && d.requirement() instanceof Requirement.Minimum min) {
                     PackageRef ref = d.ref();

@@ -191,10 +191,23 @@ final class OutdatedReport {
         if (errors() > 0) {
             parts.add(errors() + (errors() == 1 ? " host not read" : " hosts not read"));
         }
+        heldBack().ifPresent(r -> out.println("`ingot why-not <path> <version>` explains what holds a package back, for example"
+                + " `ingot why-not " + r.path() + " " + (r.compatible() != null ? r.compatible() : r.latest()).version() + "`"));
         String head = reports.size() + (reports.size() == 1 ? " package" : " packages");
         out.printf(Locale.ROOT, "%s checked in %.1fs: %s%n", head, seconds,
                 parts.isEmpty() ? "up to date with the hosts" : String.join(", ", parts) + (compatible() + major() > 0
                         ? " (direct dependencies; `ingot update <path>` applies one)" : ""));
+    }
+
+    /**
+     * A package with a newer release that the build list does not select, for the pointer to
+     * {@code ingot why-not} (docs/why.md): an indirect one first, whose requirement is in another
+     * package's manifest, then any. A {@code rev} pin is never held back by a requirement.
+     */
+    private java.util.Optional<Freshness.Report> heldBack() {
+        List<Freshness.Report> newer = reports.stream().filter(r -> r.error() == null && (r.compatible() != null || r.latest() != null)
+                && !r.locked().version().equals(ResolvedPackage.REVISION)).toList();
+        return newer.stream().filter(r -> !r.direct()).findFirst().or(() -> newer.stream().findFirst());
     }
 
     private static String cell(Freshness.Release r) {

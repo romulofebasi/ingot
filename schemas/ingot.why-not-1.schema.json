@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.why-not-1.schema.json",
+  "title": "ingot.why-not/1",
+  "description": "The output of `ingot why-not <path> <version> --json`: why a version of a package is not selected under minimal version selection (docs/why.md). Fields are only added within /1; consumers ignore unknown fields.",
+  "type": "object",
+  "required": [
+    "schema",
+    "path",
+    "version",
+    "selected",
+    "reason",
+    "blocking",
+    "direct",
+    "tag",
+    "lock"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ingot.why-not/1"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "description": "The version asked about."
+    },
+    "selected": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The selected version, rev for a pin, null when the package is not in the build list."
+    },
+    "reason": {
+      "enum": [
+        "selected",
+        "below",
+        "major",
+        "prerelease",
+        "no-tag",
+        "above",
+        "pinned",
+        "member",
+        "absent"
+      ],
+      "description": "selected: it is the selected version. below: requirements ask for more. major: of another major than every requirement. prerelease: a pre-release nothing names. no-tag: the listing at hand has no tag for it. above: nothing requires it. pinned: a root rev fixes the package. member: a workspace member. absent: nothing in the build list requires the package."
+    },
+    "blocking": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/requirement"
+      },
+      "description": "below: every requirement above the version, the decisive one first. major: every requirement on the package, the decisive one first. pinned: the pin. selected: the decisive requirement. Otherwise empty."
+    },
+    "direct": {
+      "type": "boolean",
+      "description": "The root or a workspace member requires the package, so `ingot update` can raise it."
+    },
+    "tag": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "name",
+            "state",
+            "source",
+            "read"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "v1.2.0, or lib/v1.2.0 for a package in a subdirectory."
+            },
+            "state": {
+              "enum": [
+                "present",
+                "absent",
+                "unknown"
+              ]
+            },
+            "source": {
+              "enum": [
+                "host",
+                "freshness",
+                "mirror",
+                null
+              ],
+              "description": "host: read now (--refresh). freshness: the freshness record of the last host read. mirror: the local mirror as last fetched. null: nothing at hand lists the tags."
+            },
+            "read": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "When the listing was read from the host, when known."
+            }
+          }
+        }
+      ],
+      "description": "null when the package is not in the build list."
+    },
+    "lock": {
+      "enum": [
+        "current",
+        "stale",
+        "absent"
+      ]
+    }
+  },
+  "$defs": {
+    "requirement": {
+      "type": "object",
+      "required": [
+        "by",
+        "package",
+        "version",
+        "selected",
+        "file",
+        "line",
+        "requires",
+        "requirement",
+        "kind",
+        "effect"
+      ],
+      "properties": {
+        "by": {
+          "enum": [
+            "root",
+            "member",
+            "package"
+          ]
+        },
+        "package": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The requiring package or member; null for the root manifest."
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The version of the requiring package, rev for a root rev pin; null for the root and members."
+        },
+        "selected": {
+          "type": "boolean",
+          "description": "The requiring version is in the build list. false when a higher version of it superseded it; MVS still counts its requirements."
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The manifest: relative to the project for the root and members, path@commit/ingot.toml for a package."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "The line of the requirement's key in file."
+        },
+        "requires": {
+          "type": "string",
+          "description": "The package path, or maven:group:artifact."
+        },
+        "requirement": {
+          "type": "string",
+          "description": "As written: a version such as 1.4.0, or rev <commit>."
+        },
+        "kind": {
+          "enum": [
+            "compile",
+            "compile-only",
+            "runtime-only",
+            "optional",
+            "dev"
+          ]
+        },
+        "effect": {
+          "enum": [
+            "decisive",
+            "satisfied",
+            "pin",
+            "overridden",
+            "replaced",
+            "passed-through"
+          ]
+        }
+      }
+    }
+  }
+}
