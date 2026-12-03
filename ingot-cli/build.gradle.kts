@@ -20,7 +20,7 @@ dependencies {
     implementation(project(":ingot-lsp"))
     standalone(project(":ingot-build"))
     // Maven Resolver logs through SLF4J; without a provider SLF4J prints a warning on every run.
-    standalone("org.slf4j:slf4j-nop:2.0.17")
+    standalone("org.slf4j:slf4j-nop:2.0.20")
     testImplementation(project(":ingot-build"))
     testImplementation(testFixtures(project(":ingot-core")))
     // Test only: validates `ingot outdated --format json` against schemas/ingot.outdated-1.schema.json.
@@ -28,7 +28,7 @@ dependencies {
     // Test only: SbomCommandTest pins Maven artifacts and processors from the in-process repository (ING-49).
     testImplementation(project(":ingot-maven-resolver"))
     testImplementation(testFixtures(project(":ingot-maven-resolver")))
-    testRuntimeOnly("org.slf4j:slf4j-nop:2.0.17")
+    testRuntimeOnly("org.slf4j:slf4j-nop:2.0.20")
 }
 
 tasks.test {
