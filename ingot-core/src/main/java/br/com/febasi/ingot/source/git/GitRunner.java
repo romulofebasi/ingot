@@ -9,12 +9,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Runs the system {@code git} (ADR-0005). The developer's configuration, SSH agent and
  * credential helpers apply unchanged; Ingot never passes credentials itself. Prompts are
  * disabled so a missing credential fails instead of hanging a build. A runner is stateless
- * and safe to share between threads.
+ * and safe to share between threads. Which executable runs is chosen once per process
+ * (ING-57, {@link GitExecutable}).
  */
 public final class GitRunner {
     /** Output of a finished git command. */
@@ -24,14 +26,17 @@ public final class GitRunner {
         }
     }
 
+    /** The executable to start, or {@code null} for the one {@link GitExecutable} chooses. */
     private final String executable;
 
+    /** Runs the git of {@code PATH}, or on macOS the git its shim would run (docs/security.md#the-git-binary). */
     public GitRunner() {
-        this("git");
+        this.executable = null;
     }
 
+    /** Runs {@code executable}, a command name looked up on {@code PATH} or a path. */
     public GitRunner(String executable) {
-        this.executable = executable;
+        this.executable = Objects.requireNonNull(executable, "executable");
     }
 
     /** Runs git in {@code dir} (or the current directory when {@code null}). */
@@ -42,7 +47,7 @@ public final class GitRunner {
     /** Runs git with {@code stdin} written from a separate thread, so large inputs cannot deadlock. */
     public Result run(Path dir, List<String> args, byte[] stdin) {
         List<String> command = new ArrayList<>();
-        command.add(executable);
+        command.add(executable != null ? executable : GitExecutable.system());
         command.addAll(args);
         ProcessBuilder pb = new ProcessBuilder(command);
         if (dir != null) {

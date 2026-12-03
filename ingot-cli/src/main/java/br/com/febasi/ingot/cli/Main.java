@@ -152,6 +152,9 @@ public final class Main {
               INGOT_NO_UPDATE_HINTS
                              Set to 1 to never print the one-line update hint; it is
                              already off in CI and when no terminal is attached
+              INGOT_GIT      Absolute path of the git to run, or path for the git on PATH
+                             (default: PATH; on macOS the git behind /usr/bin/git, checked,
+                             docs/security.md#the-git-binary)
 
             Documentation: https://github.com/romulofebasi/ingot#readme
             """;

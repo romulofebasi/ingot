@@ -54,6 +54,48 @@ flowchart LR
 - **Authenticity of the first resolution.** The first `ingot lock` trusts whatever the
   host serves. Signed tags and release signatures are planned for v1.0.0.
 
+## The git binary
+
+Ingot runs the `git` your `PATH` finds ([ADR-0005](adr/0005-jdk-only-core-and-system-git.md)),
+with one exception for speed, and never a binary you did not choose (ING-57).
+
+On macOS, `/usr/bin/git` is a shim that runs `xcrun` on every call to find the developer tools'
+git, which costs about 10 ms per process; Ingot starts hundreds. So when the first `git` on
+`PATH` resolves to `/usr/bin/git`, Ingot asks once per process for the git the shim would run,
+and runs that file directly if every check passes:
+
+1. `/usr/bin/xcrun --find git` (the lookup the shim itself makes, honoring `DEVELOPER_DIR`) prints
+   an absolute path, within 5 seconds and with exit code 0.
+2. Its real path, links resolved, is a regular executable file inside the active developer
+   directory (`/usr/bin/xcode-select -p`) or `/Library/Developer/CommandLineTools`.
+3. The file and every directory from it up to that developer directory belong to root or to the
+   owner of the developer directory (an Xcode copied by hand belongs to you), and none is
+   writable by group or others.
+
+Any other answer keeps `git` from `PATH`, with a debug line (`System.Logger`
+`br.com.febasi.ingot.source.git.GitExecutable`) that names the reason. A git from Homebrew, MacPorts
+or anywhere else first on `PATH` is never replaced, and Linux and Windows always use `PATH`.
+`xcrun` and `xcode-select` are run by absolute path with fixed arguments; a `PATH` entry that is
+relative (or empty) before the first `git` keeps `PATH` too. The choice is made again only when
+`INGOT_GIT`, `PATH` or `DEVELOPER_DIR` change, so a Gradle daemon notices an `xcode-select
+--switch` only after it restarts.
+
+Run directly, Apple's git finds its helpers, templates and the system configuration that sets
+`credential.helper=osxkeychain` from its own location, so credentials, `https` remotes and
+`git init` work as through the shim. The shim also sets `SDKROOT`, `CPATH`, `LIBRARY_PATH` and
+`MANPATH` for the compilers; git does not read them.
+
+`INGOT_GIT` overrides the choice on every operating system:
+
+| Value | Effect |
+| :-- | :-- |
+| Unset or empty | The rule above |
+| `path` | Always `git` from `PATH`, the behavior before 0.8.0 |
+| An absolute path | That git. Its real path must be a regular executable file, and it and its directory must belong to root or to you and not be writable by group or others (on POSIX systems) |
+
+Anything else, a relative path included, fails the command with a message instead of falling
+back, since you asked for a specific git.
+
 ## Maven artifacts in standalone mode
 
 In standalone mode `ingot-maven-resolver` downloads `maven:` artifacts itself

@@ -847,6 +847,47 @@ paying the `xcrun` shim per process, and fewer round trips on the critical path.
 proposed as follow-up issues in the pull request of ING-35, along with a proposed
 clarification of the cold budget in ADR-0011; neither is decided here.
 
+## The macOS git shim (ING-57)
+
+Since ING-57, when the git on `PATH` is the `/usr/bin/git` shim, Ingot runs the git the shim
+would run, found once per process and checked ([security.md](security.md#the-git-binary)).
+Measured on the machine of the [language review](#language-review-ing-35) (Apple M3 Pro, macOS
+26.5.1, git 2.50.1 Apple Git-155 from Xcode), on 2026-12-02, `main` at `858986f` plus this
+change, with the JVM launcher. Load average 2 to 12 during the runs; other builds ran on the
+same machine.
+
+| Process, median of 50 after 3 discarded, two rounds | |
+| :-- | --: |
+| `/usr/bin/git --version` (the shim) | 11.1 and 10.8 ms |
+| The same git run directly | 3.6 and 3.4 ms |
+| `/usr/bin/xcrun --find git`, once per process | 6.9 and 7.0 ms |
+| `/usr/bin/xcode-select -p`, once per process | 2.5 and 2.5 ms |
+
+So the choice costs about 10 ms once, paid on the first git process of a command, and saves
+about 7.5 ms on every git process after it.
+
+`sh scripts/bench.sh --scenarios-only --runs 10 --warmup 1 --sizes 10,50 --latencies 0,50
+--scenarios no-op,update-one`, once with `INGOT_GIT=path` (the shim, the behavior before) and
+once without (the git behind it), alternated in two rounds. Medians, n = 10:
+
+| Scenario | Packages | Latency | Shim, round 1 | Direct, round 1 | Shim, round 2 | Direct, round 2 |
+| :-- | --: | --: | --: | --: | --: | --: |
+| `update-one` | 10 | 0 ms | 443 ms | 283 ms | 479 ms | 287 ms |
+| `update-one` | 10 | 50 ms | 567 ms | 423 ms | 747 ms | 513 ms |
+| `update-one` | 50 | 0 ms | 810 ms | 438 ms | 857 ms | 543 ms |
+| `update-one` | 50 | 50 ms | 900 ms | 655 ms | 1.17 s | 558 ms |
+| `no-op` | 10 | 0 ms | 100 ms | 102 ms | 101 ms | 106 ms |
+| `no-op` | 10 | 50 ms | 100 ms | 100 ms | 101 ms | 106 ms |
+| `no-op` | 50 | 0 ms | 112 ms | 130 ms | 144 ms | 137 ms |
+| `no-op` | 50 | 50 ms | 109 ms | 130 ms | 136 ms | 118 ms |
+
+`update-one` at 50 packages and 0 ms takes 37% to 46% less time, in line with the 630 to 250 ms
+measured natively in the language review. The no-op starts few git processes, and its
+differences go both ways between rounds: within the noise of this machine. Linux and a git
+that is not the shim are unchanged: the choice stops at the operating system or at the `PATH`
+lookup and starts no process, so the pull request gate, which runs on Linux, measures no
+difference.
+
 ## Noise and limits
 
 - **Developer laptop.** Other applications were running; there is no CPU pinning,
