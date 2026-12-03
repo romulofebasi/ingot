@@ -39,6 +39,13 @@ in CI), and `--json` prints machine output for tools.
 | `ingot sbom` | Print a CycloneDX 1.6 (default) or SPDX 2.3 SBOM of `ingot.lock`; `--format spdx`, `--output <file>` ([SBOM and licenses](sbom.md)) |
 | `ingot licenses` | List the license of every locked package, unknown ones flagged; `--policy <file>` fails CI on a violation, `--json` for tools |
 
+## Release
+
+| Command | What it does |
+| :-- | :-- |
+| `ingot release [major\|minor\|patch]` | Compare the API of `HEAD` with the last release tag, refuse a version that does not match it, and create the tag with `--yes`; never pushes ([releases](release.md)) |
+| `ingot api-diff <from> <to>` | List the API changes between two versions (tags, versions, commits or jars), each classified major or minor; `--json` for tools |
+
 ## Build without Gradle or Maven
 
 The [standalone mode](standalone.md). These commands compile, so the native binary hands

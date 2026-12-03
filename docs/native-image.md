@@ -36,7 +36,7 @@ architecture.
 
 ## What runs native, what runs on a JVM
 
-Every `ingot` command except the standalone build runs in the native image: `init`, `resolve`,
+Every `ingot` command except the standalone build, `release` and `api-diff` runs in the native image: `init`, `resolve`,
 `lock`, `fetch` (with `--export` and `--import`), `vendor`, `tree`, `model`, `outdated`,
 `update`, `lsp`, `ide sync`, `store status` and `store prune`. None of them needs a JVM at run
 time.
@@ -46,7 +46,10 @@ The standalone build commands (`build`, `test`, `run`, `package`, ING-16,
 system compiler. They also need Maven Resolver (`ingot-maven-resolver`), about 3.5 MB of
 reflective code that the image would have to describe. So the image does not contain them:
 `ingot-build` is on the JVM distribution's class path only (the `standalone` configuration of
-`ingot-cli`), and `Main` loads it by name. When the class is absent, the native binary hands the
+`ingot-cli`), and `Main` loads it by name. `ingot release` and `ingot api-diff` (ING-51,
+[release.md](release.md)) build both versions they compare with the same engine, so they live in
+`ingot-build` too and take the same path; the class-file API they read classes with would run in
+the image, the compiler would not. When the class is absent, the native binary hands the
 whole command line to a JVM:
 
 - the JVM jars are the `lib/` directory next to the binary (the release archive's layout) or
@@ -106,7 +109,8 @@ three store link modes, `store status`, `store prune`, `outdated` in text, JSON 
 `--exit-code`, `update`, `sbom` in both formats, `licenses` with `--json` and a `--policy` that
 fails, an `lsp` session with `didOpen`, completion and hover, and the
 standalone `build`, a no-op `build --locked`, `run` with its exit code, `package` and `test`,
-which go through the JVM hand-off with the jars `nativeSmokeTest` copies to
+and `api-diff` (text and JSON), a refused `release minor` and `release --yes`, which go through
+the JVM hand-off with the jars `nativeSmokeTest` copies to
 `build/native/nativeCompile/lib`) against git repositories it builds in a temporary directory. A new command belongs in that script.
 
 ## Start-up budget

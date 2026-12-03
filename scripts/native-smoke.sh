@@ -187,4 +187,22 @@ out=$("$bin" -C "$tmp/standalone" run -- a b 2>/dev/null) || status=$?
 expect "$("$bin" -C "$tmp/standalone" package)" "wrote build/dist/standalone.jar" "package"
 expect "$("$bin" -C "$tmp/standalone" test)" "no tests" "test"
 
+step "api-diff, release (ING-51, on a JDK like the standalone build)"
+# Both build the versions they compare, so the native binary hands them to the same JVM.
+d="$tmp/released"
+mkdir -p "$d/src/main/java/smoke"
+printf '[package]\nname = "released"\n\n[dependencies]\n' > "$d/ingot.toml"
+printf 'build/\n' > "$d/.gitignore"
+printf 'package smoke;\npublic class Api { public void kept() {} public void dropped() {} }\n' > "$d/src/main/java/smoke/Api.java"
+(cd "$d" && g init -q -b main && g config user.name smoke && g config user.email smoke@example.com \
+    && g add -A && g commit -qm v1 && g tag -a v1.0.0 -m v1.0.0)
+printf 'package smoke;\npublic class Api { public void kept() {} }\n' > "$d/src/main/java/smoke/Api.java"
+(cd "$d" && g commit -qam "drop a method")
+expect "$("$bin" -C "$d" api-diff v1.0.0 HEAD 2>/dev/null)" "method-removed" "api-diff"
+expect "$("$bin" -C "$d" api-diff v1.0.0 HEAD --json 2>/dev/null)" '"schema": "ingot.api-diff/1"' "api-diff --json"
+status=0
+"$bin" -C "$d" release minor >/dev/null 2>&1 || status=$?
+[ "$status" = 1 ] || fail "release minor after a removal exited with $status, expected 1 (refused)"
+expect "$("$bin" -C "$d" release --yes 2>/dev/null)" "created annotated tag v2.0.0" "release --yes"
+
 step "ok"

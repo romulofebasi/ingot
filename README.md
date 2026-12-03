@@ -179,6 +179,7 @@ each is in [build customization](docs/build-customization.md).
 | **Fast and offline** | No network when the lock answers, one copy of each file on disk, parallel git per host, compiled packages reused across projects. [Benchmarks](docs/benchmarks.md) |
 | **CI without credentials** | Vendoring, verified bundles and a trusted export for pull-request builds; shared caches. [CI recipes](docs/ci.md) |
 | **Stay current** | `ingot outdated`, `ingot update`, and a daily one-line hint that never phones home. [Freshness](docs/freshness.md) |
+| **Release with proof** | `ingot release` and `api-diff` check the version against the API change ([release](docs/release.md)) |
 | **Explain and account** | `ingot why` and `why-not` for every version; CycloneDX and SPDX SBOMs and a license policy from the lock. [Why](docs/why.md), [SBOM](docs/sbom.md) |
 
 Every command, its options and the environment variables: [docs/commands.md](docs/commands.md).
