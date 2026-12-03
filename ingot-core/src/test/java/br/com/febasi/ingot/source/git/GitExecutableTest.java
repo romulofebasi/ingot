@@ -17,6 +17,8 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
@@ -78,13 +80,106 @@ class GitExecutableTest {
         assertEquals(candidate.toRealPath().toString(), choose(env()));
     }
 
+    /** An Xcode copied by hand belongs to the user who copied it; the shim runs it too. */
     @Test
-    void acceptsAGitOwnedByTheOwnerOfTheDeveloperDirectory() throws IOException {
-        for (Path p = candidate; !p.equals(developer.getParent()); p = p.getParent()) {
-            owners.put(p.toRealPath(), "dev");
-        }
+    void acceptsADeveloperDirectoryThatBelongsToTheUser() throws IOException {
+        ownDeveloperDirectory("me");
 
         assertEquals(candidate.toRealPath().toString(), choose(env()));
+    }
+
+    /** On a machine with several admins, another one could copy an Xcode of their own into /Applications. */
+    @Test
+    void refusesADeveloperDirectoryOfAnotherUser() throws IOException {
+        ownDeveloperDirectory("dev");
+
+        assertEquals("git", choose(env()));
+    }
+
+    @Test
+    void aChosenGitThatDisappearsFallsBackToPath() throws IOException {
+        GitRunner runner = new GitRunner(new GitExecutable.Cache(() -> host(MAC, env()), () -> List.of("same")));
+        assertEquals("real", runner.check(null, List.of("--version")).out().strip());
+
+        Files.delete(candidate);
+
+        assertTrue(runner.check(null, List.of("--version")).out().startsWith("git version"));
+    }
+
+    @Test
+    void aChosenGitThatMovedIsChosenAgain() throws IOException {
+        GitRunner runner = new GitRunner(new GitExecutable.Cache(() -> host(MAC, env()), () -> List.of("same")));
+        assertEquals("real", runner.check(null, List.of("--version")).out().strip());
+
+        Files.delete(candidate);
+        Path moved = script(developer.resolve("usr/bin/git-moved"), "echo moved");
+        xcrun("printf '%s\\n' '" + moved + "'");
+
+        assertEquals("moved", runner.check(null, List.of("--version")).out().strip());
+    }
+
+    /** Chosen again, the same file passes every check; it still cannot start, so PATH is kept. */
+    @Test
+    void aChosenGitThatStillCannotStartIsDropped() throws IOException {
+        GitExecutable.Cache cache = new GitExecutable.Cache(() -> host(MAC, env()), () -> List.of("same"));
+        String chosen = cache.get();
+        assertEquals(candidate.toRealPath().toString(), chosen);
+
+        assertEquals("git", cache.failed(chosen));
+        assertEquals("git", cache.get());
+        assertEquals(null, cache.failed("git"));
+    }
+
+    @Test
+    void aChangedKeyChoosesAgain() throws IOException {
+        AtomicReference<String> key = new AtomicReference<>("a");
+        GitExecutable.Cache cache = new GitExecutable.Cache(() -> host(MAC, env()), () -> List.of(key.get()));
+        cache.get();
+        Files.delete(xcrunRan);
+
+        cache.get();
+        assertFalse(Files.exists(xcrunRan), "the same key reuses the choice");
+        key.set("b");
+        cache.get();
+        assertTrue(Files.exists(xcrunRan), "a new key chooses again");
+    }
+
+    @Test
+    void onWindowsTheOverrideMustBeAnExe() throws IOException {
+        for (String name : List.of("git.exe", "GIT.EXE")) {
+            Path exe = script(tmp.resolve("win-" + name + "/" + name), "echo exe");
+            Map<String, String> env = env();
+            env.put("INGOT_GIT", exe.toString());
+            assertEquals(exe.toRealPath().toString(), GitExecutable.choose(host("Windows 11", env)).executable());
+        }
+        for (String name : List.of("git.cmd", "git.bat", "git.BAT", "git", "git.ps1", "git.com", "git.exe.cmd")) {
+            Path other = script(tmp.resolve("win-" + name + "/" + name), "echo other");
+            Map<String, String> env = env();
+            env.put("INGOT_GIT", other.toString());
+            IngotException e = assertThrows(IngotException.class, () -> GitExecutable.choose(host("Windows 11", env)), name);
+            assertTrue(e.getMessage().contains(".exe"), e.getMessage());
+        }
+    }
+
+    @Test
+    void anInterruptKillsWhatXcrunStarted() throws Exception {
+        Path pid = tmp.resolve("child.pid");
+        xcrun("sleep 30 &\necho $! > '" + pid + "'\nwait");
+        Thread chooser = Thread.ofPlatform().start(() -> GitExecutable.choose(host(MAC, env())));
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while ((!Files.exists(pid) || Files.readString(pid).isBlank()) && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        ProcessHandle child = ProcessHandle.of(Long.parseLong(Files.readString(pid).strip())).orElseThrow();
+        try {
+            chooser.interrupt();
+            chooser.join(Duration.ofSeconds(10));
+            child.onExit().completeOnTimeout(child, 5, TimeUnit.SECONDS).join();
+
+            assertFalse(child.isAlive(), "the child of xcrun outlived the interrupted choice");
+        } finally {
+            child.destroyForcibly();
+        }
     }
 
     @Test
@@ -304,6 +399,12 @@ class GitExecutableTest {
         Map<String, String> env = new HashMap<>();
         env.put("PATH", path);
         return env;
+    }
+
+    private void ownDeveloperDirectory(String owner) throws IOException {
+        for (Path p = candidate; !p.equals(developer.getParent()); p = p.getParent()) {
+            owners.put(p.toRealPath(), owner);
+        }
     }
 
     private void xcrun(String body) throws IOException {

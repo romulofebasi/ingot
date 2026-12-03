@@ -24,8 +24,9 @@ Accepted
 The system `git` is the first `git` on `PATH`, with one exception. On macOS, when that is the
 `/usr/bin/git` shim, Ingot runs the git the shim would run (`/usr/bin/xcrun --find git`, once per
 process), only if it is a regular executable inside the active developer directory or the
-Command Line Tools, and it and its directories up to that root belong to root or the root's owner
-and are not writable by group or others; otherwise `PATH` is kept. The shim costs about 10 ms per
+Command Line Tools, that root belongs to root or the current user, and the file and its
+directories up to that root belong to root or the root's owner and are not writable by group or
+others; otherwise `PATH` is kept. The shim costs about 10 ms per
 process ([benchmarks.md](../benchmarks.md#the-macos-git-shim-ing-57)). `INGOT_GIT` names a git
 explicitly, or `path` keeps `PATH`. Credentials still flow only through git: the binary is the
 same one the shim runs, with the same configuration and helpers

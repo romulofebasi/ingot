@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Chooses the git executable {@link GitRunner} starts (ING-57, docs/security.md#the-git-binary).
@@ -27,10 +28,11 @@ import java.util.function.Function;
  * when the git on {@code PATH} is the system shim {@code /usr/bin/git}, which runs {@code xcrun}
  * on every call (about 10 ms), Ingot runs the git the shim would run, found once per process with
  * {@code /usr/bin/xcrun --find git}, but only when that file is a regular executable inside the
- * active developer directory ({@code xcode-select -p}) or the Command Line Tools, and it and every
- * directory up to that root belong to root or the owner of that root and are not writable by
- * group or others. Any doubt keeps the git on {@code PATH}. {@code INGOT_GIT} overrides the
- * choice: an absolute path, or {@code path} to keep the git on {@code PATH}.
+ * active developer directory ({@code xcode-select -p}) or the Command Line Tools, that root
+ * belongs to root or the current user, and the file and every directory up to that root belong to
+ * root or the owner of that root and are not writable by group or others. Any doubt keeps the git
+ * on {@code PATH}. {@code INGOT_GIT} overrides the choice: an absolute path (a {@code .exe} on
+ * Windows), or {@code path} to keep the git on {@code PATH}.
  */
 final class GitExecutable {
     /** The environment variable that overrides the choice. */
@@ -71,39 +73,108 @@ final class GitExecutable {
 
     private record Cached(List<String> key, Choice choice, String error) {}
 
-    private static final Object LOCK = new Object();
-    private static volatile Cached cached;
+    /** Where {@code xcode-select -s} records the active developer directory. */
+    private static final Path XCODE_SELECT_LINK = Path.of("/var/db/xcode_select_link");
+
+    /** The choice of this process. */
+    static final Cache SYSTEM = new Cache(Host::system, GitExecutable::systemKey);
 
     private GitExecutable() {}
 
     /**
-     * The executable for this process, chosen once and chosen again only when {@code INGOT_GIT},
-     * {@code PATH} or {@code DEVELOPER_DIR} change (a Gradle daemon runs builds with different
-     * environments).
-     *
-     * @throws IngotException when {@code INGOT_GIT} names a git Ingot does not trust
+     * A choice made once and made again when its key changes, or when the chosen executable
+     * cannot be started (a long-lived Gradle daemon outlives an Xcode update).
      */
-    static String system() {
-        Map<String, String> env = System.getenv();
-        List<String> key = Arrays.asList(env.get(ENV), env.get("PATH"), env.get("DEVELOPER_DIR"));
-        Cached c = cached;
-        if (c == null || !c.key().equals(key)) {
-            synchronized (LOCK) {
-                c = cached;
-                if (c == null || !c.key().equals(key)) {
-                    try {
-                        c = new Cached(key, choose(Host.system()), null);
-                    } catch (IngotException e) {
-                        c = new Cached(key, null, e.getMessage());
+    static final class Cache {
+        private final Supplier<Host> host;
+        private final Supplier<List<String>> key;
+        private final Object lock = new Object();
+        private volatile Cached cached;
+
+        Cache(Supplier<Host> host, Supplier<List<String>> key) {
+            this.host = host;
+            this.key = key;
+        }
+
+        /**
+         * The executable to start.
+         *
+         * @throws IngotException when {@code INGOT_GIT} names a git Ingot does not trust
+         */
+        String get() {
+            List<String> k = key.get();
+            Cached c = cached;
+            if (c == null || !c.key().equals(k)) {
+                synchronized (lock) {
+                    c = cached;
+                    if (c == null || !c.key().equals(k)) {
+                        c = compute(k);
+                        cached = c;
                     }
-                    cached = c;
                 }
             }
+            if (c.error() != null) {
+                throw new IngotException(c.error());
+            }
+            return c.choice().executable();
         }
-        if (c.error() != null) {
-            throw new IngotException(c.error());
+
+        /**
+         * {@code executable}, a choice of this cache, could not be started: chooses once more, and
+         * keeps the git on {@code PATH} when the new choice is the same file. Returns what to start
+         * instead, or {@code null} when there is nothing else to try.
+         */
+        String failed(String executable) {
+            if (executable.equals(ON_PATH)) {
+                return null;
+            }
+            synchronized (lock) {
+                Cached c = cached;
+                if (c == null || c.choice() == null) {
+                    return null;
+                }
+                if (!c.choice().executable().equals(executable)) {
+                    // Another thread chose again already.
+                    return c.choice().executable();
+                }
+                Cached again = compute(c.key());
+                if (again.choice() != null && again.choice().executable().equals(executable)) {
+                    again = new Cached(c.key(), new Choice(ON_PATH, executable + " could not be started"), null);
+                }
+                cached = again;
+                LOG.log(System.Logger.Level.DEBUG, () -> "ingot: " + executable + " could not be started; chose again");
+                return again.choice() == null ? null : again.choice().executable();
+            }
         }
-        return c.choice().executable();
+
+        private Cached compute(List<String> k) {
+            try {
+                return new Cached(k, choose(host.get()), null);
+            } catch (IngotException e) {
+                return new Cached(k, null, e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * The values a choice of this process depends on: {@code INGOT_GIT}, {@code PATH},
+     * {@code DEVELOPER_DIR} (a Gradle daemon runs builds with different environments) and the
+     * developer directory {@code xcode-select -s} chose.
+     */
+    private static List<String> systemKey() {
+        Map<String, String> env = System.getenv();
+        String selected = null;
+        try {
+            selected = Files.readSymbolicLink(XCODE_SELECT_LINK).toString();
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            // Not macOS, or nothing selected: the environment is the whole key.
+        }
+        return Arrays.asList(env.get(ENV), env.get("PATH"), env.get("DEVELOPER_DIR"), selected);
+    }
+
+    /** The executable for this process ({@link #SYSTEM}). */
+    static String system() {
+        return SYSTEM.get();
     }
 
     /** Chooses the executable on {@code host}. */
@@ -152,8 +223,9 @@ final class GitExecutable {
         for (Path root : roots) {
             if (real.startsWith(root) && !real.equals(root)) {
                 String rootOwner = host.owner().apply(root);
-                if (rootOwner == null) {
-                    return new Choice(ON_PATH, "cannot read the owner of " + root);
+                if (rootOwner == null || !owners(host.user()).contains(rootOwner)) {
+                    // Several admins can write /Applications; one could install an Xcode of their own.
+                    return new Choice(ON_PATH, root + " belongs to " + rootOwner + ", neither root nor " + host.user());
                 }
                 String refusal = untrusted(host, real, root, owners(rootOwner));
                 return refusal == null
@@ -170,6 +242,10 @@ final class GitExecutable {
             throw refused(value, "it is not an absolute path");
         }
         Path real = realPath(given);
+        if (windows(host.os()) && (real == null || !real.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".exe"))) {
+            // Git's arguments carry URLs from manifests; a .cmd or .bat would pass them through cmd.exe.
+            throw refused(value, "on Windows it must be a .exe file");
+        }
         if (real == null || !Files.isRegularFile(real, LinkOption.NOFOLLOW_LINKS) || !Files.isExecutable(real)) {
             throw refused(value, "it is not an executable file");
         }
@@ -178,6 +254,10 @@ final class GitExecutable {
             throw refused(value, refusal);
         }
         return real.toString();
+    }
+
+    private static boolean windows(String os) {
+        return os.toLowerCase(Locale.ROOT).startsWith("windows");
     }
 
     /** Root and {@code also}, when it names someone. */
@@ -280,6 +360,7 @@ final class GitExecutable {
             }
             reader.join(timeout);
         } catch (InterruptedException e) {
+            p.descendants().forEach(ProcessHandle::destroyForcibly);
             p.destroyForcibly();
             Thread.currentThread().interrupt();
             return Optional.empty();

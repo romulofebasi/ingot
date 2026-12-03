@@ -26,17 +26,25 @@ public final class GitRunner {
         }
     }
 
-    /** The executable to start, or {@code null} for the one {@link GitExecutable} chooses. */
+    /** The executable to start, or {@code null} for the one {@link #choice} chooses. */
     private final String executable;
+    private final GitExecutable.Cache choice;
 
     /** Runs the git of {@code PATH}, or on macOS the git its shim would run (docs/security.md#the-git-binary). */
     public GitRunner() {
-        this.executable = null;
+        this(GitExecutable.SYSTEM);
     }
 
     /** Runs {@code executable}, a command name looked up on {@code PATH} or a path. */
     public GitRunner(String executable) {
         this.executable = Objects.requireNonNull(executable, "executable");
+        this.choice = null;
+    }
+
+    /** Runs the git {@code choice} chooses; tests pass their own. */
+    GitRunner(GitExecutable.Cache choice) {
+        this.executable = null;
+        this.choice = Objects.requireNonNull(choice, "choice");
     }
 
     /** Runs git in {@code dir} (or the current directory when {@code null}). */
@@ -46,21 +54,7 @@ public final class GitRunner {
 
     /** Runs git with {@code stdin} written from a separate thread, so large inputs cannot deadlock. */
     public Result run(Path dir, List<String> args, byte[] stdin) {
-        List<String> command = new ArrayList<>();
-        command.add(executable != null ? executable : GitExecutable.system());
-        command.addAll(args);
-        ProcessBuilder pb = new ProcessBuilder(command);
-        if (dir != null) {
-            pb.directory(dir.toFile());
-        }
-        pb.environment().put("GIT_TERMINAL_PROMPT", "0");
-        pb.environment().put("LC_ALL", "C");
-        Process p;
-        try {
-            p = pb.start();
-        } catch (IOException e) {
-            throw new IngotException("cannot run git (" + e.getMessage() + "). Ingot needs git 2.30 or newer on the PATH.", e);
-        }
+        Process p = launch(dir, args);
         Thread writer = Thread.ofVirtual().start(() -> {
             try (OutputStream in = p.getOutputStream()) {
                 if (stdin != null) {
@@ -91,6 +85,37 @@ public final class GitRunner {
             Thread.currentThread().interrupt();
             throw new IngotException("interrupted while running git " + String.join(" ", args), e);
         }
+    }
+
+    private Process launch(Path dir, List<String> args) {
+        String git = executable != null ? executable : choice.get();
+        try {
+            try {
+                return start(git, dir, args);
+            } catch (IOException e) {
+                // A chosen git may be gone since it was chosen (Xcode updated under a Gradle daemon).
+                String instead = executable == null ? choice.failed(git) : null;
+                if (instead == null) {
+                    throw e;
+                }
+                return start(instead, dir, args);
+            }
+        } catch (IOException e) {
+            throw new IngotException("cannot run git (" + e.getMessage() + "). Ingot needs git 2.30 or newer on the PATH.", e);
+        }
+    }
+
+    private static Process start(String git, Path dir, List<String> args) throws IOException {
+        List<String> command = new ArrayList<>();
+        command.add(git);
+        command.addAll(args);
+        ProcessBuilder pb = new ProcessBuilder(command);
+        if (dir != null) {
+            pb.directory(dir.toFile());
+        }
+        pb.environment().put("GIT_TERMINAL_PROMPT", "0");
+        pb.environment().put("LC_ALL", "C");
+        return pb.start();
     }
 
     /** Runs git and fails with its stderr when the exit code is not zero. */
