@@ -204,7 +204,8 @@ class AnnotationProcessorsMavenTest {
     @Test
     void aProcessorJarWhoseHashDiffersFromTheLockIsRefused() throws Exception {
         manifest(true);
-        assertEquals(0, maven("package").exit());
+        Run pinning = maven("package");
+        assertEquals(0, pinning.exit(), pinning.output());
         Path lock = app.resolve("ingot.lock");
         String pinned = pinned().getFirst().hash();
         String forged = "sha256:" + "0".repeat(64);

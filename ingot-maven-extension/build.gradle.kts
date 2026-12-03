@@ -34,19 +34,21 @@ publishing {
             from(components["java"])
         }
     }
-    repositories {
-        // The functional tests use this directory as Maven's local repository, so the
-        // extension named in .mvn/extensions.xml is found there without a remote repository.
-        maven {
-            name = "testLocal"
-            url = uri(layout.buildDirectory.dir("maven-test/repository"))
-        }
-    }
 }
 
-val repository = layout.buildDirectory.dir("maven-test/repository").get().asFile.absolutePath
-
 testedMaven.forEachIndexed { index, version ->
+    // Maven's local repository of the functional tests on this version. The extension named in
+    // .mvn/extensions.xml is published there, so it is found without a remote repository. Each
+    // version has its own (ING-58): the test tasks run in parallel, the first build of each
+    // downloads its plugins into it, and Maven 3.9, 3.10 and 4.0 lock and track a local
+    // repository in ways that do not exclude one another, so a shared one is written by two
+    // Maven processes at once. Within a task the tests, and so the Maven builds, run one at a time.
+    val repository = layout.buildDirectory.dir("maven-test/repository-$version")
+    val publishRepository = "TestLocal" + version.replace(Regex("[^A-Za-z0-9]"), "_")
+    publishing.repositories.maven {
+        name = publishRepository
+        url = uri(repository)
+    }
     val distribution = configurations.create("maven-$version") {
         isCanBeConsumed = false
         isTransitive = false
@@ -58,10 +60,10 @@ testedMaven.forEachIndexed { index, version ->
         into(layout.buildDirectory.dir("maven-test/distribution-$version"))
     }
     val configure: Test.() -> Unit = {
-        dependsOn("publishMavenPublicationToTestLocalRepository", unpack)
+        dependsOn("publishMavenPublicationTo${publishRepository}Repository", unpack)
         val home = layout.buildDirectory.dir("maven-test/distribution-$version/apache-maven-$version").get().asFile.absolutePath
         systemProperty("ingot.mavenHome", home)
-        systemProperty("ingot.mavenRepository", repository)
+        systemProperty("ingot.mavenRepository", repository.get().asFile.absolutePath)
         systemProperty("ingot.extensionVersion", project.version.toString())
     }
     if (index == 0) {
@@ -72,8 +74,6 @@ testedMaven.forEachIndexed { index, version ->
             group = "verification"
             testClassesDirs = sourceSets.test.get().output.classesDirs
             classpath = sourceSets.test.get().runtimeClasspath
-            // Both tasks share Maven's local repository; one Maven build at a time writes it.
-            mustRunAfter(tasks.test)
             configure()
         }
         tasks.check { dependsOn(extra) }

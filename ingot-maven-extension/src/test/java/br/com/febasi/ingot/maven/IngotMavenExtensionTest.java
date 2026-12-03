@@ -15,8 +15,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
@@ -264,6 +266,22 @@ class IngotMavenExtensionTest {
                   </dependencies>
                 </project>
                 """.formatted(artifact, dependencies), StandardCharsets.UTF_8);
+        checksums(dir);
+    }
+
+    /**
+     * The {@code .sha1} of every file in {@code dir}, as a real repository serves them: Maven 4
+     * fails a download that has none (its checksum policy is {@code fail}).
+     */
+    private static void checksums(Path dir) throws Exception {
+        List<Path> files;
+        try (Stream<Path> s = Files.list(dir)) {
+            files = s.filter(f -> !f.getFileName().toString().endsWith(".sha1")).toList();
+        }
+        for (Path f : files) {
+            byte[] sha1 = MessageDigest.getInstance("SHA-1").digest(Files.readAllBytes(f));
+            Files.writeString(f.resolveSibling(f.getFileName() + ".sha1"), HexFormat.of().formatHex(sha1), StandardCharsets.UTF_8);
+        }
     }
 
     /** A package whose only class says which copy of com.acme.upstream is on the class path. */
@@ -739,6 +757,7 @@ class IngotMavenExtensionTest {
                   <version>1.0.0</version>
                 </project>
                 """.formatted(name), StandardCharsets.UTF_8);
+        checksums(dir);
     }
 
     /**
