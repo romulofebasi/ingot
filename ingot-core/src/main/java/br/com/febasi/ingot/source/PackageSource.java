@@ -115,4 +115,25 @@ public interface PackageSource {
     default Optional<java.nio.file.Path> home() {
         return Optional.empty();
     }
+
+    /**
+     * What a source keeps open between calls while a session is open, such as the git
+     * processes that read a mirror (ING-56). Closing it releases them; calls made after the
+     * last session closed still work, without keeping anything open.
+     */
+    interface Session extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    /**
+     * Opens a session: until it is closed, the source may keep what it opens for one call
+     * open for the next. Sessions nest, and what they keep is released when the last one
+     * closes, so a command opens one around everything it reads and callers inside it may
+     * open their own. Views of a source ({@link #offline()} and the like) share its sessions.
+     * The default keeps nothing.
+     */
+    default Session session() {
+        return () -> {};
+    }
 }

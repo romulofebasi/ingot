@@ -224,9 +224,12 @@ class ParallelResolutionTest {
             delete(tmp.resolve("home"));
             slow.reset();
             run(app, tmp.resolve("home"), slow.runner(), jobs, true);
-            int peak = slow.maxConcurrent();
+            // The cat-file reader of each mirror stays open, idle between reads, for the whole
+            // command (ING-56); it only works for an operation that holds one of the jobs.
+            int peak = slow.maxConcurrent(subcommand -> !subcommand.equals("cat-file"));
             assertTrue(peak <= jobs, "jobs " + jobs + ", peak " + peak);
             assertTrue(jobs == 1 || peak >= 2, "jobs " + jobs + " should run git concurrently, peak " + peak);
+            assertTrue(slow.maxConcurrent(subcommand -> subcommand.equals("cat-file")) <= 12, "one reader per mirror at most");
         }
     }
 

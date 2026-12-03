@@ -155,10 +155,10 @@ class VerifyOnceTest {
     @Test
     void verifyHashesEveryTreeAgainAndKeepsTrustingNothing() {
         verifying().lock(true, true);
-        assertEquals(2, git.calls().stream().filter("ls-tree"::equals).count(), "calls: " + git.calls());
+        assertEquals(2, git.calls().stream().filter("cat-file"::equals).count(), "calls: " + git.calls());
         git.reset();
         verifying().fetch();
-        assertEquals(2, git.calls().stream().filter("ls-tree"::equals).count(), "calls: " + git.calls());
+        assertEquals(2, git.calls().stream().filter("cat-file"::equals).count(), "calls: " + git.calls());
         assertEquals(List.of(), git.networkCalls());
     }
 
@@ -172,7 +172,7 @@ class VerifyOnceTest {
         assertTrue(r.offline());
         assertEquals(before, r.sources().get(DECIMAL));
         assertTrue(Files.isRegularFile(tree.resolve(NESTED)), "the tree is written again from the mirror");
-        assertTrue(git.calls().contains("ls-tree"), "calls: " + git.calls());
+        assertTrue(git.calls().contains("cat-file"), "calls: " + git.calls());
         assertEquals(List.of(), git.networkCalls());
 
         git.reset();
@@ -231,7 +231,7 @@ class VerifyOnceTest {
 
         Workspace.LockResult r = workspace().lock(true, true);
         assertTrue(r.offline());
-        assertEquals(2, git.calls().stream().filter("ls-tree"::equals).count(), "both trees are hashed again: " + git.calls());
+        assertEquals(2, git.calls().stream().filter("cat-file"::equals).count(), "both trees are hashed again: " + git.calls());
         assertEquals(List.of("decimal", "money"), r.resolution().packages().stream().map(p -> p.manifest().pkg().name()).toList());
 
         git.reset();
@@ -252,7 +252,7 @@ class VerifyOnceTest {
         }
         Workspace.LockResult r = workspace().lock(true, true);
         assertTrue(r.offline());
-        assertEquals(2, git.calls().stream().filter("ls-tree"::equals).count(), "both trees are checked again: " + git.calls());
+        assertEquals(2, git.calls().stream().filter("cat-file"::equals).count(), "both trees are checked again: " + git.calls());
 
         git.reset();
         warmCommands();
@@ -270,7 +270,7 @@ class VerifyOnceTest {
             Files.write(record, new byte[] {0, (byte) 0xff, 'x', '\n'});
         }
         warmCommands();
-        assertTrue(git.calls().contains("ls-tree"), "calls: " + git.calls());
+        assertTrue(git.calls().contains("cat-file"), "calls: " + git.calls());
     }
 
     @Test

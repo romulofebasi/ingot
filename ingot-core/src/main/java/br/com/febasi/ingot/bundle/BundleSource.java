@@ -90,6 +90,12 @@ public final class BundleSource implements PackageSource {
         return entry(ref, commit).isPresent() ? Optional.empty() : fallback.verifiedTree(ref, label, commit, hash);
     }
 
+    /** The sessions of the source this bundle falls back to; reading the bundle keeps nothing open. */
+    @Override
+    public Session session() {
+        return fallback.session();
+    }
+
     /** The bundle, and the offline view of the other source, or nothing beyond the bundle when it has none. */
     @Override
     public Optional<PackageSource> offline() {

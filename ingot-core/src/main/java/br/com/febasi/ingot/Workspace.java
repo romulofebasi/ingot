@@ -348,12 +348,14 @@ public final class Workspace {
             throw new IngotException(Lockfile.FILE_NAME + " is out of date with " + ManifestParser.FILE_NAME
                     + "; run `ingot lock` and commit the result");
         }
-        Optional<PackageSource> cache = answeredByCache(lock.get(), sourceFor(lock, false));
-        if (cache.isEmpty()) {
-            throw new IngotException("the cache does not hold every commit of " + Lockfile.FILE_NAME
-                    + "; run `ingot fetch`, or pass --refresh to read the git hosts");
+        try (PackageSource.Session _ = this.source.session()) {
+            Optional<PackageSource> cache = answeredByCache(lock.get(), sourceFor(lock, false));
+            if (cache.isEmpty()) {
+                throw new IngotException("the cache does not hold every commit of " + Lockfile.FILE_NAME
+                        + "; run `ingot fetch`, or pass --refresh to read the git hosts");
+            }
+            return fromLock(lock.get(), cache.get(), false).resolution();
         }
-        return fromLock(lock.get(), cache.get(), false).resolution();
     }
 
     /** Same as {@link #lock(boolean, boolean, boolean)} with the fast path allowed. */
@@ -391,6 +393,13 @@ public final class Workspace {
      * matching bundle fails (docs/bundle.md, threat model).
      */
     private LockResult lock(boolean locked, boolean write, boolean refresh, boolean bundles) {
+        // One session for resolution and materialization: each mirror is read by one process (ING-56).
+        try (PackageSource.Session _ = this.source.session()) {
+            return lockInSession(locked, write, refresh, bundles);
+        }
+    }
+
+    private LockResult lockInSession(boolean locked, boolean write, boolean refresh, boolean bundles) {
         Optional<Lockfile> existing = lockfile();
         if (locked && existing.isEmpty()) {
             throw new IngotException("there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first");
@@ -485,6 +494,12 @@ public final class Workspace {
 
     /** {@link #fetch(boolean)}; without {@code bundles} no vendored or imported tree is read, as export needs. */
     private List<Materialized> fetch(boolean refresh, boolean bundles) {
+        try (PackageSource.Session _ = this.source.session()) {
+            return fetchInSession(refresh, bundles);
+        }
+    }
+
+    private List<Materialized> fetchInSession(boolean refresh, boolean bundles) {
         Lockfile lock = lockfile().orElseThrow(() -> new IngotException(
                 "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
         PackageSource source = bundles ? commandSource(Optional.of(lock), true, refresh) : this.source;
@@ -519,6 +534,12 @@ public final class Workspace {
      * unless {@code refresh} is set.
      */
     public Map<String, Object> model(boolean fetch, boolean refresh) {
+        try (PackageSource.Session _ = this.source.session()) {
+            return modelInSession(fetch, refresh);
+        }
+    }
+
+    private Map<String, Object> modelInSession(boolean fetch, boolean refresh) {
         if (!fetch && !refresh) {
             Optional<Lockfile> lock = lockfile();
             Optional<PackageSource> cache = lock.flatMap(l -> answeredByCache(l, sourceFor(lock, false)));

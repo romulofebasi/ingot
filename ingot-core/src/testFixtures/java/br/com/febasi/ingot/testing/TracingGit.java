@@ -62,9 +62,20 @@ public final class TracingGit {
 
     /** The largest number of git processes that ran at the same time since the last reset. */
     public int maxConcurrent() {
+        return maxConcurrent(subcommand -> true);
+    }
+
+    /**
+     * The largest number of git processes whose subcommand {@code counted} accepts that ran at
+     * the same time since the last reset.
+     */
+    public int maxConcurrent(java.util.function.Predicate<String> counted) {
         int running = 0;
         int max = 0;
         for (String line : lines()) {
+            if (line.length() < 2 || !counted.test(line.substring(2))) {
+                continue;
+            }
             running += line.startsWith("+ ") ? 1 : line.startsWith("- ") ? -1 : 0;
             max = Math.max(max, running);
         }
