@@ -53,9 +53,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-
-      - name: Gradle
-        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+          cache: gradle
 
       # xmllint reads the POMs in scripts/check-bundle.sh.
       - name: xmllint

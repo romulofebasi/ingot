@@ -140,17 +140,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # No Gradle cache: the published artifacts are built from the tag alone.
       - name: JDK
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "25"
-
-      # No Gradle cache: the published artifacts are built from the tag alone.
-      - name: Gradle
-        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
-        with:
-          cache-disabled: true
 
       - name: Tag matches the build version
         run: |
