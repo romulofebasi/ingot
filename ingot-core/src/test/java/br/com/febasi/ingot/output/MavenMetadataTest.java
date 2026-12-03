@@ -2,8 +2,6 @@ package br.com.febasi.ingot.output;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -16,6 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * ADR-0017: the POM and the Gradle module metadata of a compiled package carry the kind of
@@ -62,9 +62,9 @@ class MavenMetadataTest {
         for (JsonNode v : module.get("variants")) {
             List<String> deps = new ArrayList<>();
             if (v.has("dependencies")) {
-                v.get("dependencies").forEach(d -> deps.add(d.get("module").asText()));
+                v.get("dependencies").forEach(d -> deps.add(d.get("module").asString()));
             }
-            out.put(v.get("name").asText(), deps);
+            out.put(v.get("name").asString(), deps);
         }
         return out;
     }

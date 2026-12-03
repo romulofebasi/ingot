@@ -12,8 +12,6 @@ import br.com.febasi.ingot.resolve.Classpaths;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.GitFixture;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -21,6 +19,8 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * ING-42 (ADR-0017) end to end over real git repositories: kinds of dependencies in
@@ -120,22 +120,22 @@ class DependencyKindsTest {
 
         JsonNode lib = null;
         for (JsonNode p : json.get("packages")) {
-            if (p.get("path").asText().equals(LIB)) {
+            if (p.get("path").asString().equals(LIB)) {
                 lib = p;
             }
         }
         assertEquals(List.of(API, BINDING, PLUGIN, SHARED), new ObjectMapper().convertValue(lib.get("dependencies"), List.class));
         JsonNode kinds = lib.get("dependencyKinds");
-        assertEquals("compile-only", kinds.get(API).get("kind").asText());
-        assertEquals("runtime-only", kinds.get(BINDING).get("kind").asText());
+        assertEquals("compile-only", kinds.get(API).get("kind").asString());
+        assertEquals("runtime-only", kinds.get(BINDING).get("kind").asString());
         assertTrue(kinds.get(PLUGIN).get("optional").asBoolean());
         assertNull(kinds.get(PLUGIN).get("kind"), "optional is a compile dependency; compile is not written");
         JsonNode servlet = lib.get("maven").get(0);
-        assertEquals("compile-only", servlet.get("kind").asText());
+        assertEquals("compile-only", servlet.get("kind").asString());
         assertNull(servlet.get("optional"));
         assertNull(json.get("root").get("dependencyKinds"), "without kinds the root is written as before");
         for (JsonNode p : json.get("packages")) {
-            if (!p.get("path").asText().equals(LIB)) {
+            if (!p.get("path").asString().equals(LIB)) {
                 assertNull(p.get("dependencyKinds"), p.toString());
             }
         }

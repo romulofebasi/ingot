@@ -15,14 +15,11 @@ import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.GitFixture;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.networknt.schema.JsonSchema;
-import com.networknt.schema.JsonSchemaFactory;
+import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaLocation;
-import com.networknt.schema.SchemaValidatorsConfig;
-import com.networknt.schema.SpecVersion;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
+import com.networknt.schema.SpecificationVersion;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.net.URLEncoder;
@@ -38,6 +35,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * ING-49 through {@code Main}: {@code ingot sbom} and {@code ingot licenses} on a project whose
@@ -158,17 +158,19 @@ class SbomCommandTest {
         repo.close();
     }
 
-    private static JsonSchema cycloneDxSchema() {
-        JsonSchemaFactory f = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V7,
-                b -> b.schemaMappers(m -> m.mapPrefix("http://cyclonedx.org/schema/", "classpath:sbom-schemas/cyclonedx/")));
-        return f.getSchema(SchemaLocation.of("http://cyclonedx.org/schema/bom-1.6.schema.json"),
-                SchemaValidatorsConfig.builder().formatAssertionsEnabled(true).build());
+    private static final SchemaRegistryConfig FORMAT_ASSERTIONS =
+            SchemaRegistryConfig.builder().formatAssertionsEnabled(true).build();
+
+    private static Schema cycloneDxSchema() {
+        SchemaRegistry registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7, b -> b
+                .schemaIdResolvers(m -> m.mapPrefix("http://cyclonedx.org/schema/", "classpath:sbom-schemas/cyclonedx/"))
+                .schemaRegistryConfig(FORMAT_ASSERTIONS));
+        return registry.getSchema(SchemaLocation.of("http://cyclonedx.org/schema/bom-1.6.schema.json"));
     }
 
-    private static JsonSchema spdxSchema() {
-        return JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V7).getSchema(
-                SchemaLocation.of("classpath:sbom-schemas/spdx/spdx-2.3.schema.json"),
-                SchemaValidatorsConfig.builder().formatAssertionsEnabled(true).build());
+    private static Schema spdxSchema() {
+        return SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7, b -> b.schemaRegistryConfig(FORMAT_ASSERTIONS))
+                .getSchema(SchemaLocation.of("classpath:sbom-schemas/spdx/spdx-2.3.schema.json"));
     }
 
     private static JsonNode cycloneDx(String... extra) throws Exception {
@@ -181,7 +183,7 @@ class SbomCommandTest {
 
     private static JsonNode component(JsonNode bom, String purl) {
         for (JsonNode c : bom.get("components")) {
-            if (c.get("purl").asText().equals(purl)) {
+            if (c.get("purl").asString().equals(purl)) {
                 return c;
             }
         }
@@ -190,8 +192,8 @@ class SbomCommandTest {
 
     private static String property(JsonNode component, String name) {
         for (JsonNode p : component.get("properties")) {
-            if (p.get("name").asText().equals(name)) {
-                return p.get("value").asText();
+            if (p.get("name").asString().equals(name)) {
+                return p.get("value").asString();
             }
         }
         return null;
@@ -221,10 +223,10 @@ class SbomCommandTest {
     @Test
     void cycloneDxValidatesAgainstTheOfficialSchema() throws Exception {
         JsonNode bom = cycloneDx();
-        assertEquals(Set.of(), cycloneDxSchema().validate(bom));
-        assertEquals("1.6", bom.get("specVersion").asText());
-        assertEquals("billing", bom.get("metadata").get("component").get("name").asText());
-        assertEquals("Apache-2.0", bom.get("metadata").get("component").get("licenses").get(0).get("expression").asText());
+        assertEquals(List.of(), cycloneDxSchema().validate(bom));
+        assertEquals("1.6", bom.get("specVersion").asString());
+        assertEquals("billing", bom.get("metadata").get("component").get("name").asString());
+        assertEquals("Apache-2.0", bom.get("metadata").get("component").get("licenses").get(0).get("expression").asString());
         // The validator is not vacuous: a broken document fails.
         ((ObjectNode) bom).put("bomFormat", "SPDX");
         assertFalse(cycloneDxSchema().validate(bom).isEmpty());
@@ -235,23 +237,23 @@ class SbomCommandTest {
         JsonNode bom = cycloneDx();
         JsonNode money = component(bom, moneyPurl());
         LockEntry m = entry(MONEY);
-        assertEquals(m.hash().substring("sha256:".length()), money.get("hashes").get(0).get("content").asText());
-        assertEquals("SHA-256", money.get("hashes").get(0).get("alg").asText());
+        assertEquals(m.hash().substring("sha256:".length()), money.get("hashes").get(0).get("content").asString());
+        assertEquals("SHA-256", money.get("hashes").get(0).get("alg").asString());
         assertEquals(m.commit(), property(money, "ingot:commit"));
         assertEquals(m.hash(), property(money, "ingot:content-hash"));
         assertEquals("v1.4.2", property(money, "ingot:tag"));
-        assertEquals(m.source(), money.get("externalReferences").get(0).get("url").asText());
+        assertEquals(m.source(), money.get("externalReferences").get(0).get("url").asString());
 
         // Another host: a generic purl whose vcs_url names the source and the commit.
         JsonNode dec = component(bom, decimalPurl());
-        assertEquals(entry(DECIMAL).hash().substring("sha256:".length()), dec.get("hashes").get(0).get("content").asText());
-        assertEquals("MIT", dec.get("licenses").get(0).get("expression").asText());
+        assertEquals(entry(DECIMAL).hash().substring("sha256:".length()), dec.get("hashes").get(0).get("content").asString());
+        assertEquals("MIT", dec.get("licenses").get(0).get("expression").asString());
 
         // A package in a subdirectory: the repository's purl with the subdirectory as subpath.
         JsonNode lib = component(bom, libPurl());
         assertEquals("lib", property(lib, "ingot:subdir"));
         assertEquals("lib/v1.2.0", property(lib, "ingot:tag"));
-        assertEquals("LicenseRef-Acme-Internal", lib.get("licenses").get(0).get("expression").asText());
+        assertEquals("LicenseRef-Acme-Internal", lib.get("licenses").get(0).get("expression").asString());
     }
 
     @Test
@@ -259,14 +261,14 @@ class SbomCommandTest {
         JsonNode bom = cycloneDx();
         JsonNode api = component(bom, "pkg:maven/com.example/api@1.0");
         assertEquals(lock.maven().find("com.example:api").orElseThrow().hash().substring("sha256:".length()),
-                api.get("hashes").get(0).get("content").asText());
-        assertEquals("com.example", api.get("group").asText());
-        assertEquals("Apache-2.0", api.get("licenses").get(0).get("expression").asText());
+                api.get("hashes").get(0).get("content").asString());
+        assertEquals("com.example", api.get("group").asString());
+        assertEquals("Apache-2.0", api.get("licenses").get(0).get("expression").asString());
         assertEquals("pom", property(api, "ingot:license-source"));
         // util has no <licenses>: its parent's apply, as in Maven.
-        assertEquals("MIT", component(bom, "pkg:maven/com.example/util@2.0").get("licenses").get(0).get("expression").asText());
+        assertEquals("MIT", component(bom, "pkg:maven/com.example/util@2.0").get("licenses").get(0).get("expression").asString());
         JsonNode odd = component(bom, "pkg:maven/com.example/odd@1.0");
-        assertEquals("Some Custom License", odd.get("licenses").get(0).get("license").get("name").asText());
+        assertEquals("Some Custom License", odd.get("licenses").get(0).get("license").get("name").asString());
         assertEquals("unknown", property(odd, "ingot:license-status"));
     }
 
@@ -274,11 +276,11 @@ class SbomCommandTest {
     void kindsBecomeScopesAndTheGraphIsComplete() throws Exception {
         JsonNode bom = cycloneDx();
         Map<String, String> scopes = new HashMap<>();
-        bom.get("components").forEach(c -> scopes.put(c.get("purl").asText(), c.get("scope").asText()));
+        bom.get("components").forEach(c -> scopes.put(c.get("purl").asString(), c.get("scope").asString()));
         assertEquals("required", scopes.get(moneyPurl()));
         assertEquals("required", scopes.get(decimalPurl()), "inherited through a compile edge");
         assertEquals("required", scopes.get(libPurl()), "runtime-only: the root runs with it");
-        assertEquals("excluded", scopes.get(component(bom, purlOf(bom, SERVLET)).get("purl").asText()), "compile-only");
+        assertEquals("excluded", scopes.get(component(bom, purlOf(bom, SERVLET)).get("purl").asString()), "compile-only");
         assertEquals("optional", scopes.get(purlOf(bom, METRICS)), "optional edge of a dependency");
         assertEquals("excluded", scopes.get(purlOf(bom, TESTKIT)), "dev-dependency");
         assertEquals("required", scopes.get("pkg:maven/com.example/odd@1.0"), "runtime-only Maven artifact");
@@ -289,8 +291,8 @@ class SbomCommandTest {
         Map<String, Set<String>> deps = new HashMap<>();
         bom.get("dependencies").forEach(d -> {
             Set<String> on = new HashSet<>();
-            d.get("dependsOn").forEach(x -> on.add(x.asText()));
-            deps.put(d.get("ref").asText(), on);
+            d.get("dependsOn").forEach(x -> on.add(x.asString()));
+            deps.put(d.get("ref").asString(), on);
         });
         assertEquals(Set.of(moneyPurl(), libPurl(), purlOf(bom, TESTKIT), "pkg:maven/com.example/api@1.0",
                 "pkg:maven/com.example/servlet-api@1.0", "pkg:maven/com.example.tools/gen@1.0"), deps.get("ingot:root"));
@@ -302,8 +304,8 @@ class SbomCommandTest {
 
     private static String purlOf(JsonNode bom, String path) {
         for (JsonNode c : bom.get("components")) {
-            if (c.get("name").asText().equals(path)) {
-                return c.get("purl").asText();
+            if (c.get("name").asString().equals(path)) {
+                return c.get("purl").asString();
             }
         }
         throw new AssertionError("no component named " + path);
@@ -314,22 +316,22 @@ class SbomCommandTest {
         Run r = run(app, Map.of("SOURCE_DATE_EPOCH", "1700000000"), "sbom", "--format", "spdx");
         assertEquals(0, r.code(), r.err());
         JsonNode doc = JSON.readTree(r.out());
-        assertEquals(Set.of(), spdxSchema().validate(doc));
-        assertEquals("SPDX-2.3", doc.get("spdxVersion").asText());
-        assertEquals("2023-11-14T22:13:20Z", doc.get("creationInfo").get("created").asText());
+        assertEquals(List.of(), spdxSchema().validate(doc));
+        assertEquals("SPDX-2.3", doc.get("spdxVersion").asString());
+        assertEquals("2023-11-14T22:13:20Z", doc.get("creationInfo").get("created").asString());
         Map<String, String> ids = new HashMap<>();
         Map<String, JsonNode> byPurl = new HashMap<>();
         for (JsonNode p : doc.get("packages")) {
             if (p.has("externalRefs")) {
-                ids.put(p.get("externalRefs").get(0).get("referenceLocator").asText(), p.get("SPDXID").asText());
-                byPurl.put(p.get("externalRefs").get(0).get("referenceLocator").asText(), p);
+                ids.put(p.get("externalRefs").get(0).get("referenceLocator").asString(), p.get("SPDXID").asString());
+                byPurl.put(p.get("externalRefs").get(0).get("referenceLocator").asString(), p);
             } else {
-                ids.put("root", p.get("SPDXID").asText());
+                ids.put("root", p.get("SPDXID").asString());
             }
         }
         Set<List<String>> rels = new HashSet<>();
-        doc.get("relationships").forEach(x -> rels.add(List.of(x.get("spdxElementId").asText(), x.get("relationshipType").asText(),
-                x.get("relatedSpdxElement").asText())));
+        doc.get("relationships").forEach(x -> rels.add(List.of(x.get("spdxElementId").asString(), x.get("relationshipType").asString(),
+                x.get("relatedSpdxElement").asString())));
         JsonNode bom = cycloneDx();
         String root = ids.get("root");
         String money = ids.get(moneyPurl());
@@ -345,14 +347,14 @@ class SbomCommandTest {
 
         LockEntry m = entry(MONEY);
         JsonNode moneyPackage = byPurl.get(moneyPurl());
-        assertEquals("git+" + m.source() + "@" + m.commit(), moneyPackage.get("downloadLocation").asText());
-        assertEquals(m.hash().substring("sha256:".length()), moneyPackage.get("checksums").get(0).get("checksumValue").asText());
-        assertEquals("Apache-2.0", moneyPackage.get("licenseDeclared").asText());
+        assertEquals("git+" + m.source() + "@" + m.commit(), moneyPackage.get("downloadLocation").asString());
+        assertEquals(m.hash().substring("sha256:".length()), moneyPackage.get("checksums").get(0).get("checksumValue").asString());
+        assertEquals("Apache-2.0", moneyPackage.get("licenseDeclared").asString());
         // A license that is not SPDX becomes a LicenseRef defined in the document.
-        String odd = byPurl.get("pkg:maven/com.example/odd@1.0").get("licenseDeclared").asText();
+        String odd = byPurl.get("pkg:maven/com.example/odd@1.0").get("licenseDeclared").asString();
         assertTrue(odd.startsWith("LicenseRef-Some-Custom-License-"), odd);
         Set<String> defined = new HashSet<>();
-        doc.get("hasExtractedLicensingInfos").forEach(x -> defined.add(x.get("licenseId").asText()));
+        doc.get("hasExtractedLicensingInfos").forEach(x -> defined.add(x.get("licenseId").asString()));
         assertTrue(defined.contains(odd));
         assertTrue(defined.contains("LicenseRef-Acme-Internal"));
     }
@@ -365,9 +367,9 @@ class SbomCommandTest {
         Run c = run(app, Map.of(), "sbom", "--timestamp", "2026-12-01T00:00:00Z");
         JsonNode first = JSON.readTree(a.out());
         JsonNode other = JSON.readTree(c.out());
-        assertEquals("2023-11-14T22:13:20Z", first.get("metadata").get("timestamp").asText());
-        assertEquals("2026-12-01T00:00:00Z", other.get("metadata").get("timestamp").asText());
-        assertNotEquals(first.get("serialNumber").asText(), other.get("serialNumber").asText());
+        assertEquals("2023-11-14T22:13:20Z", first.get("metadata").get("timestamp").asString());
+        assertEquals("2026-12-01T00:00:00Z", other.get("metadata").get("timestamp").asString());
+        assertNotEquals(first.get("serialNumber").asString(), other.get("serialNumber").asString());
         Run s1 = run(app, Map.of("SOURCE_DATE_EPOCH", "1700000000"), "sbom", "--format", "spdx");
         Run s2 = run(app, Map.of("SOURCE_DATE_EPOCH", "1700000000"), "sbom", "--format", "spdx");
         assertEquals(s1.out(), s2.out());
@@ -378,7 +380,7 @@ class SbomCommandTest {
         Run r = run(app, Map.of("SOURCE_DATE_EPOCH", "1700000000"), "sbom", "--output", "sbom.cdx.json");
         assertEquals(0, r.code(), r.err());
         assertTrue(r.out().startsWith("wrote sbom.cdx.json (CycloneDX 1.6, 11 components)"), r.out());
-        assertEquals(Set.of(), cycloneDxSchema().validate(JSON.readTree(Files.readString(app.resolve("sbom.cdx.json")))));
+        assertEquals(List.of(), cycloneDxSchema().validate(JSON.readTree(Files.readString(app.resolve("sbom.cdx.json")))));
         Files.delete(app.resolve("sbom.cdx.json"));
     }
 
@@ -401,14 +403,14 @@ class SbomCommandTest {
         assertEquals(0, r.code(), r.err());
         JsonNode doc = JSON.readTree(r.out());
         Path schema = Path.of(System.getProperty("ingot.schemas"), "ingot.licenses-1.schema.json");
-        assertEquals(Set.of(), JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(Files.readString(schema)).validate(doc));
-        assertEquals("ingot.licenses/1", doc.get("schema").asText());
+        assertEquals(List.of(), SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12).getSchema(Files.readString(schema)).validate(doc));
+        assertEquals("ingot.licenses/1", doc.get("schema").asString());
         JsonNode first = doc.get("packages").get(0);
-        assertEquals(DECIMAL, first.get("package").asText());
-        assertEquals("MIT", first.get("license").asText());
+        assertEquals(DECIMAL, first.get("package").asString());
+        assertEquals("MIT", first.get("license").asString());
         assertTrue(first.get("verified").asBoolean(), "read from the manifest at the locked commit");
         for (JsonNode p : doc.get("packages")) {
-            if (p.get("source").asText().equals("pom")) {
+            if (p.get("source").asString().equals("pom")) {
                 assertFalse(p.get("verified").asBoolean(), "a POM from a local cache is not covered by the lock: " + p);
             }
         }
@@ -478,7 +480,7 @@ class SbomCommandTest {
         assertEquals(SbomCommand.VIOLATION, r.code(), r.out() + r.err());
         JsonNode doc = JSON.readTree(r.out());
         Map<String, String> outcomes = new HashMap<>();
-        doc.get("packages").forEach(p -> outcomes.put(p.get("package").asText(), p.get("policy").get("outcome").asText()));
+        doc.get("packages").forEach(p -> outcomes.put(p.get("package").asString(), p.get("policy").get("outcome").asString()));
         assertEquals("allowed", outcomes.get(MONEY));
         assertEquals("not-allowed", outcomes.get(DECIMAL));
         assertEquals("allowed", outcomes.get(TESTKIT), "unknown = \"allow\"");
@@ -537,11 +539,11 @@ class SbomCommandTest {
         Run r = run(bridge, Map.of("SOURCE_DATE_EPOCH", "1700000000"), "sbom");
         assertEquals(0, r.code(), r.err());
         JsonNode bom = JSON.readTree(r.out());
-        assertEquals(Set.of(), cycloneDxSchema().validate(bom));
+        assertEquals(List.of(), cycloneDxSchema().validate(bom));
         JsonNode api = component(bom, "pkg:maven/com.example/api@1.0");
         assertFalse(api.has("hashes"), "the build tool resolves it; the lock has no hash");
         assertEquals("maven-declared", property(api, "ingot:kind"));
-        assertEquals("Apache-2.0", api.get("licenses").get(0).get("expression").asText(), "its POM is in a local repository");
+        assertEquals("Apache-2.0", api.get("licenses").get(0).get("expression").asString(), "its POM is in a local repository");
         JsonNode absent = component(bom, "pkg:maven/com.example/absent@%5B1.0%2C2.0%29");
         assertEquals("none", property(absent, "ingot:license-status"));
 

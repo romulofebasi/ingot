@@ -8,24 +8,23 @@ import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
 import br.com.febasi.ingot.source.PackageRef;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.networknt.schema.JsonSchema;
-import com.networknt.schema.JsonSchemaFactory;
-import com.networknt.schema.SpecVersion;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 class ModelBuilderTest {
     private static final String COMMIT = "a91f3c0b2d4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a";
 
-    private static JsonSchema schema() throws Exception {
+    private static Schema schema() throws Exception {
         Path file = Path.of(System.getProperty("ingot.schemas"), "ingot.model-1.schema.json");
-        return JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(Files.readString(file));
+        return SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12).getSchema(Files.readString(file));
     }
 
     private static Resolution resolution() {
@@ -57,19 +56,19 @@ class ModelBuilderTest {
                 Map.of("github.com/acme/money-java", "sha256:" + "4".repeat(64)),
                 Map.of("github.com/acme/money-java", Path.of("/cache/src/money")));
         JsonNode node = new ObjectMapper().readTree(Json.write(model));
-        assertEquals(Set.of(), schema().validate(node));
-        assertEquals("ingot.model/1", node.get("schema").asText());
-        assertEquals("maven:com.acme:money", node.get("packages").get(0).get("provides").get(0).asText());
-        assertEquals("/cache/src/money", node.get("packages").get(0).get("directory").asText());
-        assertEquals("main", node.get("root").get("maven").get(0).get("scope").asText());
-        assertEquals("test", node.get("root").get("maven").get(1).get("scope").asText());
+        assertEquals(List.of(), schema().validate(node));
+        assertEquals("ingot.model/1", node.get("schema").asString());
+        assertEquals("maven:com.acme:money", node.get("packages").get(0).get("provides").get(0).asString());
+        assertEquals("/cache/src/money", node.get("packages").get(0).get("directory").asString());
+        assertEquals("main", node.get("root").get("maven").get(0).get("scope").asString());
+        assertEquals("test", node.get("root").get("maven").get(1).get("scope").asString());
     }
 
     @Test
     void unknownHashesAndDirectoriesAreNullAndStillValid() throws Exception {
         Map<String, Object> model = ModelBuilder.build(Path.of("/work/billing"), resolution(), Map.of(), Map.of());
         JsonNode node = new ObjectMapper().readTree(Json.write(model));
-        assertEquals(Set.of(), schema().validate(node));
+        assertEquals(List.of(), schema().validate(node));
         assertEquals(true, node.get("packages").get(0).get("directory").isNull());
     }
 
@@ -88,10 +87,10 @@ class ModelBuilderTest {
 
         JsonNode node = new ObjectMapper().readTree(Json.write(ModelBuilder.build(Path.of("/work/billing"), res, Map.of(), Map.of())));
 
-        assertEquals(Set.of(), schema().validate(node));
+        assertEquals(List.of(), schema().validate(node));
         JsonNode maven = node.get("root").get("maven");
-        assertEquals("com.acme:money", maven.get(0).get("coordinate").asText());
-        assertEquals("github.com/acme/money-java", maven.get(0).get("providedBy").asText());
+        assertEquals("com.acme:money", maven.get(0).get("coordinate").asString());
+        assertEquals("github.com/acme/money-java", maven.get(0).get("providedBy").asString());
         assertEquals(true, maven.get(1).get("providedBy").isNull());
         assertEquals(true, node.get("packages").get(0).get("maven").get(0).get("providedBy").isNull());
     }
@@ -105,7 +104,7 @@ class ModelBuilderTest {
                           "maven": [{"coordinate": "org.slf4j:slf4j-api", "version": "2.0.16", "scope": "main"}]},
                  "packages": []}
                 """);
-        assertEquals(Set.of(), schema().validate(node));
+        assertEquals(List.of(), schema().validate(node));
     }
 
     @Test

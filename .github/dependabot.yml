@@ -21,6 +21,3 @@ updates:
       # covered by the tested versions in ingot-maven-extension/build.gradle.kts (ING-47).
       - dependency-name: "org.apache.maven:maven-core"
         versions: [">=3.10"]
-      # 2.x and 3.x moved to Jackson 3; tests only, migrated separately (ING-47).
-      - dependency-name: "com.networknt:json-schema-validator"
-        update-types: ["version-update:semver-major"]

@@ -7,8 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import br.com.febasi.ingot.testing.ManifestSchema;
 import br.com.febasi.ingot.toml.TomlException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -23,6 +21,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * The published schema and {@link ManifestParser} agree: every manifest the parser accepts
@@ -221,7 +221,7 @@ class ManifestSchemaTest {
     @Test
     void schemaDefaultJavaIsTheParserDefault() throws Exception {
         JsonNode schema = new ObjectMapper().readTree(Files.readString(ManifestSchema.file()));
-        String java = schema.at("/$defs/package/properties/java/default").asText();
+        String java = schema.at("/$defs/package/properties/java/default").asString();
         assertEquals(PackageInfo.DEFAULT_JAVA, java);
         assertEquals(PackageInfo.DEFAULT_JAVA, ManifestParser.parse("ingot.toml", MINIMAL).pkg().java());
     }
