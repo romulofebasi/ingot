@@ -201,8 +201,18 @@ public final class Resolver {
         return new Trace(outcome, edges);
     }
 
-    /** {@code edges}, when not {@code null}, receives every requirement read, in traversal order. */
+    /**
+     * {@code edges}, when not {@code null}, receives every requirement read, in traversal order.
+     * One session of the source spans the resolution, so the reads of each repository share
+     * what the source keeps open (ING-56).
+     */
     private Outcome resolve(Manifest root, Set<String> local, List<Edge> edges) {
+        try (PackageSource.Session _ = source.session()) {
+            return traverse(root, local, edges);
+        }
+    }
+
+    private Outcome traverse(Manifest root, Set<String> local, List<Edge> edges) {
         Set<String> online = new HashSet<>();
         Map<String, PackageRef> urls = new HashMap<>();
         Map<String, ResolvedPackage> revisions = new TreeMap<>();

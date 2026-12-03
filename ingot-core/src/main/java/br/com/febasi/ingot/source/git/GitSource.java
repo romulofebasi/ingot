@@ -42,6 +42,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -97,6 +98,10 @@ public final class GitSource implements PackageSource {
     private final TreeRecords records;
     private final FreshnessRecords freshness;
     private final Store store;
+    /** The long-lived {@code git cat-file --batch} readers of the mirrors, shared by every view. */
+    private final MirrorReaders readers;
+    /** Whether the git in use reports what a fetch wrote ({@code --porcelain}, git 2.41); shared by every view. */
+    private final AtomicBoolean porcelain;
     /** Whether {@link #home} was checked for a volume that adds AppleDouble files (ING-38). */
     private volatile boolean homeChecked;
 
@@ -106,10 +111,12 @@ public final class GitSource implements PackageSource {
     }
 
     public GitSource(Path home, GitRunner git, Consumer<String> warnings, Store store) {
-        this(home, git, warnings, false, true, store);
+        this(home, git, warnings, false, true, store, new MirrorReaders(git), new AtomicBoolean(true));
     }
 
-    private GitSource(Path home, GitRunner git, Consumer<String> warnings, boolean offline, boolean trustRecords, Store store) {
+    private GitSource(Path home, GitRunner git, Consumer<String> warnings, boolean offline, boolean trustRecords, Store store,
+            MirrorReaders readers, AtomicBoolean porcelain) {
+        this.porcelain = porcelain;
         this.home = home;
         this.git = git;
         this.warnings = warnings;
@@ -118,6 +125,17 @@ public final class GitSource implements PackageSource {
         this.records = new TreeRecords(home);
         this.freshness = new FreshnessRecords(home);
         this.store = store;
+        this.readers = readers;
+    }
+
+    /**
+     * Keeps one {@code git cat-file --batch} process open per mirror read until the session
+     * closes, so that the commit checks, manifests and trees of a mirror are read through one
+     * process for a whole command (ING-56). The views of this source share its sessions.
+     */
+    @Override
+    public Session session() {
+        return readers.session();
     }
 
     /** The store the files of new trees are placed from. */
@@ -130,7 +148,7 @@ public final class GitSource implements PackageSource {
      * the mirror and on disk again, as {@code --verify} asks. Fresh records are still written.
      */
     public GitSource verifying() {
-        return trustRecords ? new GitSource(home, git, warnings, offline, false, store) : this;
+        return trustRecords ? new GitSource(home, git, warnings, offline, false, store, readers, porcelain) : this;
     }
 
     @Override
@@ -205,12 +223,12 @@ public final class GitSource implements PackageSource {
 
     @Override
     public boolean cached(PackageRef ref, String commit) {
-        Path mirror = mirror(ref);
-        return Files.isDirectory(mirror) && git.run(mirror, List.of("cat-file", "-e", commit + "^{commit}")).exitCode() == 0;
+        return has(mirror(ref), commit);
     }
 
     /**
-     * The tags of the mirror whose commits it holds, read with two local git processes. A
+     * The tags of the mirror whose commits it holds, read with one local {@code for-each-ref}
+     * and the mirror's reader. A
      * mirror's tags are the host's as last fetched: a tag the host added since is missing, and
      * one it moved since keeps its old commit until a command reads the host again.
      */
@@ -229,16 +247,12 @@ public final class GitSource implements PackageSource {
         if (commits.isEmpty()) {
             return Optional.of(List.of());
         }
-        GitRunner.Result check = git.run(mirror, List.of("cat-file", "--batch-check"),
-                (String.join("\n", commits) + "\n").getBytes(StandardCharsets.US_ASCII));
-        if (check.exitCode() != 0) {
-            return Optional.empty();
-        }
+        List<CatFile.GitObject> objects = readers.read(mirror, r -> r.read(commits));
         Set<String> present = new HashSet<>();
-        for (String line : check.out().split("\n")) {
-            String[] f = line.strip().split(" ");
-            if (f.length == 3 && f[1].equals("commit")) {
-                present.add(f[0]);
+        for (int i = 0; i < commits.size(); i++) {
+            CatFile.GitObject o = objects.get(i);
+            if (o != null && o.type().equals("commit")) {
+                present.add(commits.get(i));
             }
         }
         tags.values().removeIf(c -> !present.contains(c));
@@ -258,7 +272,7 @@ public final class GitSource implements PackageSource {
 
     @Override
     public Optional<PackageSource> offline() {
-        return Optional.of(offline ? this : new GitSource(home, git, warnings, true, trustRecords, store));
+        return Optional.of(offline ? this : new GitSource(home, git, warnings, true, trustRecords, store, readers, porcelain));
     }
 
     /**
@@ -459,7 +473,7 @@ public final class GitSource implements PackageSource {
     @Override
     public String revision(PackageRef ref, String commit) {
         Path mirror = mirrorWith(ref, commit);
-        if (git.run(mirror, List.of("cat-file", "-e", commit + "^{commit}")).exitCode() != 0) {
+        if (!has(mirror, commit)) {
             throw new IngotException("commit " + commit + " of " + ref.path() + " was not found in " + ref.url()
                     + " (it must be reachable from a branch or tag)");
         }
@@ -495,12 +509,12 @@ public final class GitSource implements PackageSource {
     public Manifest manifest(PackageRef ref, String commit) {
         Path mirror = mirrorWith(ref, commit);
         String file = Version.tagPrefix(ref.subdir()) + ManifestParser.FILE_NAME;
-        GitRunner.Result r = git.run(mirror, List.of("cat-file", "blob", commit + ":" + file));
-        if (r.exitCode() != 0) {
+        CatFile.GitObject blob = Files.isDirectory(mirror) ? readers.read(mirror, r -> r.read(commit + ":" + file)) : null;
+        if (blob == null || !blob.type().equals("blob")) {
             revision(ref, commit);
             throw new IngotException(ref.path() + " is not an Ingot package: there is no " + file + " at commit " + abbreviate(commit));
         }
-        return ManifestParser.parse(manifestLabel(ref, commit), r.out());
+        return ManifestParser.parse(manifestLabel(ref, commit), new String(blob.content(), StandardCharsets.UTF_8));
     }
 
     static String manifestLabel(PackageRef ref, String commit) {
@@ -564,48 +578,37 @@ public final class GitSource implements PackageSource {
      * tree ({@link #unsafeLink}): it would reach files the hash does not cover (ING-45).
      */
     private Tree readTree(PackageRef ref, Path mirror, String commit) {
-        String treeish = ref.subdir().isEmpty() ? commit : commit + ":" + ref.subdir();
-        GitRunner.Result ls = git.run(mirror, List.of("ls-tree", "-r", "-z", "--full-tree", treeish));
-        if (ls.exitCode() != 0) {
+        return readers.read(mirror, r -> readTree(ref, r, commit));
+    }
+
+    /**
+     * {@link #readTree(PackageRef, Path, String)} through the mirror's reader: the directories
+     * are read one request per directory that has subdirectories, then every blob in one
+     * request. The files are listed depth first in tree order with the modes
+     * {@code git ls-tree -r} prints, which is what the tree was read with before ING-56.
+     */
+    private Tree readTree(PackageRef ref, CatFile reader, String commit) {
+        String treeish = ref.subdir().isEmpty() ? commit + "^{tree}" : commit + ":" + ref.subdir();
+        CatFile.GitObject root = reader.read(treeish);
+        if (root == null || !root.type().equals("tree")) {
             throw new IngotException("cannot read the sources of " + ref.path() + " at commit " + abbreviate(commit)
-                    + (ref.subdir().isEmpty() ? "" : " (is " + ref.subdir() + " a directory there?)") + ": " + firstLine(ls.stderr()));
+                    + (ref.subdir().isEmpty() ? "" : " (is " + ref.subdir() + " a directory there?)") + ": "
+                    + (root == null ? "git does not find " + treeish : treeish + " is a " + root.type() + ", not a tree"));
         }
         List<Blob> blobs = new ArrayList<>();
-        for (String entry : ls.out().split("\0")) {
-            if (entry.isEmpty()) {
-                continue;
-            }
-            int tab = entry.indexOf('\t');
-            String[] meta = entry.substring(0, tab).split(" ");
-            // Submodules ("commit" entries) are not part of a package's sources.
-            if (meta[1].equals("blob")) {
-                blobs.add(new Blob(meta[0], meta[2], entry.substring(tab + 1)));
-            }
-        }
-        StringBuilder request = new StringBuilder();
-        for (Blob b : blobs) {
-            request.append(b.oid()).append('\n');
-        }
-        GitRunner.Result cat = git.run(mirror, List.of("cat-file", "--batch"), request.toString().getBytes(StandardCharsets.US_ASCII));
-        if (cat.exitCode() != 0) {
-            throw new IngotException("cannot read the sources of commit " + abbreviate(commit) + ": " + cat.stderr());
-        }
+        listTree(reader, root, "", root.oid().length() / 2, blobs, commit);
+        List<String> oids = blobs.stream().map(Blob::oid).distinct().toList();
+        List<CatFile.GitObject> objects = reader.read(oids);
         Map<String, byte[]> contents = new HashMap<>();
         Map<String, String> digests = new HashMap<>();
-        byte[] out = cat.stdout();
-        int i = 0;
-        while (i < out.length) {
-            int nl = indexOf(out, (byte) '\n', i);
-            String[] header = new String(out, i, nl - i, StandardCharsets.US_ASCII).split(" ");
-            if (header.length != 3) {
-                throw new IngotException("unexpected output from git cat-file: " + String.join(" ", header));
+        for (int i = 0; i < oids.size(); i++) {
+            CatFile.GitObject o = objects.get(i);
+            if (o == null) {
+                throw new IngotException("cannot read the sources of commit " + abbreviate(commit) + ": object " + oids.get(i)
+                        + " is missing from the mirror");
             }
-            int size = Integer.parseInt(header[2]);
-            byte[] content = new byte[size];
-            System.arraycopy(out, nl + 1, content, 0, size);
-            contents.put(header[0], content);
-            digests.put(header[0], ContentHash.fileDigest(content));
-            i = nl + 1 + size + 1;
+            contents.put(oids.get(i), o.content());
+            digests.put(oids.get(i), ContentHash.fileDigest(o.content()));
         }
         SafeTree.checkFolding(blobs.stream().map(Blob::path).toList(), ref.path() + " at commit " + abbreviate(commit));
         for (Blob b : blobs) {
@@ -618,6 +621,82 @@ public final class GitSource implements PackageSource {
             }
         }
         return new Tree(blobs, contents, digests);
+    }
+
+    /**
+     * Appends the files of {@code tree} under {@code prefix} to {@code out}, depth first in tree
+     * order. The subdirectories of one directory are read in one request. Submodules are not
+     * part of a package's sources and are left out, as are entries of a kind git does not check out.
+     */
+    private static void listTree(CatFile reader, CatFile.GitObject tree, String prefix, int idLength, List<Blob> out,
+            String commit) {
+        List<TreeEntry> entries = treeEntries(tree.content(), idLength, commit);
+        List<String> subtrees = entries.stream().filter(e -> e.kind() == DIRECTORY).map(TreeEntry::oid).toList();
+        List<CatFile.GitObject> children = reader.read(subtrees);
+        int next = 0;
+        for (TreeEntry e : entries) {
+            switch (e.kind()) {
+                case DIRECTORY -> {
+                    CatFile.GitObject child = children.get(next++);
+                    if (child == null || !child.type().equals("tree")) {
+                        throw new IngotException("cannot read the sources of commit " + abbreviate(commit) + ": the directory "
+                                + prefix + e.name() + " is " + (child == null ? "missing from the mirror" : "a " + child.type()));
+                    }
+                    listTree(reader, child, prefix + e.name() + "/", idLength, out, commit);
+                }
+                case REGULAR -> out.add(new Blob((e.mode() & 0100) != 0 ? "100755" : "100644", e.oid(), prefix + e.name()));
+                case SYMLINK -> out.add(new Blob(LINK, e.oid(), prefix + e.name()));
+                default -> {
+                    // A submodule (a gitlink), or a kind git would not check out either.
+                }
+            }
+        }
+    }
+
+    /** The kinds of tree entries, the file type bits of their modes. */
+    private static final int DIRECTORY = 0040000;
+    private static final int REGULAR = 0100000;
+    private static final int SYMLINK = 0120000;
+
+    /** One entry of a tree object: its mode, the kind its mode says, its name and its object id. */
+    private record TreeEntry(int mode, int kind, String name, String oid) {}
+
+    /**
+     * The entries of a raw tree object, each {@code <octal mode> <name>NUL<id>} with the id in
+     * binary: {@code idLength} bytes, 20 for SHA-1 and 32 for SHA-256.
+     */
+    private static List<TreeEntry> treeEntries(byte[] raw, int idLength, String commit) {
+        List<TreeEntry> out = new ArrayList<>();
+        HexFormat hex = HexFormat.of();
+        int i = 0;
+        while (i < raw.length) {
+            int mode = 0;
+            int k = i;
+            while (k < raw.length && raw[k] != ' ') {
+                int digit = raw[k] - '0';
+                if (digit < 0 || digit > 7 || mode > 0777777) {
+                    throw malformedTree(commit);
+                }
+                mode = mode * 8 + digit;
+                k++;
+            }
+            int nul = k + 1;
+            while (nul < raw.length && raw[nul] != 0) {
+                nul++;
+            }
+            if (k == i || k >= raw.length || nul == k + 1 || nul + 1 + idLength > raw.length) {
+                throw malformedTree(commit);
+            }
+            String name = new String(raw, k + 1, nul - k - 1, StandardCharsets.UTF_8);
+            String oid = hex.formatHex(raw, nul + 1, nul + 1 + idLength);
+            out.add(new TreeEntry(mode, mode & 0170000, name, oid));
+            i = nul + 1 + idLength;
+        }
+        return out;
+    }
+
+    private static IngotException malformedTree(String commit) {
+        return new IngotException("cannot read the sources of commit " + abbreviate(commit) + ": a tree object is malformed");
     }
 
     /** The git mode of a symbolic link. */
@@ -892,8 +971,13 @@ public final class GitSource implements PackageSource {
         return mirror;
     }
 
+    /** Whether {@code mirror} exists and holds {@code commit}, asked through its reader. */
     private boolean has(Path mirror, String commit) {
-        return Files.isDirectory(mirror) && git.run(mirror, List.of("cat-file", "-e", commit + "^{commit}")).exitCode() == 0;
+        if (!Files.isDirectory(mirror)) {
+            return false;
+        }
+        CatFile.GitObject o = readers.read(mirror, r -> r.read(commit + "^{commit}"));
+        return o != null && o.type().equals("commit");
     }
 
     /**
@@ -913,11 +997,28 @@ public final class GitSource implements PackageSource {
                 // Another process created it while this one waited for the lock.
                 return Optional.empty();
             }
-            create(ref, mirror, action);
-            return Optional.of(mirrorTags(mirror));
+            Map<String, String> fetched = create(ref, mirror, action);
+            return Optional.of(fetched == null ? mirrorTags(mirror) : peel(mirror, fetched));
         } finally {
             lock.close();
         }
+    }
+
+    /**
+     * Tag name to commit from the objects the creating fetch reported, peeling annotated tags
+     * through the mirror's reader ({@code <object>^{}}), as {@code git ls-remote} peels them.
+     * An object that does not peel (a tag of a tree or a blob) is kept as fetched.
+     */
+    private Map<String, String> peel(Path mirror, Map<String, String> fetched) {
+        List<String> objects = fetched.values().stream().distinct().toList();
+        List<CatFile.GitObject> peeled = readers.read(mirror, r -> r.read(objects.stream().map(o -> o + "^{}").toList()));
+        Map<String, String> commits = new HashMap<>();
+        for (int i = 0; i < objects.size(); i++) {
+            commits.put(objects.get(i), peeled.get(i) == null ? objects.get(i) : peeled.get(i).oid());
+        }
+        Map<String, String> tags = new LinkedHashMap<>();
+        fetched.forEach((tag, object) -> tags.put(tag, commits.get(object)));
+        return tags;
     }
 
     /**
@@ -947,7 +1048,9 @@ public final class GitSource implements PackageSource {
                 List<String> byId = new ArrayList<>(SNAPSHOT);
                 byId.add(ref.url());
                 tags.forEach(t -> byId.add("+" + commit + ":refs/tags/" + t));
-                if (git.run(mirror, byId).exitCode() == 0 && has(mirror, commit)) {
+                int code = git.run(mirror, byId).exitCode();
+                readers.forget(mirror);
+                if (code == 0 && has(mirror, commit)) {
                     return true;
                 }
             }
@@ -970,6 +1073,8 @@ public final class GitSource implements PackageSource {
         }
         everything.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*", "+refs/heads/*:refs/heads/*"));
         git.run(mirror, everything);
+        // The shallow boundary and the packs changed; the next read starts a reader that sees them.
+        readers.forget(mirror);
     }
 
     /** A fetch of snapshots: the named objects without history, and no tags followed. */
@@ -980,10 +1085,17 @@ public final class GitSource implements PackageSource {
      * Builds the mirror in a temporary directory next to it and renames it into place, so the
      * mirror directory, once it exists, is complete. Called with the mirror lock held, so a
      * temporary directory left for this mirror by a process that died is removed first.
+     *
+     * <p>The new mirror is a copy of the home's {@linkplain #template() empty repository}, so
+     * creating it starts one git process, the fetch (ING-56). That fetch reports the tags it
+     * wrote ({@code --porcelain}, git 2.41), which are returned, unpeeled; {@code null} when the
+     * git in use cannot report them, and the caller lists the mirror instead. A new mirror holds
+     * one pack, so the fetch skips git's automatic maintenance, a process of its own.
      */
-    private void create(PackageRef ref, Path mirror, String action) {
+    private Map<String, String> create(PackageRef ref, Path mirror, String action) {
         Path parent = mirror.getParent();
         String prefix = mirror.getFileName() + ".tmp-";
+        Path template = template(ref, action);
         Path tmp;
         try {
             Files.createDirectories(parent);
@@ -995,13 +1107,28 @@ public final class GitSource implements PackageSource {
             throw new IngotException("cannot create a mirror in " + parent + ": " + e.getMessage(), e);
         }
         try {
-            GitRunner.Result init = git.run(null, List.of("init", "--bare", "--quiet", tmp.toString()));
-            if (init.exitCode() != 0) {
-                throw failure(ref, action, init.stderr());
+            copyTree(template, tmp);
+            Map<String, String> fetched = null;
+            GitRunner.Result r = null;
+            if (porcelain.get()) {
+                List<String> fetch = new ArrayList<>(CREATE);
+                fetch.add("--porcelain");
+                fetch.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*"));
+                r = git.run(tmp, fetch);
+                if (r.exitCode() == 129 && r.stderr().contains("porcelain")) {
+                    // git before 2.41: list the mirror once it is created.
+                    porcelain.set(false);
+                    r = null;
+                } else if (r.exitCode() == 0) {
+                    fetched = parsePorcelain(r.out());
+                }
             }
-            List<String> fetch = new ArrayList<>(SNAPSHOT);
-            fetch.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*"));
-            GitRunner.Result r = git.run(tmp, fetch);
+            if (r == null) {
+                List<String> fetch = new ArrayList<>(CREATE);
+                fetch.add("--quiet");
+                fetch.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*"));
+                r = git.run(tmp, fetch);
+            }
             if (r.exitCode() != 0) {
                 // A shallow fetch that matches no ref fails without a message, so a repository
                 // without tags (pinned by rev) is told apart from an unreachable one by listing.
@@ -1012,6 +1139,7 @@ public final class GitSource implements PackageSource {
                 if (!parseLsRemote(list.out()).isEmpty()) {
                     throw failure(ref, action, r.stderr());
                 }
+                fetched = porcelain.get() ? Map.of() : null;
             }
             try {
                 Files.move(tmp, mirror, StandardCopyOption.ATOMIC_MOVE);
@@ -1019,6 +1147,7 @@ public final class GitSource implements PackageSource {
                 Files.move(tmp, mirror);
             }
             tmp = null;
+            return fetched;
         } catch (IOException e) {
             throw new IngotException("cannot create the mirror " + mirror + ": " + e.getMessage(), e);
         } finally {
@@ -1026,6 +1155,90 @@ public final class GitSource implements PackageSource {
                 deleteQuietly(tmp);
             }
         }
+    }
+
+    /** The fetch that creates a mirror: {@link #SNAPSHOT} without git's automatic maintenance. */
+    private static final List<String> CREATE = List.of("fetch", "--force", "--no-tags", "--no-write-fetch-head", "--depth=1",
+            "--no-auto-maintenance");
+
+    /**
+     * The tags a {@code git fetch --porcelain} wrote, by name, with the object each names:
+     * lines {@code <flag> <old id> <new id> <ref>}. A rejected update ({@code !}) wrote nothing.
+     */
+    static Map<String, String> parsePorcelain(String output) {
+        Map<String, String> tags = new LinkedHashMap<>();
+        for (String line : output.split("\n")) {
+            String[] f = line.split(" ", 4);
+            if (f.length == 4 && !f[0].equals("!") && !f[0].equals("-") && f[3].startsWith("refs/tags/")) {
+                tags.put(f[3].substring("refs/tags/".length()), f[2]);
+            }
+        }
+        return tags;
+    }
+
+    /** Where the empty repository new mirrors are copied from lives, relative to the home. */
+    static final String TEMPLATE = "git/template";
+
+    /**
+     * The empty bare repository new mirrors start from, made once per home with
+     * {@code git init --bare --template=}: what {@code git init} writes for this file system
+     * ({@code HEAD}, {@code config} with the values git found for it, {@code objects},
+     * {@code refs}), without the sample hooks and other template files. Built in a temporary
+     * directory and renamed into place under its own {@link MirrorLock}, like a mirror.
+     */
+    private Path template(PackageRef ref, String action) {
+        Path template = home.resolve(TEMPLATE);
+        if (Files.isRegularFile(template.resolve("HEAD"), LinkOption.NOFOLLOW_LINKS)) {
+            return template;
+        }
+        MirrorLock lock = MirrorLock.acquire(template);
+        Path tmp = null;
+        try {
+            if (Files.isRegularFile(template.resolve("HEAD"), LinkOption.NOFOLLOW_LINKS)) {
+                return template;
+            }
+            // Only ever renamed into place complete; anything else there is damage.
+            deleteQuietly(template);
+            Files.createDirectories(template.getParent());
+            tmp = Files.createTempDirectory(template.getParent(), "template.tmp-");
+            GitRunner.Result init = git.run(null, List.of("init", "--bare", "--quiet", "--template=", tmp.toString()));
+            if (init.exitCode() != 0) {
+                throw failure(ref, action, init.stderr());
+            }
+            try {
+                Files.move(tmp, template, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, template);
+            }
+            tmp = null;
+            return template;
+        } catch (IOException e) {
+            throw new IngotException("cannot create the empty repository " + template + ": " + e.getMessage(), e);
+        } finally {
+            if (tmp != null) {
+                deleteQuietly(tmp);
+            }
+            lock.close();
+        }
+    }
+
+    /** Copies the directories and regular files under {@code from} into the existing directory {@code to}. */
+    private static void copyTree(Path from, Path to) throws IOException {
+        Files.walkFileTree(from, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
+                Files.createDirectories(to.resolve(from.relativize(dir).toString()));
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                if (attrs.isRegularFile()) {
+                    Files.copy(file, to.resolve(from.relativize(file).toString()), LinkOption.NOFOLLOW_LINKS);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     /** A warning, held in order when called from a {@link Parallel} batch. */
@@ -1071,15 +1284,6 @@ public final class GitSource implements PackageSource {
 
     private static String abbreviate(String commit) {
         return commit.length() > 12 ? commit.substring(0, 12) : commit;
-    }
-
-    private static int indexOf(byte[] a, byte b, int from) {
-        for (int i = from; i < a.length; i++) {
-            if (a[i] == b) {
-                return i;
-            }
-        }
-        throw new IngotException("truncated output from git cat-file");
     }
 
     private static String sha256(String s) {

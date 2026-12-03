@@ -173,14 +173,13 @@ new upstream release can never change a build by itself.
 
 ### Parallel resolution
 
-The traversal is breadth first and runs one level of the requirement graph at a time. For
+The traversal is breadth first and reads one level of the requirement graph at a time. For
 each level, the manifests of the newly reached versions are read in parallel, then the tags
 of every package those manifests require are listed in parallel (one `ls-remote`, or one
 fetch for a repository without a mirror, per URL), and the next level follows. After
 resolution, trees are materialized and hashed in parallel, and `fetch`, the lock fast path
-and `--verify` do the same per locked package. A cold resolution therefore costs about one
-git connection per repository and per level of the graph and per `INGOT_JOBS` packages
-within a level, not one per package ([minimal fetch](#minimal-fetch)).
+and `--verify` do the same per locked package. A cold resolution costs one git connection
+per repository ([minimal fetch](#minimal-fetch)).
 
 Given an existing lock, a repository whose package the lock still settles is listed from
 its mirror instead of its host, and its manifests and tree are read from the mirror
@@ -195,8 +194,9 @@ and a semaphore per host that admits at most `INGOT_JOBS` items at once (default
 running item holds one git process and, over SSH or HTTPS, one connection to its host, so
 the bound protects the host rather than the local CPU. 8 stays below the 10 unauthenticated
 connections at which a default OpenSSH server (`MaxStartups 10:30:100`) starts dropping new
-ones, and below the 32 connections `git daemon` allows by default. `INGOT_JOBS=1` runs
-everything sequentially.
+ones, and below the 32 connections `git daemon` allows by default. The
+[reader](#reading-mirrors) of each mirror stays open between reads and only works for an
+item that holds a permit. `INGOT_JOBS=1` runs everything sequentially.
 
 Nothing observable depends on the scheduling:
 
@@ -235,7 +235,9 @@ $INGOT_HOME (default ~/.ingot)
 ├── git/
 │   ├── <sha256(url)[0:16]>.git      bare, shallow mirror, one per repository URL, shared by its packages
 
-│   └── <sha256(url)[0:16]>.git.lock lock file of that mirror (never deleted)
+│   ├── <sha256(url)[0:16]>.git.lock lock file of that mirror (never deleted)
+│   ├── template/                    the empty repository new mirrors are copied from (ING-56)
+│   └── template.lock                its lock file
 ├── store/
 │   ├── sha256/<2>/<62>              every file once, named by the SHA-256 of its content
 │   └── tmp/                         entries being written
@@ -325,7 +327,7 @@ level, and in objects transferred:
 
 | Situation | git commands that reach the host | What is transferred |
 | :-- | :-- | :-- |
-| No mirror yet | One `git fetch --depth=1 url +refs/tags/*:refs/tags/*` into a new mirror; the tags are read from it, with no `ls-remote` | Every tag and the commit and tree it names, no history and no branches |
+| No mirror yet | One `git fetch --depth=1 --porcelain url +refs/tags/*:refs/tags/*` into a new mirror; the tags are read from what it reports, with no `ls-remote` | Every tag and the commit and tree it names, no history and no branches |
 | Mirror holds every commit the tags name | One `git ls-remote --tags` | The tag list |
 | A tagged commit is missing (a new release) | `ls-remote`, then `git fetch --depth=1 url +<commit>:refs/tags/<tag>` | That commit and its tree only, with objects the mirror already has left out |
 | A `rev` commit | `ls-remote`, then, unless a branch or tag in the mirror already reaches it, every branch and tag with full history (`--unshallow`), as Ingot 0.2 fetched | The history of the repository's branches and tags |
@@ -349,6 +351,18 @@ level, and in objects transferred:
   host, at the cost of one extra request on that path only.
 - A commit fetched alone is kept under its tag names, so it stays reachable and is never
   removed by `git gc`.
+- A new mirror is a copy of `git/template`, an empty bare repository that `git init --bare
+  --template=` writes once per home, with the configuration git chooses for that file
+  system and no sample hooks. The fetch that fills it reports the tags it wrote
+  (`--porcelain`, git 2.41); annotated tags are peeled through the mirror's
+  [reader](#reading-mirrors), as `ls-remote` peels them. With an older git, which refuses
+  `--porcelain`, the fetch runs again without it and the tags are listed with
+  `git for-each-ref`, once per command that meets the old git. The creating fetch skips git's
+  automatic maintenance (`--no-auto-maintenance`): a new mirror holds one pack and nothing
+  to maintain, and the check would start one more process. Later fetches keep it, so a
+  mirror that collects packs over many releases is still repacked.
+- Creating a mirror therefore starts one git process, the fetch, where it started three
+  (`init`, `fetch`, `for-each-ref`) before ING-56.
 - `--depth=1` leaves the tree of each fetched commit complete, so the content hash
   ([ADR-0004](adr/0004-lockfile-as-integrity-record.md)) is computed exactly as before, and the
   same commit hashes the same through a shallow mirror, a complete one or a vendored copy.
@@ -365,6 +379,32 @@ level, and in objects transferred:
 - A mirror written by Ingot 0.2 (complete, with branches) keeps working unchanged: it is
   listed with `ls-remote`, and a tagged commit it lacks is fetched alone into it. Nothing is
   migrated.
+
+### Reading mirrors
+
+Everything a command reads from a mirror, commit checks, manifests, trees and files, goes
+through one `git cat-file --batch` process per mirror (ING-56), opened on the first read and
+kept for the whole command: the command opens a session of its source (`PackageSource.session()`)
+around resolution and materialization, and closing the last session closes every reader.
+Before ING-56 each read started its own process: a cold resolution started about 9 git
+processes per repository (`init`, `fetch`, `for-each-ref`, `ls-tree` and about five
+`cat-file`), and now 2 (`fetch` and the reader), with one `git init` per home. A tree is read
+directory by directory from the raw tree objects, one request per directory with
+subdirectories, then every file in one request; files, modes and the order are those
+`git ls-tree -r` lists, so the content hash does not change.
+
+- A reader answers one request at a time; callers of one mirror take turns. Requests are
+  written while answers are read, so a large request cannot fill both pipes and stall.
+- git looks for an object it does not find once more after scanning the mirror's packs
+  again, so a reader sees objects fetched after it started. After a fetch into a mirror its
+  reader is closed anyway, and the next read starts a new one.
+- A reader is closed on every path: by the session, by the next read after it broke, or when
+  the call that started it returns, for a read outside any session. Closing ends git's
+  input, so git exits, and kills it if it has not exited shortly after.
+- A read interrupted by a cancelled batch kills its reader at once (a pipe read cannot be
+  interrupted any other way), and the next read of that mirror starts a new one.
+- Object names are written to git's input, never to its arguments, and must not contain a
+  line break.
 
 ## Vendored trees and bundles
 

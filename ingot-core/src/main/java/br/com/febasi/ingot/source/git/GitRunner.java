@@ -87,6 +87,14 @@ public final class GitRunner {
         }
     }
 
+    /**
+     * Starts git in {@code dir} and leaves its pipes to the caller, for a process that answers
+     * many requests ({@link CatFile}). The caller closes it on every path.
+     */
+    Process start(Path dir, List<String> args) {
+        return launch(dir, args);
+    }
+
     private Process launch(Path dir, List<String> args) {
         String git = executable != null ? executable : choice.get();
         try {
