@@ -888,6 +888,67 @@ that is not the shim are unchanged: the choice stops at the operating system or 
 lookup and starts no process, so the pull request gate, which runs on Linux, measures no
 difference.
 
+## Cold resolution (ING-56)
+
+ING-56 takes the cold budget apart the way the [language review](#language-review-ing-35)
+proposed: fewer git processes per repository, fewer waits on the critical path. Each step was
+measured against the one before it with the same harness, on the machine of the language
+review (Apple M3 Pro, 11 cores, macOS 26.5.1, git 2.50.1 Apple Git-155 run directly since
+ING-57, JVM launcher, JDK 25.0.5.1) on 2026-12-03. Other agents' builds ran on the same
+machine: load average 10 to 34 during the runs. Each comparison ran the two builds in two
+interleaved rounds (A then B, then B then A) of `--runs 5 --warmup 1`; the tables give the
+median of the 10 pooled runs per cell, default `INGOT_JOBS` (8).
+
+**Git processes per repository.** Counted with a `git` wrapper (`INGOT_GIT`) that logs every
+subcommand Ingot starts, one cold `ingot lock` of the harness graph (the processes git itself
+starts, such as `index-pack` and the server side, are not counted):
+
+| | `init` | `fetch` | `for-each-ref` | `ls-tree` | `cat-file` | Per repository |
+| :-- | --: | --: | --: | --: | --: | --: |
+| Before (`main` at `8754392`), 50 packages | 50 | 50 | 50 | 50 | 254 | 9.1 |
+| One reader per mirror | 50 | 50 | 50 | 0 | 50 | 4 |
+| One process to create a mirror | 1 per home | 50 | 0 | 0 | 50 | 2 |
+
+**Step 1a, one `git cat-file --batch` per mirror** ([reading mirrors](architecture.md#reading-mirrors)):
+commit checks, manifests, trees and files of a mirror go through one long-lived reader per
+command instead of a process each.
+
+| Scenario | Packages | Latency | Before | After | Change |
+| :-- | --: | --: | --: | --: | --: |
+| cold | 10 | 0 ms | 974 ms | 719 ms | -26% |
+| cold | 10 | 50 ms | 1.96 s | 1.71 s | -13% |
+| cold | 50 | 0 ms | 3.03 s | 2.63 s | -13% |
+| cold | 50 | 50 ms | 4.80 s | 4.60 s | -4% |
+| warm | 10 | 0 ms | 557 ms | 296 ms | -47% |
+| warm | 10 | 50 ms | 1.09 s | 946 ms | -13% |
+| warm | 50 | 0 ms | 947 ms | 626 ms | -34% |
+| warm | 50 | 50 ms | 2.09 s | 1.94 s | -7% |
+| no-op | 10 | 0 ms | 123 ms | 108 ms | -12% |
+| no-op | 10 | 50 ms | 136 ms | 107 ms | -21% |
+| no-op | 50 | 0 ms | 125 ms | 119 ms | -4% |
+| no-op | 50 | 50 ms | 125 ms | 144 ms | +15% |
+
+The no-op starts no git process at all, so its differences, both ways, are the noise of a
+busy machine; the gate's interleaved hosted runs decide it. `warm` lists every host and reads
+every manifest from the mirrors, so it gains the most at 0 ms.
+
+**Step 1b, one process to create a mirror** ([minimal fetch](architecture.md#minimal-fetch)):
+the mirror is copied from an empty repository made once per home, the creating fetch reports
+its tags (`--porcelain`) and skips automatic maintenance.
+
+| Scenario | Packages | Latency | Step 1a | Step 1b | Change |
+| :-- | --: | --: | --: | --: | --: |
+| cold | 10 | 0 ms | 692 ms | 594 ms | -14% |
+| cold | 10 | 50 ms | 1.80 s | 1.71 s | -5% |
+| cold | 50 | 0 ms | 2.53 s | 2.25 s | -11% |
+| cold | 50 | 50 ms | 4.56 s | 4.29 s | -6% |
+
+Both steps are kept. Clone was tried first to create a mirror in one command: `git clone
+--bare --depth=1` either fetches only the default branch and the tags that point into it
+(`--single-branch`, which ignores an extra `remote.origin.fetch` refspec), or every branch
+tip (`--no-single-branch`, which a negative refspec does not narrow), so it cannot fetch
+exactly every tag without branches, as [minimal fetch](architecture.md#minimal-fetch) requires.
+
 ## Noise and limits
 
 - **Developer laptop.** Other applications were running; there is no CPU pinning,
