@@ -325,6 +325,35 @@ public final class Workspace {
                 .resolution();
     }
 
+    /**
+     * The build list exactly as {@code ingot.lock} records it, with each package's manifest read
+     * at its locked commit, for reports about the lock (ING-49: {@code ingot sbom},
+     * {@code ingot licenses}). Without {@code refresh} no git host is contacted: the lock must be
+     * up to date with the manifest and the cache must hold every locked commit, as on the
+     * {@linkplain #lock fast path}, otherwise the command fails and says what to run. With
+     * {@code refresh} it is {@code ingot lock --locked --refresh}, which reads the hosts and
+     * writes nothing.
+     */
+    public Resolution lockedResolution(boolean refresh) {
+        Optional<Lockfile> lock = lockfile();
+        if (lock.isEmpty()) {
+            throw new IngotException("there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first");
+        }
+        if (refresh) {
+            return lock(true, false, true).resolution();
+        }
+        if (lock.get().inputs().isEmpty() || !lock.get().inputs().equals(Lockfile.inputs(resolutionRoot(), lock.get().entries()))) {
+            throw new IngotException(Lockfile.FILE_NAME + " is out of date with " + ManifestParser.FILE_NAME
+                    + "; run `ingot lock` and commit the result");
+        }
+        Optional<PackageSource> cache = answeredByCache(lock.get(), sourceFor(lock, false));
+        if (cache.isEmpty()) {
+            throw new IngotException("the cache does not hold every commit of " + Lockfile.FILE_NAME
+                    + "; run `ingot fetch`, or pass --refresh to read the git hosts");
+        }
+        return fromLock(lock.get(), cache.get(), false).resolution();
+    }
+
     /** Same as {@link #lock(boolean, boolean, boolean)} with the fast path allowed. */
     public LockResult lock(boolean locked, boolean write) {
         return lock(locked, write, false);

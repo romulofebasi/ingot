@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.licenses-1.schema.json",
+  "title": "ingot.licenses/1",
+  "description": "The report of `ingot licenses --json`: the license of every component of ingot.lock, and with --policy the verdict of the license policy (docs/sbom.md). Fields are only added within /1; consumers ignore unknown fields.",
+  "type": "object",
+  "required": ["schema", "licenseListVersion", "packages"],
+  "properties": {
+    "schema": { "const": "ingot.licenses/1" },
+    "licenseListVersion": { "type": "string", "description": "The SPDX License List version Ingot normalizes against, such as 3.29.0." },
+    "packages": {
+      "type": "array",
+      "description": "Sorted by package, then version.",
+      "items": {
+        "type": "object",
+        "required": ["package", "version", "kind", "scope", "purl", "status", "license", "declared", "source", "verified"],
+        "properties": {
+          "package": { "type": "string", "minLength": 1, "description": "A package path, or maven:group:artifact[:extension[:classifier]]." },
+          "version": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["git", "maven", "maven-declared"], "description": "maven-declared: a maven: dependency of a manifest that the lock does not pin (bridge and hybrid modes)." },
+          "scope": { "enum": ["required", "optional", "excluded"], "description": "As the CycloneDX scope of the SBOM (docs/sbom.md#scopes)." },
+          "purl": { "type": "string", "pattern": "^pkg:" },
+          "status": { "enum": ["spdx", "unknown", "none"] },
+          "license": { "type": ["string", "null"], "description": "The normalized SPDX expression; null unless status is spdx." },
+          "declared": {
+            "type": "array",
+            "description": "The licenses as written: the manifest's license value, or each POM <license>.",
+            "items": {
+              "type": "object",
+              "required": ["name", "url"],
+              "properties": {
+                "name": { "type": "string" },
+                "url": { "type": "string" }
+              }
+            }
+          },
+          "source": { "enum": ["manifest", "pom", "none"] },
+          "verified": { "type": "boolean", "description": "true when the license was read from content the lock verifies (a manifest at its locked commit); false for a POM from a local cache, which the lock does not cover, so its license is information, not a verified fact." },
+          "note": { "type": "string", "description": "Why no license was found, when status is none." },
+          "policy": {
+            "type": "object",
+            "description": "Present with --policy.",
+            "required": ["outcome", "reason"],
+            "properties": {
+              "outcome": { "enum": ["allowed", "skipped", "excepted", "denied", "not-allowed", "unknown"] },
+              "reason": { "type": "string", "description": "Why it violates the policy, why it was skipped, or the reason of the exception; empty when allowed." }
+            }
+          }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "description": "Present with --policy.",
+      "required": ["violations", "unusedExceptions"],
+      "properties": {
+        "violations": { "type": "integer", "minimum": 0 },
+        "unusedExceptions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["package", "version"],
+            "properties": {
+              "package": { "type": "string" },
+              "version": { "type": "string", "description": "Empty when the exception covers every version." }
+            }
+          }
+        }
+      }
+    }
+  }
+}

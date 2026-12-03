@@ -75,6 +75,10 @@ public final class Main {
               update <path> [<version>]
                          Raise the requirement of a direct dependency (default: the
                          newest compatible release) and write ingot.lock
+              sbom       Print a CycloneDX 1.6 (default) or SPDX 2.3 SBOM of ingot.lock
+                         (--format cyclonedx|spdx, --output <file>, --timestamp <time>)
+              licenses   List the license of every locked package; --policy <file>
+                         exits with 3 when a license violates the policy
               build      Compile the package (and workspace members) into build/libs
                          with javac, against the locked git packages and Maven
                          artifacts; skipped when nothing changed (standalone mode)
@@ -109,13 +113,14 @@ public final class Main {
               --offline      (build, test, run, package) Never contact a Maven repository
               --member <name>
                              (run, package) The workspace member to run or package
-              --refresh      (lock, fetch, model) Ask the git hosts even when ingot.lock
+              --refresh      (lock, fetch, model, sbom, licenses) Ask the git hosts even when ingot.lock
                              and the cache already answer, so moved tags are checked
               --verify       (lock, fetch, model) Hash every cached source tree again
                              instead of trusting its verification record
                              (vendor) Check vendor/ingot against ingot.lock, offline
               --json         (resolve) Print ingot.model/1 without fetching sources
                              (outdated) Same as --format json
+                             (licenses) Print ingot.licenses/1
               --format <f>   (outdated) text (default) or json (ingot.outdated/1)
               --exit-code    (outdated) Exit with 3 when a direct dependency has a newer
                              release; moved or deleted tags and unreadable hosts exit with 1
@@ -251,6 +256,8 @@ public final class Main {
                 case "model" -> model(dir, options);
                 case "outdated" -> outdated(dir, args.subList(1, args.size()));
                 case "update" -> update(dir, args.subList(1, args.size()));
+                case "sbom" -> new SbomCommand(out, err, env, home(), this::workspace, version()).sbom(dir, args.subList(1, args.size()));
+                case "licenses" -> new SbomCommand(out, err, env, home(), this::workspace, version()).licenses(dir, args.subList(1, args.size()));
                 case "lsp" -> lsp(options);
                 case "store" -> store(dir, args.subList(1, args.size()));
                 case "ide" -> new br.com.febasi.ingot.cli.ide.IdeCommand(out, err, env, git).run(dir, args.subList(1, args.size()));
@@ -260,7 +267,7 @@ public final class Main {
                 new UpdateHints(err, env, home(), terminal, clock).after(dir);
             }
             return code;
-        } catch (UsageException e) {
+        } catch (UsageException | SbomCommand.Usage e) {
             err.println("ingot: " + e.getMessage());
             err.println("Run `ingot --help` for usage.");
             return USAGE;

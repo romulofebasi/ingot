@@ -5,5 +5,9 @@ This product includes software developed at Febasi Labs (https://febasi.com.br/p
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+The runtime jar of ingot-core includes license identifiers and names from the SPDX License
+List (https://spdx.org/licenses/), by the SPDX project, licensed under the Creative Commons
+Attribution 3.0 license (CC-BY-3.0).
+
 "Ingot", "Febasi" and the Ingot seal, mark, assay stamp and hallmark are trademarks of
 Febasi. The Apache License does not grant permission to use them; see TRADEMARKS.md.

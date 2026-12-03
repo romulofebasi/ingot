@@ -131,6 +131,16 @@ status=0
 expect "$(cat "$tmp/app/ingot.lock")" "1.1.0" "update"
 "$bin" -C "$tmp/app" lock --locked > /dev/null
 
+step "sbom, licenses, licenses --policy"
+expect "$("$bin" -C "$tmp/app" sbom)" '"bomFormat": "CycloneDX"' "sbom"
+expect "$("$bin" -C "$tmp/app" sbom --format spdx --timestamp 2026-12-01T00:00:00Z)" '"spdxVersion": "SPDX-2.3"' "sbom --format spdx"
+expect "$("$bin" -C "$tmp/app" licenses)" "PACKAGE" "licenses"
+expect "$("$bin" -C "$tmp/app" licenses --json)" "ingot.licenses/1" "licenses --json"
+printf 'allow = ["Apache-2.0", "MIT"]\n' > "$tmp/license-policy.toml"
+status=0
+"$bin" -C "$tmp/app" licenses --policy "$tmp/license-policy.toml" > /dev/null || status=$?
+[ "$status" = 3 ] || fail "licenses --policy exited with $status, expected 3 (the fixtures declare no license)"
+
 step "lsp initialize, didOpen, completion, hover, shutdown, exit"
 frame() { printf 'Content-Length: %d\r\n\r\n%s' "$(printf '%s' "$1" | wc -c | tr -d ' ')" "$1"; }
 uri="file://$tmp/app/ingot.toml"
