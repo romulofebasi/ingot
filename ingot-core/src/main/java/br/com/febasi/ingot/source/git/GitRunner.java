@@ -102,9 +102,10 @@ public final class GitRunner {
      * inherited environment before {@code environment} is added, so neither the user's
      * configuration nor a variable such as {@code GIT_CONFIG_PARAMETERS} reaches it. Empty when
      * git has not finished within {@code timeout}: it was killed, with every process it started.
+     * Git runs in {@code dir}, so {@code environment} may name files relative to it.
      */
-    Optional<Result> runIsolated(List<String> args, Map<String, String> environment, Duration timeout) {
-        return Optional.ofNullable(run(null, args, null, Objects.requireNonNull(environment, "environment"), true,
+    Optional<Result> runIsolated(Path dir, List<String> args, Map<String, String> environment, Duration timeout) {
+        return Optional.ofNullable(run(dir, args, null, Objects.requireNonNull(environment, "environment"), true,
                 Objects.requireNonNull(timeout, "timeout")));
     }
 

@@ -279,8 +279,10 @@ final class TagVerifier {
             env.put("GIT_OBJECT_DIRECTORY", mirror.resolve("objects").toAbsolutePath().toString());
             env.put("GIT_CONFIG_NOSYSTEM", "1");
             env.put("GIT_CONFIG_GLOBAL", global.toString());
-            env.put("GNUPGHOME", gnupg.toString());
-            Optional<GitRunner.Result> done = git.runIsolated(List.of("verify-tag", "--raw", oid), env, timeout);
+            // Relative to the directory git and gpg run in: the gpg of Git for Windows reads only its own
+            // form of an absolute path (/c/...), Gpg4win only C:\..., and both read a relative one (ING-65).
+            env.put("GNUPGHOME", tmp.relativize(gnupg).toString());
+            Optional<GitRunner.Result> done = git.runIsolated(tmp, List.of("verify-tag", "--raw", oid), env, timeout);
             if (done.isEmpty()) {
                 return TagSignature.of(TagSignature.Status.UNTRUSTED, "", "git verify-tag timed out after " + timeout.toSeconds()
                         + " s and was stopped");

@@ -347,7 +347,7 @@ public final class GitSource implements PackageSource {
             // holds regular files only, never stands for a tree with a link (ING-45).
             Optional<Path> link = TreeRecords.firstLink(dir);
             if (link.isPresent()) {
-                throw new IngotException("the cached sources in " + dir + " hold the symbolic link " + dir.relativize(link.get())
+                throw new IngotException("the cached sources in " + dir + " hold the symbolic link " + dir.relativize(link.get()).toString().replace('\\', '/')
                         + ", and a cache entry carries regular files only, so it cannot stand for that tree. Run `ingot fetch`"
                         + " to check it from git, or delete the directory.");
             }
