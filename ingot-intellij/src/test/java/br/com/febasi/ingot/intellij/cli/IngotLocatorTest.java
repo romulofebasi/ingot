@@ -50,6 +50,27 @@ public class IngotLocatorTest {
     }
 
     @Test
+    public void onWindowsFallsBackToWhereInstallPs1AndScoopPutIt() throws IOException {
+        // ING-66: an IDE started from the Start menu may not see a PATH that changed after it started.
+        Path root = tmp.getRoot().toPath();
+        Path installed = exe(root.resolve("appdata/Programs/ingot"));
+        Path home = root.resolve("home");
+        IngotLocator installPs1 = new IngotLocator(Map.of("LOCALAPPDATA", root.resolve("appdata").toString())::get, home, true);
+        assertEquals(Optional.of(installed), installPs1.find(null));
+
+        Path shim = exe(home.resolve("scoop/shims"));
+        assertEquals(Optional.of(shim), new IngotLocator(Map.<String, String>of()::get, home, true).find(null));
+        Path customScoop = exe(root.resolve("D/scoop/shims"));
+        assertEquals(Optional.of(customScoop), new IngotLocator(Map.of("SCOOP", root.resolve("D/scoop").toString())::get, home, true).find(null));
+    }
+
+    private static Path exe(Path dir) throws IOException {
+        Path p = Files.writeString(Files.createDirectories(dir).resolve("ingot.exe"), "");
+        Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
+        return p;
+    }
+
+    @Test
     public void onWindowsOnlyAnExeIsRunNeverABatchFileThatCmdWouldParse() throws IOException {
         Path root = tmp.getRoot().toPath();
         Path scripts = Files.createDirectories(root.resolve("scripts"));

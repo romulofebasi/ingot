@@ -1,0 +1,33 @@
+{
+    "##": "Scoop manifest for the native ingot CLI, rendered for each release by scripts/render-scoop-manifest.sh. Do not edit a rendered copy by hand.",
+    "version": "@VERSION@",
+    "description": "Git-native dependencies for the JVM",
+    "homepage": "https://github.com/@REPO@",
+    "license": "Apache-2.0",
+    "notes": "ingot build, test, run and package compile with a JDK 25 from JAVA_HOME or PATH.",
+    "suggest": {
+        "git": "git"
+    },
+    "architecture": {
+        "64bit": {
+            "url": "@BASE_URL@/ingot-@VERSION@-windows-x64.zip",
+            "hash": "@SHA256_WINDOWS_X64@",
+            "extract_dir": "ingot-@VERSION@-windows-x64"
+        }
+    },
+    "bin": "ingot.exe",
+    "checkver": {
+        "github": "https://github.com/@REPO@"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/@REPO@/releases/download/v$version/ingot-$version-windows-x64.zip",
+                "extract_dir": "ingot-$version-windows-x64"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS"
+        }
+    }
+}
