@@ -19,6 +19,52 @@ nothing to install; only the standalone lane needs the `ingot` CLI.
 Every lane reads the same `ingot.toml` and `ingot.lock`, so changing lanes later changes
 build files, not dependencies.
 
+## Try it locally
+
+Before touching a real project, see the whole loop in two minutes with the `ingot` CLI
+([install](install.md#the-native-binary)) and a JDK 25 or newer. A local git repository
+stands in for the library's host, so no account or server is needed: the script tags a
+library, `money`, at `v1.0.0`, and creates an app that depends on it through an absolute
+`git` path ([git URLs](security.md#git-urls) lists the accepted forms).
+
+```sh
+mkdir ingot-demo && cd ingot-demo && git init -q money && cd money && mkdir -p src/main/java/money
+echo 'package money; public record Money(long cents) {}' > src/main/java/money/Money.java
+printf '[package]\nname = "money"\njava = "25"\n' > ingot.toml
+git add . && git commit -qm "money 1.0.0" && git tag v1.0.0 && cd ..
+
+mkdir -p app/src/main/java/app && cd app
+echo 'package app; public class Main { public static void main(String[] a) { System.out.println(new money.Money(1999)); } }' > src/main/java/app/Main.java
+printf '[package]\nname = "app"\nmain = "app.Main"\n\n[dependencies]\n"example.com/you/money" = { version = "1.0.0", git = "%s" }\n' "$(cd ../money && pwd)" > ingot.toml
+```
+
+Then run the app, ask why that version was chosen, and move the tag behind Ingot's back:
+
+```console
+$ ingot run                         # resolves, writes ingot.lock, compiles, runs
+compiled example.com/you/money 1.0.0 into the output cache
+compiled app (1 source) in 0.05s
+Money[cents=1999]
+
+$ ingot why example.com/you/money   # which requirement chose this version
+example.com/you/money 1.0.0 (54296f2)
+selected by MVS: the highest version any requirement names
+
+root
+└── example.com/you/money 1.0.0  ingot.toml:6  <- decisive
+
+$ (cd ../money && git commit -q --allow-empty -m "rewrite history" && git tag -f v1.0.0)
+$ ingot lock --refresh              # the tag moved: Ingot refuses it
+error: tag v1.0.0 of example.com/you/money moved: ingot.lock has commit 54296f2..., the repository now has efd14b6...
+If the new commit is legitimate, delete that [[package]] entry from ingot.lock and run `ingot lock` again, so the change is visible in review.
+```
+
+The commits differ on your machine. Without `--refresh`, `ingot lock` answers from
+`ingot.lock` and the cache and does not ask the host; `ingot outdated` reports the moved tag
+too ([freshness](freshness.md)). On a real host no `git` key is needed:
+`"github.com/acme/money-java" = "1.4.0"` reads `https://github.com/acme/money-java.git` with
+your git credentials ([package paths](manifest.md#package-paths)).
+
 ## Every lane starts the same
 
 1. **Write `ingot.toml`** at the root of the build, next to `settings.gradle.kts` or `.mvn`:
