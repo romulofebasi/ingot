@@ -85,6 +85,14 @@ public final class Version implements Comparable<Version> {
         return major;
     }
 
+    public long minor() {
+        return minor;
+    }
+
+    public long patch() {
+        return patch;
+    }
+
     public boolean isPreRelease() {
         return !preRelease.isEmpty();
     }

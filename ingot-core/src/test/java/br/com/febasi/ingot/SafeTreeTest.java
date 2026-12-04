@@ -33,6 +33,16 @@ class SafeTreeTest {
     }
 
     @Test
+    void aGitDirectoryIsNeverWrittenWhateverItsCase() {
+        // As git's own verify_path: a tree that writes .git could plant hooks or configuration.
+        for (String path : List.of(".git/config", "a/.git/hooks/pre-commit", "a/.GIT/config", ".Git")) {
+            IngotException e = assertThrows(IngotException.class, () -> SafeTree.prepare(root, path, true, "the tree"), path);
+            assertTrue(e.getMessage().contains("unsafe path"), e.getMessage());
+        }
+        assertEquals(List.of(), List.of(root.toFile().list()));
+    }
+
+    @Test
     void aPlantedLinkOnTheWayIsRefusedAndNothingIsCreatedThroughIt() throws Exception {
         Files.createSymbolicLink(root.resolve("a"), outside);
         IngotException e = assertThrows(IngotException.class, () -> SafeTree.prepare(root, "a/b/c.txt", true, "the tree"));

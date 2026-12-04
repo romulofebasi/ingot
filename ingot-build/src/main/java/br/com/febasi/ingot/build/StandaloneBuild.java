@@ -94,6 +94,11 @@ public final class StandaloneBuild {
     private final PrintStream out;
     private final PrintStream err;
     private final int jobs;
+    /**
+     * The project whose manifests decide which annotation processors may run, when it is not
+     * {@link #workspace}: the working tree, while another commit of it is built (ING-51).
+     */
+    private Workspace trusted;
     /** Where build progress goes: {@code out}, except for {@code ingot run}, whose standard output is the program's. */
     private PrintStream progress;
 
@@ -114,6 +119,88 @@ public final class StandaloneBuild {
         this.jobs = Math.max(1, Runtime.getRuntime().availableProcessors());
     }
 
+    /**
+     * Builds {@link #workspace}, an export of another commit, with {@code trusted}'s consent
+     * instead of its own: its git packages run only the processors {@code trusted}'s root
+     * manifest allows, and its own packages only the processors {@code trusted}'s same packages
+     * declare. So a commit cannot run code at build time by allowing or declaring a processor
+     * (docs/release.md#how-a-version-is-built).
+     */
+    public StandaloneBuild trusted(Workspace trusted) {
+        this.trusted = trusted;
+        return this;
+    }
+
+    /**
+     * Fails, before anything is resolved or downloaded, when the build of another commit would
+     * fetch from a repository, or run a processor jar, that the working tree ({@link #trusted})
+     * does not already use: its {@code [maven-repositories]} must be the working tree's (credentials
+     * are found by repository id, so an id must keep its URL), and every {@code [[processor]]} and
+     * {@code [[processor-path]]} entry of its lock must be in the working tree's lock.
+     */
+    private void requireTrustedSources() {
+        if (trusted == null) {
+            return;
+        }
+        List<br.com.febasi.ingot.manifest.MavenRepository> mine = trusted.manifest().mavenRepositories();
+        List<br.com.febasi.ingot.manifest.MavenRepository> theirs = workspace.manifest().mavenRepositories();
+        if (!mine.equals(theirs)) {
+            throw new IngotException("its [maven-repositories] (" + repositories(theirs) + ") are not the working tree's ("
+                    + repositories(mine) + "). A build of another commit resolves only from the working tree's repositories, so it"
+                    + " can neither add one nor send the credentials of a repository id to another URL"
+                    + " (docs/release.md#how-a-version-is-built)");
+        }
+        Lockfile own = Lockfile.read(workspace.directory()).orElse(null);
+        if (own == null) {
+            return;
+        }
+        Lockfile known = Lockfile.read(trusted.directory()).orElse(null);
+        Set<String> pinned = new HashSet<>();
+        if (known != null) {
+            known.processors().forEach(e -> pinned.add(e.artifact() + " " + e.version() + " " + e.hash()));
+        }
+        for (br.com.febasi.ingot.lock.ProcessorLockEntry e : own.processors()) {
+            if (!pinned.contains(e.artifact() + " " + e.version() + " " + e.hash())) {
+                throw new IngotException("its " + Lockfile.FILE_NAME + " pins the annotation processor jar " + e.gav() + " (" + e.hash()
+                        + "), which the working tree's " + Lockfile.FILE_NAME + " does not pin. A build of another commit runs only"
+                        + " processor jars the working tree has locked (docs/release.md#how-a-version-is-built)");
+            }
+        }
+        for (br.com.febasi.ingot.lock.ProcessorPath p : own.processorPaths()) {
+            if (known == null || !known.processorPath(p.pkg()).equals(java.util.Optional.of(p))) {
+                throw new IngotException("its " + Lockfile.FILE_NAME + " records a processor path for " + p.pkg() + " ("
+                        + String.join(", ", p.processors()) + ") that the working tree's " + Lockfile.FILE_NAME + " does not."
+                        + " A build of another commit runs only processor jars the working tree has locked"
+                        + " (docs/release.md#how-a-version-is-built)");
+            }
+        }
+    }
+
+    private static String repositories(List<br.com.febasi.ingot.manifest.MavenRepository> repositories) {
+        return repositories.isEmpty() ? "none" : String.join(", ", repositories.stream().map(r -> r.id() + " = " + r.url()).toList());
+    }
+
+    /** Fails when {@code u} declares a processor that the same package of {@link #trusted} does not. */
+    private void requireTrustedProcessors(Unit u) {
+        List<br.com.febasi.ingot.manifest.AnnotationProcessor> declared = u.manifest().build().processors();
+        if (trusted == null || declared.isEmpty()) {
+            return;
+        }
+        Manifest mine = u.path() == null ? trusted.manifest() : trusted.members().stream().filter(m -> m.path().equals(u.path()))
+                .map(Workspace.Member::manifest).findFirst().orElse(null);
+        Set<String> known = new HashSet<>();
+        if (mine != null) {
+            mine.build().processors().forEach(ap -> known.add(ap.gav()));
+        }
+        List<String> extra = declared.stream().filter(ap -> !known.contains(ap.gav()))
+                .map(br.com.febasi.ingot.manifest.AnnotationProcessor::spelling).toList();
+        if (!extra.isEmpty()) {
+            throw new IngotException(u.label() + " declares the annotation processors " + String.join(", ", extra) + ", which the"
+                    + " working tree's " + u.label() + " does not. Processors run code at build time, so a build of another commit"
+                    + " runs only those the working tree declares or allows (docs/release.md#how-a-version-is-built)");
+        }
+    }
+
     // Resolution ---------------------------------------------------------------------------------
 
     /** The resolved project: the build list, its Maven artifacts, the jar of every git package, the units. */
@@ -121,9 +208,10 @@ public final class StandaloneBuild {
             Map<String, Unit> byPath, Options options) {}
 
     private Project resolve(Options o) {
+        requireTrustedSources();
         Workspace.LockResult git = workspace.lock(o.locked(), true, o.refresh());
         // ADR-0020: a package of the build list runs annotation processors only when the root allows each one.
-        Processors.requireAllowed(workspace.manifest(), git.resolution());
+        Processors.requireAllowed((trusted == null ? workspace : trusted).manifest(), git.resolution());
         MavenResolution maven = new MavenResolver(home, env).lock(workspace.directory(), git.resolution(),
                 new MavenResolver.Options(o.locked(), o.offline(), o.refresh(), o.verify()));
         // Every processor path is resolved and checked against the lock before anything is
@@ -416,6 +504,7 @@ public final class StandaloneBuild {
     /** Compiles {@code u}'s main sources and writes its jar unless its fingerprint is unchanged; returns whether it compiled. */
     private boolean buildMain(Unit u, Project p) {
         List<Path> classpath = classpath(u, Scope.COMPILE, p);
+        requireTrustedProcessors(u);
         // ADR-0020: the unit's own processors, which are this repository's choice and need no consent.
         List<Path> processorPath = processorPath(u.path() == null ? Processors.ROOT : u.path(),
                 u.manifest().build().processors(), p.options());

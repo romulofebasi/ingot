@@ -95,6 +95,13 @@ public final class Main {
                          Build, then run [package] main with the runtime class path
               package    Build, then write build/dist/<name>.jar with its lib/ (--fat:
                          one runnable <name>-all.jar instead; nothing is shaded)
+              release [major|minor|patch]
+                         Compare the API of HEAD with the last release tag of the
+                         package, check or compute the version and show the tag; a dry
+                         run unless --yes (--override "<reason>", --sign, never pushes)
+              api-diff <from> <to>
+                         The API changes between two versions (tags, versions, commits
+                         or jars), classified major, minor or patch; --json
               lsp        Serve the ingot.toml language server on stdin and stdout
               ide sync   Write Eclipse (jdt.ls) and IntelliJ project files from the model
               store status
@@ -117,9 +124,11 @@ public final class Main {
                              project of its own instead of using the workspace root
               --locked       (lock, build, test, run, package) Fail instead of changing
                              ingot.lock
-              --offline      (build, test, run, package) Never contact a Maven repository
+              --offline      (build, test, run, package, release, api-diff) Never contact a
+                             Maven repository
               --member <name>
-                             (run, package) The workspace member to run or package
+                             (run, package, release, api-diff) The workspace member to
+                             run, package, release or compare
               --refresh      (lock, fetch, model, sbom, licenses, why, why-not) Ask the git
                              hosts even when ingot.lock
                              and the cache already answer, so moved tags are checked
@@ -130,6 +139,7 @@ public final class Main {
                              (why, why-not) Print ingot.why/1 or ingot.why-not/1
                              (outdated) Same as --format json
                              (licenses) Print ingot.licenses/1
+                             (api-diff) Print ingot.api-diff/1
               --format <f>   (outdated) text (default) or json (ingot.outdated/1)
               --exit-code    (outdated) Exit with 3 when a direct dependency has a newer
                              release; moved or deleted tags and unreadable hosts exit with 1
@@ -247,8 +257,8 @@ public final class Main {
                         + e.root() + "; using its " + Lockfile.FILE_NAME + " (" + NO_WORKSPACE + " treats " + e.subdir()
                         + " as a project of its own)");
                 dir = e.root();
-                if ((command.equals("run") || command.equals("package")) && !args.subList(0, end).contains("--member")) {
-                    // The member it was run in is the one to run or package.
+                if (MEMBER_COMMANDS.contains(command) && !args.subList(0, end).contains("--member")) {
+                    // The member it was run in is the one to run, package, release or compare.
                     args = new ArrayList<>(args);
                     args.add(1, "--member");
                     args.add(2, e.subdir());
@@ -256,6 +266,9 @@ public final class Main {
             }
             if (STANDALONE.contains(command)) {
                 return standalone(dir, args, noWorkspace);
+            }
+            if (RELEASE.contains(command)) {
+                return release(dir, args, noWorkspace);
             }
             Set<String> options = new HashSet<>(args.subList(1, args.size()));
             int code = switch (command) {
@@ -300,6 +313,15 @@ public final class Main {
     /** The standalone build commands (ING-16), which compile Java and therefore run on a JDK. */
     private static final Set<String> STANDALONE = Set.of("build", "test", "run", "package");
 
+    /** The API commands (ING-51), which build both versions they compare and therefore run on a JDK too. */
+    private static final Set<String> RELEASE = Set.of("release", "api-diff");
+
+    /** Commands that act on one package, the member they are run in when it is a workspace member. */
+    private static final Set<String> MEMBER_COMMANDS = Set.of("run", "package", "release", "api-diff");
+
+    /** The class of ingot-build that runs the API commands. */
+    private static final String RELEASE_COMMAND = "br.com.febasi.ingot.build.ReleaseCommand";
+
     /** The class of ingot-build that runs them; the JVM distribution has it, the native image does not. */
     private static final String STANDALONE_COMMAND = "br.com.febasi.ingot.build.StandaloneCommand";
 
@@ -312,17 +334,9 @@ public final class Main {
      * (docs/native-image.md#what-runs-native-what-runs-on-a-jvm).
      */
     private int standalone(Path dir, List<String> args, boolean noWorkspace) {
-        Class<?> type;
-        try {
-            type = Class.forName(STANDALONE_COMMAND);
-        } catch (ClassNotFoundException e) {
-            List<String> delegated = args;
-            if (noWorkspace) {
-                // The JVM discovers the workspace again unless told not to.
-                delegated = new ArrayList<>(args);
-                delegated.add(1, NO_WORKSPACE);
-            }
-            return new JvmDelegate(env).run(dir, delegated);
+        Class<?> type = buildClass(STANDALONE_COMMAND);
+        if (type == null) {
+            return delegate(dir, args, noWorkspace);
         }
         java.util.function.Function<Boolean, Workspace> workspaces = verify -> workspace(dir, verify ? Set.of("--verify") : Set.of());
         java.util.function.ToIntFunction<List<String>> command;
@@ -334,6 +348,51 @@ public final class Main {
             command = created;
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(STANDALONE_COMMAND + " does not match this CLI", e);
+        }
+        return command.applyAsInt(args);
+    }
+
+    /** {@code className} of ingot-build, or {@code null} when this process does not have it (the native image). */
+    private static Class<?> buildClass(String className) {
+        try {
+            return Class.forName(className);
+        } catch (ClassNotFoundException e) {
+            return null;
+        }
+    }
+
+    /** Hands the whole command line to a JVM with ingot-build (docs/native-image.md#what-runs-native-what-runs-on-a-jvm). */
+    private int delegate(Path dir, List<String> args, boolean noWorkspace) {
+        List<String> delegated = args;
+        if (noWorkspace) {
+            // The JVM discovers the workspace again unless told not to.
+            delegated = new ArrayList<>(args);
+            delegated.add(1, NO_WORKSPACE);
+        }
+        return new JvmDelegate(env).run(dir, delegated);
+    }
+
+    /**
+     * Runs {@code ingot release} or {@code ingot api-diff} (ING-51, docs/release.md) with
+     * ingot-build, which builds the versions they compare, or hands it to a JVM like a standalone
+     * build command.
+     */
+    private int release(Path dir, List<String> args, boolean noWorkspace) {
+        Class<?> type = buildClass(RELEASE_COMMAND);
+        if (type == null) {
+            return delegate(dir, args, noWorkspace);
+        }
+        java.util.function.Function<Path, Workspace> workspaces = d -> workspace(d, Set.of());
+        java.util.function.ToIntFunction<List<String>> command;
+        try {
+            @SuppressWarnings("unchecked")
+            java.util.function.ToIntFunction<List<String>> created = (java.util.function.ToIntFunction<List<String>>) type
+                    .getConstructor(PrintStream.class, PrintStream.class, Map.class, Path.class, Path.class,
+                            java.util.function.Function.class, GitRunner.class)
+                    .newInstance(out, err, env, home(), dir, workspaces, git);
+            command = created;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(RELEASE_COMMAND + " does not match this CLI", e);
         }
         return command.applyAsInt(args);
     }

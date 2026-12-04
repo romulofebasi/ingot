@@ -31,6 +31,7 @@ grouped by what you are doing.
 | [Freshness](freshness.md) | `ingot outdated`, `ingot update` and update hints |
 | [Why](why.md) | `ingot why` and `why-not`: the requirement chain behind each version |
 | [SBOM and licenses](sbom.md) | `ingot sbom` (CycloneDX, SPDX), `ingot licenses` and license policies |
+| [Releases and API diffs](release.md) | `ingot release`, `ingot api-diff`, the API model and the classification rules |
 
 ## CI and teams
 

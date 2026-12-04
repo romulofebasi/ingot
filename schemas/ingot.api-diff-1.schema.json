@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.api-diff-1.schema.json",
+  "title": "ingot.api-diff/1",
+  "description": "The output of `ingot api-diff <from> <to> --json`: the API changes between two versions of a package, each classified by a rule, and the semantic versioning level they require (docs/release.md). Fields are only added within /1; consumers ignore unknown fields.",
+  "type": "object",
+  "required": ["schema", "subdir", "from", "to", "required", "counts", "changes"],
+  "properties": {
+    "schema": { "const": "ingot.api-diff/1" },
+    "subdir": {
+      "type": ["string", "null"],
+      "description": "The package's directory in its repository, which prefixes its tags (ADR-0016): empty for the repository root, null when both sides are jars or class directories outside a repository."
+    },
+    "from": { "$ref": "#/$defs/side", "description": "The earlier version." },
+    "to": { "$ref": "#/$defs/side", "description": "The later version." },
+    "required": {
+      "enum": ["major", "minor", "patch"],
+      "description": "The level the changes require: the highest level among them, patch when there is no change."
+    },
+    "counts": {
+      "type": "object",
+      "required": ["major", "minor"],
+      "properties": {
+        "major": { "type": "integer", "minimum": 0 },
+        "minor": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "changes": {
+      "type": "array",
+      "description": "By type, then member (the type's own entries first), then the highest level first.",
+      "items": {
+        "type": "object",
+        "required": ["level", "rule", "breaks", "type", "member", "detail"],
+        "properties": {
+          "level": { "enum": ["major", "minor"] },
+          "rule": {
+            "enum": [
+              "type-removed", "type-visibility-narrowed", "type-kind-changed", "type-made-final", "type-made-abstract",
+              "type-made-sealed", "supertype-removed", "type-generics-changed", "field-removed", "field-type-changed",
+              "constant-value-changed", "method-removed", "method-made-abstract", "method-generics-changed", "varargs-removed",
+              "member-visibility-narrowed", "member-made-final", "member-static-changed", "abstract-method-added",
+              "enum-constant-removed", "throws-changed", "record-components-changed",
+              "type-added", "type-visibility-widened", "type-modifier-relaxed", "supertype-added", "field-added", "method-added",
+              "default-method-added", "enum-constant-added", "permitted-subclass-added", "varargs-added", "member-visibility-widened", "member-modifier-relaxed"
+            ],
+            "description": "The rule of docs/release.md#rules that classifies the change."
+          },
+          "breaks": {
+            "enum": ["binary", "source", "none"],
+            "description": "binary: programs compiled against the earlier version fail to link or behave differently. source: they link, but no longer compile. none: an addition."
+          },
+          "type": { "type": "string", "description": "The binary name of the type: com.acme.Outer$Inner." },
+          "member": {
+            "type": ["string", "null"],
+            "description": "A field (NAME), a method (name(java.lang.String, int[])) or a constructor (<init>(int)); null for the type itself."
+          },
+          "detail": { "type": ["string", "null"], "description": "What changed, for a person." }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "side": {
+      "type": "object",
+      "required": ["ref", "commit", "types"],
+      "properties": {
+        "ref": { "type": "string", "description": "The ref, version or path as given, or the tag a version resolved to." },
+        "commit": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{40,64}$",
+          "description": "The commit that was built, or null for a jar or a directory of classes."
+        },
+        "types": { "type": "integer", "minimum": 0, "description": "How many API types the side has." }
+      }
+    }
+  }
+}

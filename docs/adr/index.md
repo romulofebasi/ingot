@@ -33,7 +33,7 @@
 | [ADR-0018](./0018-maven-artifacts-in-standalone-mode.md) | Maven artifacts in standalone mode: Maven Resolver in its own module, pinned by SHA-256 | Accepted | 2026-11-30 |
 | [ADR-0019](./0019-license-ownership-and-open-source-governance.md) | Apache 2.0, owned by Febasi, with DCO contributions and a trademark policy | Accepted | 2026-11-30 |
 | [ADR-0020](./0020-annotation-processors.md) | Annotation processors: declared by packages, allowed by the consumer, pinned in the lock | Accepted | 2026-11-30 |
-| [ADR-0021](./0021-verified-semantic-versioning.md) | Verified semantic versioning at release | Proposed | 2026-11-30 |
+| [ADR-0021](./0021-verified-semantic-versioning.md) | Verified semantic versioning at release | Accepted | 2026-11-30 |
 | [ADR-0022](./0022-signed-tags-and-trust-policy.md) | Signed tags, a trust policy and verified binaries | Proposed | 2026-11-30 |
 | [ADR-0023](./0023-sbom-and-license-policy.md) | SBOM and license policy from the lock | Accepted | 2026-11-30 |
 | [ADR-0024](./0024-dependency-context-for-agents.md) | Dependency context for agents through MCP | Proposed | 2026-11-30 |

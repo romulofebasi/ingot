@@ -15,6 +15,8 @@ dependencies {
     testImplementation(testFixtures(project(":ingot-core")))
     testImplementation(testFixtures(project(":ingot-maven-resolver")))
     testRuntimeOnly("org.slf4j:slf4j-nop:2.0.20")
+    // Test only: validates `ingot api-diff --json` against schemas/ingot.api-diff-1.schema.json (ING-51).
+    testImplementation("com.networknt:json-schema-validator:3.0.9")
 }
 
 // Real JUnit jars that the tests publish to the in-process Maven repository, so a sample project
@@ -36,4 +38,6 @@ tasks.test {
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf("-Dingot.test.junit=" + junit.files.joinToString(File.pathSeparator) { it.absolutePath })
     })
+    systemProperty("ingot.schemas", rootProject.layout.projectDirectory.dir("schemas").asFile.absolutePath)
+    inputs.dir(rootProject.layout.projectDirectory.dir("schemas"))
 }
