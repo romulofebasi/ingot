@@ -103,7 +103,7 @@ try {
 
     Step 'init'
     New-Item -ItemType Directory -Path $app | Out-Null
-    Expect (Ok @('-C', $app, 'init')) 'wrote ingot.toml' 'init'
+    Expect (Ok @('-C', $app, 'init', '--yes')) 'wrote ingot.toml' 'init'
     if (-not (Test-Path -LiteralPath (Join-Path $app 'ingot.toml'))) { Fail 'init wrote no ingot.toml' }
     [IO.File]::AppendAllText((Join-Path $app 'ingot.toml'),
         "`n`"example.com/smoke/lib`" = { version = `"1.0.0`", git = `"$(FileUrl (Join-Path $tmp 'repos\lib'))`" }`n")

@@ -20,7 +20,9 @@ on:
     paths:
       - ingot-cli/build.gradle.kts
       - ingot-cli/src/main/resources/META-INF/native-image/**
-      - ingot-cli/src/main/java/br/com/febasi/ingot/cli/JvmDelegate.java
+      # Any CLI behaviour change: both smoke scripts assert on its output (v0.11.0 shipped a
+      # Windows smoke step that a CLI change on another branch had made stale).
+      - ingot-cli/src/main/java/**
       - ingot-build/src/main/java/br/com/febasi/ingot/build/Processes.java
       - scripts/native-smoke.sh
       - scripts/native-smoke.ps1
