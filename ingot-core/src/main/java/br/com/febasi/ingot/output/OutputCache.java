@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.output;
 
+import br.com.febasi.ingot.HomeFiles;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.DependencyKind;
@@ -406,7 +407,7 @@ public final class OutputCache {
                 + "; it is compiled again");
         try {
             Path aside = temporary(o);
-            Files.move(entry, aside, StandardCopyOption.ATOMIC_MOVE);
+            HomeFiles.move(entry, aside, StandardCopyOption.ATOMIC_MOVE);
             delete(aside);
         } catch (IOException e) {
             throw new IngotException("cannot remove the changed output " + entry + ": " + e.getMessage(), e);
@@ -469,7 +470,7 @@ public final class OutputCache {
             record.append(FILE).append(o.file("-sources.jar")).append(' ').append(sha256(jars.sources())).append('\n');
             write(tmp.resolve(RECORD), record.toString().getBytes(StandardCharsets.UTF_8));
             try {
-                Files.move(tmp, entry, StandardCopyOption.ATOMIC_MOVE);
+                HomeFiles.move(tmp, entry, StandardCopyOption.ATOMIC_MOVE);
                 tmp = null;
             } catch (AtomicMoveNotSupportedException e) {
                 throw new IngotException("cannot publish " + entry + ": the file system cannot rename it atomically", e);
@@ -581,7 +582,7 @@ public final class OutputCache {
     private static void delete(Path root) {
         try (Stream<Path> walk = Files.walk(root)) {
             for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
-                Files.deleteIfExists(p);
+                HomeFiles.deleteIfExists(p);
             }
         } catch (IOException | UncheckedIOException e) {
             // Left for the next prune.

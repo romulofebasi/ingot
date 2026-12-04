@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.store;
 
+import br.com.febasi.ingot.HomeFiles;
 import br.com.febasi.ingot.IngotException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -260,9 +261,9 @@ public final class Store {
                 }
                 // The entry was removed (a concurrent prune) or replaced (a concurrent repair) after
                 // it was checked. Not a failure of the link: this process still has the bytes.
-                Files.deleteIfExists(target);
+                HomeFiles.deleteIfExists(target);
             } catch (IOException | UnsupportedOperationException e) {
-                Files.deleteIfExists(target);
+                HomeFiles.deleteIfExists(target);
                 fallBack(l, e);
                 l = Link.COPY;
             }
@@ -323,14 +324,14 @@ public final class Store {
                 return entry;
             }
             try {
-                Files.move(tmp, entry, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                HomeFiles.move(tmp, entry, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, entry, StandardCopyOption.REPLACE_EXISTING);
+                HomeFiles.move(tmp, entry, StandardCopyOption.REPLACE_EXISTING);
             }
             tmp = null;
         } finally {
             if (tmp != null) {
-                Files.deleteIfExists(tmp);
+                HomeFiles.deleteIfExists(tmp);
             }
         }
         return entry;
@@ -430,7 +431,7 @@ public final class Store {
 
     private static boolean delete(Path file) {
         try {
-            return Files.deleteIfExists(file);
+            return HomeFiles.deleteIfExists(file);
         } catch (IOException e) {
             return false;
         }

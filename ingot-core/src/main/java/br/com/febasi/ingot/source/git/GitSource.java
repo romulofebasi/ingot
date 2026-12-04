@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.source.git;
 
+import br.com.febasi.ingot.HomeFiles;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.SafeTree;
 import br.com.febasi.ingot.Volumes;
@@ -360,9 +361,9 @@ public final class GitSource implements PackageSource {
                     store.place(f.getValue(), digests.get(f.getKey()), target, false);
                 }
                 try {
-                    Files.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
+                    HomeFiles.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
                 } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(tmp, dir);
+                    HomeFiles.move(tmp, dir);
                 }
                 tmp = null;
             } catch (IOException e) {
@@ -974,9 +975,9 @@ public final class GitSource implements PackageSource {
             // Before the tree is visible under its final name, so a refused tree is never used.
             checkLinks(ref, commit, tree, tmp);
             try {
-                Files.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
+                HomeFiles.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, dir);
+                HomeFiles.move(tmp, dir);
             }
             tmp = null;
             return true;
@@ -1111,7 +1112,7 @@ public final class GitSource implements PackageSource {
         try (Stream<Path> walk = Files.walk(root)) {
             walk.sorted(Comparator.reverseOrder()).forEach(p -> {
                 try {
-                    Files.deleteIfExists(p);
+                    HomeFiles.deleteIfExists(p);
                 } catch (IOException ignored) {
                     // Best effort: a leftover .tmp- directory is ignored by every reader.
                 }
@@ -1322,9 +1323,9 @@ public final class GitSource implements PackageSource {
                 fetched = porcelain.get() ? Map.of() : null;
             }
             try {
-                Files.move(tmp, mirror, StandardCopyOption.ATOMIC_MOVE);
+                HomeFiles.move(tmp, mirror, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, mirror);
+                HomeFiles.move(tmp, mirror);
             }
             tmp = null;
             return fetched;
@@ -1386,9 +1387,9 @@ public final class GitSource implements PackageSource {
                 throw failure(ref, action, init.stderr());
             }
             try {
-                Files.move(tmp, template, StandardCopyOption.ATOMIC_MOVE);
+                HomeFiles.move(tmp, template, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, template);
+                HomeFiles.move(tmp, template);
             }
             tmp = null;
             return template;

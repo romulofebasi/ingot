@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.source.git;
 
+import br.com.febasi.ingot.HomeFiles;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -51,14 +52,14 @@ final class SignatureRecords {
             Files.createDirectories(dir);
             tmp = Files.createTempFile(dir, ".tmp-", "");
             Files.writeString(tmp, body + "check " + sha256(body) + "\n", StandardCharsets.UTF_8);
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            HomeFiles.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             tmp = null;
         } catch (IOException | RuntimeException e) {
             // Best effort, as for tree records.
         } finally {
             if (tmp != null) {
                 try {
-                    Files.deleteIfExists(tmp);
+                    HomeFiles.deleteIfExists(tmp);
                 } catch (IOException ignored) {
                     // Left for the next prune of temporary files.
                 }

@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.source.git;
 
+import br.com.febasi.ingot.HomeFiles;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.source.Materialized;
@@ -151,14 +152,14 @@ final class TreeRecords {
             Files.createDirectories(dir);
             tmp = Files.createTempFile(dir, ".tmp-", "");
             Files.writeString(tmp, text, StandardCharsets.UTF_8);
-            Files.move(tmp, file(ref, commit, hash), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            HomeFiles.move(tmp, file(ref, commit, hash), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             tmp = null;
         } catch (IOException | RuntimeException e) {
             // Best effort, as documented above.
         } finally {
             if (tmp != null) {
                 try {
-                    Files.deleteIfExists(tmp);
+                    HomeFiles.deleteIfExists(tmp);
                 } catch (IOException ignored) {
                     // A leftover .tmp- file is never read as a record.
                 }
@@ -187,7 +188,7 @@ final class TreeRecords {
                         stale = !a.isRegularFile() || directory(Files.readString(f, StandardCharsets.UTF_8))
                                 .map(d -> !Files.isDirectory(home.resolve(d), LinkOption.NOFOLLOW_LINKS)).orElse(true);
                     }
-                    if (stale && Files.deleteIfExists(f)) {
+                    if (stale && HomeFiles.deleteIfExists(f)) {
                         removed++;
                     }
                 } catch (IOException | RuntimeException e) {

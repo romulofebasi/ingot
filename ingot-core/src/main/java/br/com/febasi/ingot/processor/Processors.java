@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.processor;
 
+import br.com.febasi.ingot.HomeFiles;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.lock.ProcessorLockEntry;
@@ -219,7 +220,7 @@ public final class Processors {
         try {
             Path tmp = Files.createTempFile(dir, "." + Lockfile.FILE_NAME, ".tmp");
             Files.writeString(tmp, lock.render(), StandardCharsets.UTF_8);
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            HomeFiles.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             throw new IngotException("cannot write " + file + ": " + e.getMessage(), e);
         }

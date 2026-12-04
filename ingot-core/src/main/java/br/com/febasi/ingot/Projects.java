@@ -45,14 +45,14 @@ final class Projects {
             Files.createDirectories(file.getParent());
             tmp = Files.createTempFile(file.getParent(), ".tmp-", "");
             Files.writeString(tmp, project.toString() + "\n", StandardCharsets.UTF_8);
-            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            HomeFiles.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             tmp = null;
         } catch (IOException | RuntimeException e) {
             // Best effort, as documented above.
         } finally {
             if (tmp != null) {
                 try {
-                    Files.deleteIfExists(tmp);
+                    HomeFiles.deleteIfExists(tmp);
                 } catch (IOException ignored) {
                     // A leftover .tmp- file is never read as a registration.
                 }
