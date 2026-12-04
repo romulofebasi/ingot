@@ -86,7 +86,7 @@ class SymbolicLinksTest {
     void anAbsoluteLinkIsRefused() throws Exception {
         link("src/main/resources/hosts", tmp.resolve("secret.txt").toString(), "v1.1.0");
         IngotException e = refused("1.1.0");
-        assertTrue(e.getMessage().contains("the symbolic link src/main/resources/hosts -> " + tmp.resolve("secret.txt")),
+        assertTrue(e.getMessage().contains("the symbolic link src/main/resources/hosts -> " + tmp.resolve("secret.txt").toString().replace('\\', '/')),
                 e.getMessage());
         assertTrue(e.getMessage().contains("absolute"), e.getMessage());
     }
@@ -208,12 +208,12 @@ class SymbolicLinksTest {
         Path root = lib.directory();
         try (java.util.stream.Stream<Path> walk = Files.walk(root)) {
             for (Path p : (Iterable<Path>) walk::iterator) {
-                String rel = root.relativize(p).toString();
+                String rel = root.relativize(p).toString().replace('\\', '/');
                 if (rel.equals(".git") || rel.startsWith(".git/")) {
                     continue;
                 }
                 if (Files.isSymbolicLink(p)) {
-                    hash.add(rel, Files.readSymbolicLink(p).toString().getBytes(StandardCharsets.UTF_8));
+                    hash.add(rel, Files.readSymbolicLink(p).toString().replace('\\', '/').getBytes(StandardCharsets.UTF_8));
                 } else if (Files.isRegularFile(p)) {
                     hash.add(rel, Files.readAllBytes(p));
                 }
