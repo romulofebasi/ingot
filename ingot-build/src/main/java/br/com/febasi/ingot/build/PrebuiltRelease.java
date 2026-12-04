@@ -38,33 +38,26 @@ final class PrebuiltRelease {
     private PrebuiltRelease() {}
 
     /**
-     * The package path of {@code target} as consumers lock it (ADR-0027 rule 8): {@code declared}
-     * ({@code --package}, or the workspace's {@code [workspace] repository} with the package's
-     * subdirectory) when there is one, otherwise {@code github.com/<owner>/<repo>} from the
-     * {@code origin} remote plus the subdirectory (ADR-0016). When both are known they must be
-     * equal, case included: a statement names one exact path, and Ingot does not guess which one
-     * consumers lock. The remote URL itself is never printed, since it may carry a credential.
+     * The package path a prebuilt jar is stated for (ADR-0027 rule 8): {@code declared}, from
+     * {@code --package} or {@code [workspace] repository}, never inferred from a remote, as for
+     * {@code bind = "message"} (ING-60). When the {@code origin} remote is a GitHub repository, the
+     * path it implies must also be {@code declared}, case included: consumers download the asset
+     * from the locked source and use it only when they lock that exact path. The remote URL itself
+     * is never printed, since it may carry a credential.
      */
-    static String packagePath(GitRunner git, ApiBuilds.Target target, java.util.Optional<String> declared) {
+    static String packagePath(GitRunner git, ApiBuilds.Target target, String declared) {
         GitRunner.Result r = git.run(target.top(), List.of("config", "--get", "remote.origin.url"));
         Matcher m = GITHUB.matcher(r.exitCode() == 0 ? r.out().strip() : "");
-        boolean github = m.matches() && !m.group(2).equals(".") && !m.group(2).equals("..");
-        String fromOrigin = github ? "github.com/" + m.group(1) + "/" + m.group(2) + (target.subdir().isEmpty() ? "" : "/" + target.subdir())
-                : null;
-        if (declared.isPresent()) {
-            if (fromOrigin != null && !fromOrigin.equals(declared.get())) {
-                throw new IngotException("--prebuilt: the package is " + declared.get() + " (--package or [workspace] repository), and"
+        if (m.matches() && !m.group(2).equals(".") && !m.group(2).equals("..")) {
+            String fromOrigin = "github.com/" + m.group(1) + "/" + m.group(2) + (target.subdir().isEmpty() ? "" : "/" + target.subdir());
+            if (!fromOrigin.equals(declared)) {
+                throw new IngotException("--prebuilt: the package is " + declared + " (--package or [workspace] repository), and"
                         + " the origin remote names " + fromOrigin + ". A prebuilt jar is stated for one exact path, case included,"
                         + " and consumers use it only when they lock that path; make the two agree"
                         + " (docs/prebuilt.md#publishing-a-prebuilt-jar)");
             }
-            return declared.get();
         }
-        if (fromOrigin == null) {
-            throw new IngotException("--prebuilt needs [workspace] repository, --package or the package's GitHub repository as the"
-                    + " origin remote: the package path is taken from it (docs/prebuilt.md#publishing-a-prebuilt-jar)");
-        }
-        return fromOrigin;
+        return declared;
     }
 
     /** Compiles the package at {@code commit} for {@code version} and returns its statement and jars. */

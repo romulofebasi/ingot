@@ -146,7 +146,13 @@ compiled.
 `ingot release` builds the jar and writes the statement into the signed tag it creates:
 
 ```console
-$ ingot release --yes --sign --prebuilt dist
+$ ingot release --package github.com/acme/money-java --prebuilt dist
+api-diff v1.4.2 (a91f3c0) -> HEAD (7d2e910): no API change (patch)
+next version: v1.4.3 (patch)
+package path: github.com/acme/money-java (the prebuilt jar is stated for exactly this path)
+dry run: no tag created; run `ingot release --sign --prebuilt <dir> --yes` to create v1.4.3
+
+$ ingot release --yes --sign --package github.com/acme/money-java --prebuilt dist
 api-diff v1.4.2 (a91f3c0) -> HEAD (7d2e910): no API change (patch)
 built the prebuilt jar of github.com/acme/money-java 1.4.3: sha256:9f2a...41de
 created signed tag v1.4.3 at 7d2e910
@@ -163,15 +169,16 @@ then attach the prebuilt jars to its GitHub release: gh release create v1.4.3 di
   ingot-prebuilt: github.com/acme/money-java 1.4.3 java=25 recipe=1 closure=sha256:0e5b...77c1 jar=sha256:9f2a...41de sources=sha256:c3d0...8a12
   ```
 
-- `--prebuilt` needs `--yes` and `--sign`: consumers trust a statement only from a signed tag.
-- The package path is `[workspace] repository` when the workspace declares one, otherwise
-  `github.com/<owner>/<repo>` from the `origin` remote; for a package in a subdirectory, its
-  directory is appended. When both are known they must be equal, case included, or the release
-  is refused: the statement names one exact path, and consumers use it only when they lock that
-  same path, character for character. The remote URL is never printed. `--package <path>`
-  ([binding](trust.md#binding-a-signature-to-the-package)) counts as a declared path too, and the
-  tag names the path with an `ingot-package:` line as well, so consumers whose rule has
-  `bind = "message"` accept it.
+- `--prebuilt` needs `--sign` to create the tag: consumers trust a statement only from a signed
+  tag. Without `--yes` it is a dry run that prints the package path and builds nothing.
+- The package path is declared, never inferred from a remote, as for
+  [binding](trust.md#binding-a-signature-to-the-package): `--package <path>`, or
+  `[workspace] repository` (with the package's directory appended for a package in a
+  subdirectory). Without either, the release is refused. When the `origin` remote is a GitHub
+  repository, the path it implies must be the declared one, case included: the statement names
+  one exact path, and consumers use it only when they lock that same path, character for
+  character. The remote URL is never printed. The tag names the path with an `ingot-package:`
+  line as well, so consumers whose rule has `bind = "message"` accept it.
 - Uploading is yours: `gh release create <tag> <files>`, or `gh release upload` for an existing
   release, or the web interface. Upload the two files with their names unchanged.
 

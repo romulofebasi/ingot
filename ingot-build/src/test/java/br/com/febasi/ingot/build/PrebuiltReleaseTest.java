@@ -151,7 +151,8 @@ class PrebuiltReleaseTest {
     @Test
     void aReleasedPrebuiltJarIsUsedByATrustingConsumerThatSelectsTheSameVersions() throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        assertEquals(0, release(out, "release", "minor", "--yes", "--sign", "--prebuilt", dist.toString()), out.toString());
+        assertEquals(0, release(out, "release", "minor", "--yes", "--sign", "--package", MONEY, "--prebuilt", dist.toString()),
+                out.toString());
 
         Path jar = dist.resolve("money-0.1.0-ingot.jar");
         Path sources = dist.resolve("money-0.1.0-ingot-sources.jar");
@@ -213,12 +214,42 @@ class PrebuiltReleaseTest {
     }
 
     @Test
-    void aPrebuiltJarNeedsAGitHubOrigin() {
-        money.git("remote", "set-url", "origin", "https://gitlab.example.com/acme/money.git");
+    void aPathInferredOnlyFromTheOriginIsRefused() {
+        // The origin is github.com/acme/money, but nothing declares the package path.
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        assertEquals(1, release(out, "release", "minor", "--yes", "--sign", "--prebuilt", dist.toString()));
-        assertTrue(out.toString().contains("origin remote"), out.toString());
-        assertFalse(out.toString().contains("gitlab.example.com"), "the remote URL is never printed");
+        assertEquals(2, release(out, "release", "minor", "--yes", "--sign", "--prebuilt", dist.toString()));
+        assertTrue(out.toString().contains("--prebuilt needs the package path: pass --package <path>, or declare [workspace] repository"),
+                out.toString());
         assertTrue(money.git("tag", "-l").isBlank());
+        assertFalse(Files.exists(dist));
+    }
+
+    @Test
+    void theDryRunShowsThePackagePath() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertEquals(0, release(out, "release", "minor", "--package", MONEY, "--prebuilt", dist.toString()), out.toString());
+        assertTrue(out.toString().contains("package path: " + MONEY + " (the prebuilt jar is stated for exactly this path)"),
+                out.toString());
+        assertTrue(out.toString().contains("dry run: no tag created"), out.toString());
+        assertTrue(money.git("tag", "-l").isBlank());
+        assertFalse(Files.exists(dist));
+    }
+
+    @Test
+    void theOriginMustAgreeWithTheDeclaredPathCaseIncluded() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertEquals(1, release(out, "release", "minor", "--yes", "--sign", "--package", "github.com/Acme/money", "--prebuilt",
+                dist.toString()));
+        assertTrue(out.toString().contains("the origin remote names github.com/acme/money"), out.toString());
+        assertTrue(money.git("tag", "-l").isBlank());
+    }
+
+    @Test
+    void anOriginElsewhereIsNeverPrinted() {
+        money.git("remote", "set-url", "origin", "https://token@gitlab.example.com/acme/money.git");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertEquals(0, release(out, "release", "minor", "--package", MONEY, "--prebuilt", dist.toString()), out.toString());
+        assertFalse(out.toString().contains("gitlab.example.com"), "the remote URL is never printed");
+        assertFalse(out.toString().contains("token"), out.toString());
     }
 }

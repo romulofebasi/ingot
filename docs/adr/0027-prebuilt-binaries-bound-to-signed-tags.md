@@ -131,9 +131,10 @@ ING-55) is still proposed.
    `HEAD` with binary mode's recipe, against the packages of its own `ingot.lock`, writes the two
    jars into `<dir>`, and adds the statement to the message of the signed tag it creates. The
    maintainer uploads the two files to the release of that tag (`gh release upload`). The
-   package path is `[workspace] repository` when declared, otherwise derived from a GitHub
-   `origin` remote; when both are known they must be equal, case included, or the release is
-   refused (maintainer decision: no guessing which path consumers lock).
+   package path is declared with `--package` or `[workspace] repository`, never inferred from a
+   remote, as for `bind = "message"` (ING-60); when the `origin` remote is a GitHub repository,
+   the path it implies must be the declared one, case included, or the release is refused
+   (maintainer decision: no guessing which path consumers lock). The dry run prints the path.
 
 ## Consequences
 

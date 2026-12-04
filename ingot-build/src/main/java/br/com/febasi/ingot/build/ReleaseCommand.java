@@ -194,17 +194,25 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         if (options.contains("--sign") && !create) {
             throw new Usage("--sign signs the tag that --yes creates; a dry run creates none");
         }
-        if (packageOption != null && !options.contains("--sign")) {
+        // A dry run takes --package and --prebuilt to show what --yes --sign would do; a tag needs --sign for them.
+        if (packageOption != null && create && !options.contains("--sign")) {
             throw new Usage("--package names the package in the signed tag message (ingot-package: <path>); it needs --sign");
         }
-        if (prebuilt != null && (!create || !options.contains("--sign"))) {
+        if (prebuilt != null && create && !options.contains("--sign")) {
             throw new Usage("--prebuilt <dir> needs --yes and --sign: the statement of the prebuilt jar goes into the signed tag,"
-                    + " and consumers trust it only from a signed tag (docs/prebuilt.md#publishing)");
+                    + " and consumers trust it only from a signed tag (docs/prebuilt.md#publishing-a-prebuilt-jar)");
         }
         ApiBuilds.Target target = ApiBuilds.target(git, dir, member(member))
                 .orElseThrow(() -> new IngotException("ingot release tags a commit, and " + dir + " is not in a git repository"));
         requirePackage(member);
-        String packagePath = options.contains("--sign") ? packagePath(target, packageOption) : null;
+        String declaredPath = options.contains("--sign") || !create ? packagePath(target, packageOption) : null;
+        String packagePath = options.contains("--sign") ? declaredPath : null;
+        if (prebuilt != null && declaredPath == null) {
+            // As for bind = "message" (ING-60): the path is declared, never inferred from a remote.
+            throw new Usage("--prebuilt needs the package path: pass --package <path>, or declare [workspace] repository in"
+                    + " ingot.toml (docs/prebuilt.md#publishing-a-prebuilt-jar)");
+        }
+        String prebuiltPath = prebuilt == null ? null : PrebuiltRelease.packagePath(git, target, declaredPath);
         clean(target);
         ApiBuilds builds = builds(target, options.contains("--offline"));
         String head = builds.commit("HEAD").orElseThrow(() -> new IngotException("the repository has no commit to release"));
@@ -267,17 +275,17 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         String text = target.name() + " " + next + "\n\n" + message;
         if (!create) {
             out.println("next version: " + tag + " (" + level.id() + ")");
+            if (declaredPath != null) {
+                out.println("package path: " + declaredPath + (prebuilt == null ? "" : " (the prebuilt jar is stated for exactly this path)"));
+            }
             out.println("dry run: no tag created; run `ingot release" + (asked == null ? "" : " " + asked.id())
-                    + (override == null ? "" : " --override \"...\"") + " --yes` to create " + tag);
+                    + (override == null ? "" : " --override \"...\"") + (prebuilt == null ? "" : " --sign --prebuilt <dir>")
+                    + " --yes` to create " + tag);
             return 0;
         }
         List<java.nio.file.Path> assets = List.of();
         if (prebuilt != null) {
-            String path = PrebuiltRelease.packagePath(git, target, Optional.ofNullable(packagePath));
-            if (packagePath == null) {
-                // The statement names the path; the tag names it too, so bind = "message" rules accept it (ING-60).
-                text = text + "\n" + TrustInfo.PACKAGE_LINE + path + "\n";
-            }
+            String path = prebuiltPath;
             br.com.febasi.ingot.output.Prebuilt.Published built = PrebuiltRelease.build(git, target, head, path, next.toString(),
                     workspaces, home, err);
             assets = PrebuiltRelease.write(built, dir.resolve(prebuilt));
@@ -290,7 +298,7 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
             throw new IngotException("git tag " + tag + " failed: " + r.stderr());
         }
         out.println("created " + (options.contains("--sign") ? "signed" : "annotated") + " tag " + tag + " at " + head.substring(0, 7));
-        if (options.contains("--sign") && packagePath == null && prebuilt == null) {
+        if (options.contains("--sign") && packagePath == null) {
             err.println("note: the tag message does not name the package, so consumers whose trust rule has bind = \"message\" refuse"
                     + " this tag; pass --package <package path> to name it (docs/trust.md#binding-a-signature-to-the-package)");
         }
