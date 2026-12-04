@@ -322,7 +322,7 @@ class DoctorTest {
         // A git that echoes the URL it was given, user information included, as some remote helpers do.
         git = new GitRunner(executable(tmp.resolve("echoing/git"), """
                 [ "$1" = --version ] && { echo 'git version 2.47.0'; exit 0; }
-                echo "fatal: repository '$2' not found" >&2
+                echo "fatal: repository not found: $*" >&2
                 exit 128
                 """).toString());
         Files.writeString(project.resolve("ingot.toml"), """
@@ -330,11 +330,13 @@ class DoctorTest {
                 name = "app"
 
                 [dependencies]
-                "example.com/acme/private" = { version = "1.0.0", git = "https://alice:s3cret@git.example.com/acme/private.git" }
+                "example.com/acme/private" = { version = "1.0.0", git = "https://alice:s3c@ret@git.example.com/acme/private.git" }
                 """);
         Check host = checks(true).stream().filter(c -> c.id().equals("host")).findFirst().orElseThrow();
         fails(host, "git.example.com");
-        assertEquals("git.example.com: fatal: repository 'https://git.example.com/acme/private.git' not found", host.summary());
+        assertEquals("git.example.com: fatal: repository not found: ls-remote --end-of-options"
+                + " https://git.example.com/acme/private.git HEAD", host.summary(),
+                "user information is removed up to the last @, and the URL can never be read as an option");
     }
 
     @Test

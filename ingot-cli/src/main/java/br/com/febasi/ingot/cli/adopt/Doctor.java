@@ -59,8 +59,11 @@ public final class Doctor {
     private static final Pattern GIT_VERSION = Pattern.compile("git version (\\d+)\\.(\\d+)(?:\\.(\\d+))?");
     private static final Pattern GRADLE_DISTRIBUTION = Pattern.compile("gradle-(\\d+)\\.(\\d+)(?:\\.(\\d+))?([-.\\w]*?)-(?:bin|all)\\.zip");
     private static final Pattern MAVEN_DISTRIBUTION = Pattern.compile("apache-maven-(\\d+)\\.(\\d+)\\.(\\d+)([-.\\w]*?)-bin\\.(?:zip|tar\\.gz)");
-    /** The user information of a URL ({@code https://user:token@host}), which is never printed. */
-    private static final Pattern USERINFO = Pattern.compile("(?i)\\b([a-z][a-z0-9+.-]*://)[^/\\s@'\"]*@");
+    /**
+     * The user information of a URL ({@code https://user:token@host}), up to the last {@code @}
+     * before the host so a password with an {@code @} is removed whole; it is never printed.
+     */
+    private static final Pattern USERINFO = Pattern.compile("(?i)\\b([a-z][a-z0-9+.-]*://)[^/\\s'\"]*@");
 
     /** How long {@code --online} waits for one host before it reports it as not answering. */
     public static final Duration HOST_TIMEOUT = Duration.ofSeconds(15);
@@ -449,7 +452,7 @@ public final class Doctor {
         first.forEach((host, url) -> {
             Optional<GitRunner.Result> answer;
             try {
-                answer = git.run(null, List.of("ls-remote", url, "HEAD"), environment, hostTimeout);
+                answer = git.run(null, List.of("ls-remote", "--end-of-options", url, "HEAD"), environment, hostTimeout);
             } catch (IngotException e) {
                 checks.add(Check.fail("host", host + ": git cannot be started", "see the git check above"));
                 return;
