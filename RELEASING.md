@@ -93,7 +93,9 @@ into the tap (or automating that with a token scoped to the tap) and checking it
 
 ## Maven Central and the Gradle Plugin Portal
 
-From v0.7.0 the `v*` tag also publishes the JVM bridges (ING-46), so users add Ingot with one
+From v0.7.0 the `v*` tag also publishes the JVM bridges (ING-46), once the repository variable
+`INGOT_PUBLISH` is `true` (until the repository goes public, the job validates and publishes
+nothing; see [the publish job](#the-publish-job)), so users add Ingot with one
 line: `id("br.com.febasi.ingot") version "X.Y.Z"` in `settings.gradle.kts`, or
 `br.com.febasi.ingot:ingot-maven-extension:X.Y.Z` in `.mvn/extensions.xml`.
 

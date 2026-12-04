@@ -20,7 +20,8 @@ reader serves them to dependency resolution.
 
 ## Getting the extension
 
-From v0.7.0 the extension is published to Maven Central. Register it in `.mvn/extensions.xml`
+The release pipeline publishes the extension to Maven Central (from when the repository goes
+public; until then, use a [local build](../CONTRIBUTING.md#using-a-local-build)). Register it in `.mvn/extensions.xml`
 at the root of your project, next to `ingot.toml`:
 
 ```xml
@@ -28,7 +29,7 @@ at the root of your project, next to `ingot.toml`:
   <extension>
     <groupId>br.com.febasi.ingot</groupId>
     <artifactId>ingot-maven-extension</artifactId>
-    <version>0.7.0</version>
+    <version>0.8.0</version>
   </extension>
 </extensions>
 ```

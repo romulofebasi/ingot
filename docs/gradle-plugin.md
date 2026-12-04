@@ -36,13 +36,14 @@ source package as a module with real sources.
 
 ## Getting the plugin
 
-From v0.7.0 the plugin is published to the Gradle Plugin Portal, so one line in
-`settings.gradle.kts` is all the setup:
+The release pipeline publishes the plugin to the Gradle Plugin Portal, so one line in
+`settings.gradle.kts` is all the setup. Publication starts when the repository goes public;
+until then, use a [local build](../CONTRIBUTING.md#using-a-local-build).
 
 ```kotlin
 // settings.gradle.kts
 plugins {
-    id("br.com.febasi.ingot") version "0.7.0"
+    id("br.com.febasi.ingot") version "0.8.0"
 }
 ```
 
