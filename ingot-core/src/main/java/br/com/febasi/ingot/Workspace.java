@@ -341,7 +341,8 @@ public final class Workspace {
 
     /**
      * Whether {@code p} belongs to the user running Ingot and is not writable by everyone, where
-     * the file system says (POSIX); elsewhere, true.
+     * the file system says: POSIX modes, or on Windows its owner and ACL ({@link OwnerOnly#aclProblem});
+     * elsewhere, true.
      */
     private static boolean ownTrusted(Path p) {
         try {
@@ -350,7 +351,7 @@ public final class Workspace {
             return a.owner().getName().equals(System.getProperty("user.name"))
                     && !a.permissions().contains(java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE);
         } catch (UnsupportedOperationException e) {
-            return true;
+            return OwnerOnly.aclProblem(p, false) == null;
         } catch (IOException e) {
             return false;
         }

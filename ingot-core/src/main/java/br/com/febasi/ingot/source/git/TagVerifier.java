@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.source.git;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.OwnerOnly;
 import br.com.febasi.ingot.source.TagSignature;
 import br.com.febasi.ingot.trust.OpenPgpKeys;
 import br.com.febasi.ingot.trust.TrustInfo;
@@ -8,10 +9,8 @@ import br.com.febasi.ingot.trust.TrustPolicy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -243,9 +242,8 @@ final class TagVerifier {
         }
         Path tmp;
         try {
-            tmp = FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-                    ? Files.createTempDirectory("ingot-tag-", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
-                    : Files.createTempDirectory("ingot-tag-");
+            // Private to the current user: mode 0700, or an ACL with only that user on Windows (ING-65).
+            tmp = OwnerOnly.createTempDirectory("ingot-tag-");
         } catch (IOException e) {
             throw new IngotException("cannot create a directory to verify tag signatures in: " + e.getMessage(), e);
         }
