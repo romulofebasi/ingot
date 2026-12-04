@@ -4,6 +4,28 @@ All notable changes to this project are documented here. Follows Conventional
 Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
 Versions before the baseline predate this changelog.
 
+## [0.8.0] - 2026-12-04
+
+### Features
+- **ING-48** Explain version selection with ingot why and why-not (#112) ([`858986f`](https://github.com/romulofebasi/ingot/commit/858986f84920bf6e3608b7da3cedf97e8660470c)) [#112](https://github.com/romulofebasi/ingot/issues/112)
+- **ING-49** Generate SBOMs and check licenses from the lock (#110) ([`59931f0`](https://github.com/romulofebasi/ingot/commit/59931f05e51b56d7cae407749abf38a61eebb335)) [#110](https://github.com/romulofebasi/ingot/issues/110)
+
+### Bug Fixes
+- **ING-58** Give each Maven test version its own local repository (#115) ([`abde3a0`](https://github.com/romulofebasi/ingot/commit/abde3a0ce8b4d2074c3f1d15def76c0683b8fd07)) [#115](https://github.com/romulofebasi/ingot/issues/115)
+
+### Performance
+- **ING-56** Pipeline resolution and document per-host jobs, round trips and the cold budget (#119) ([`2d6f1a8`](https://github.com/romulofebasi/ingot/commit/2d6f1a835d479d863ee6c2d00a3acc5fcfee60ec)) [#119](https://github.com/romulofebasi/ingot/issues/119)
+- **ING-56** Read each mirror through one process and create it with one (#118) ([`80e62c9`](https://github.com/romulofebasi/ingot/commit/80e62c974f2e0011ca199504a400d2aa07e15ff7)) [#118](https://github.com/romulofebasi/ingot/issues/118)
+- **ING-57** Run the git behind the macOS shim, checked (#114) ([`8754392`](https://github.com/romulofebasi/ingot/commit/87543927c21045ff2a58d18cf10a62a3c1b1432b)) [#114](https://github.com/romulofebasi/ingot/issues/114)
+
+### Documentation
+- **ING-44** Mark v0.7.0 tagged in the roadmap and list v0.8.0 follow-ups (#108) ([`f717d17`](https://github.com/romulofebasi/ingot/commit/f717d17002ccd5bf14adadd1454c0a16216970f6)) [#108](https://github.com/romulofebasi/ingot/issues/108)
+
+### Testing
+- **ING-47** Migrate the tests to json-schema-validator 3 (#113) ([`b3467aa`](https://github.com/romulofebasi/ingot/commit/b3467aa3e3a1fe333bd4185369f52bcc6397edcd)) [#113](https://github.com/romulofebasi/ingot/issues/113)
+
+### Continuous Integration
+- **ING-47** Replace gradle/actions setup-gradle with the setup-java Gradle cache (#109) ([`0310c85`](https://github.com/romulofebasi/ingot/commit/0310c857990f3c11d3a574d413bb5deafe06053b)) [#109](https://github.com/romulofebasi/ingot/issues/109)
 ## [0.7.0] - 2026-12-01
 
 ### Features
