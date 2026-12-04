@@ -91,21 +91,21 @@ Before cutting a release that changes dependencies, resources or reflection, run
 ### Homebrew tap
 
 There is no tap yet. Homebrew cannot download assets of a private release without a token,
-so the tap (`febasi/homebrew-tap`, formula `Formula/ingot.rb`) is created when the repository
-moves to the public Febasi organization (ING-18). Until then `ingot.rb` is only attached to
-the release. Once the tap exists, publishing a release means copying the attached `ingot.rb`
-into the tap (or automating that with a token scoped to the tap) and checking it with
-`brew install febasi/tap/ingot && brew test ingot`.
+so the tap (formula `Formula/ingot.rb`) is created when the repository is public (ING-18);
+where it lives is decided then. Until then `ingot.rb` is only attached to the release. Once
+the tap exists, publishing a release means copying the attached `ingot.rb` into the tap (or
+automating that with a token scoped to the tap) and checking it with `brew install` from the
+tap and `brew test ingot`.
 
 ### Scoop bucket
 
-The Scoop bucket follows the same move, for the same reason: Scoop downloads release assets
-anonymously. Until then `ingot.json` is only attached to the release. Once the repository is
-public, the bucket (`febasi-labs/scoop-bucket`, manifest `bucket/ingot.json`) receives the attached
-`ingot.json` with each release; its `checkver` and `autoupdate` entries also let Scoop's own
-tooling pick up a new release from GitHub. Check it with
-`scoop bucket add febasi https://github.com/febasi-labs/scoop-bucket`, `scoop install febasi/ingot`
-and `ingot --version`. winget follows the same move ([ADR-0028](docs/adr/0028-windows-support.md)).
+There is no bucket yet, for the same reason: Scoop downloads release assets anonymously.
+The bucket (manifest `bucket/ingot.json`) is created when the repository is public, like the
+tap, and where it lives is decided then. Until then `ingot.json` is only attached to the
+release. Once the bucket exists, it receives the attached `ingot.json` with each release; its
+`checkver` and `autoupdate` entries also let Scoop's own tooling pick up a new release from
+GitHub. Check it with `scoop bucket add`, `scoop install ingot` and `ingot --version`. winget
+also waits for the public repository ([ADR-0028](docs/adr/0028-windows-support.md)).
 
 ## Maven Central and the Gradle Plugin Portal
 

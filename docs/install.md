@@ -121,23 +121,17 @@ PS> .\ingot-$v-windows-x64\ingot.exe --version
 ### Homebrew
 
 A Homebrew formula is rendered for every release (`ingot.rb` among the assets). The
-`brew install` tap is published when the repository moves to the public Febasi
-organization ([ING-18](https://github.com/romulofebasi/ingot/issues/18)), because Homebrew
-cannot download private release assets. How the tap is fed: [RELEASING.md](../RELEASING.md#homebrew-tap).
+`brew install` tap is created when the repository is public
+([ING-18](https://github.com/romulofebasi/ingot/issues/18)), because Homebrew cannot download
+private release assets. How the tap is fed: [RELEASING.md](../RELEASING.md#homebrew-tap).
 
 ### Scoop
 
 From v1.0.0 a [Scoop](https://scoop.sh) manifest is rendered for every release (`ingot.json`
 among the assets), with the Windows archive, its SHA-256, and `checkver` and `autoupdate`
-entries that follow GitHub releases. Like the Homebrew tap, the bucket is published when the
-repository goes public (ING-18), because Scoop downloads release assets anonymously. Then:
-
-```powershell
-PS> scoop bucket add febasi https://github.com/febasi-labs/scoop-bucket
-PS> scoop install febasi/ingot
-```
-
-How the bucket is fed: [RELEASING.md](../RELEASING.md#scoop-bucket).
+entries that follow GitHub releases. Like the Homebrew tap, the bucket is created when the
+repository is public (ING-18), because Scoop downloads release assets anonymously; this guide
+will then give its `scoop bucket add` line. How the bucket is fed: [RELEASING.md](../RELEASING.md#scoop-bucket).
 
 ## The Gradle plugin
 
