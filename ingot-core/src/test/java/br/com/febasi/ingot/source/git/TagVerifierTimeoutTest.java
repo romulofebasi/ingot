@@ -49,7 +49,33 @@ class TagVerifierTimeoutTest {
             assertTrue(took.compareTo(Duration.ofSeconds(15)) < 0, "took " + took);
             // The process the verifier started is gone too.
             long sleeper = Long.parseLong(Files.readString(pid).strip());
-            assertTrue(ProcessHandle.of(sleeper).map(h -> !h.isAlive()).orElse(true), "the sleeping helper still runs");
+            assertTrue(gone(sleeper), "the sleeping helper still runs");
+        }
+    }
+
+    /**
+     * Whether {@code pid} has ended within a few seconds. A killed process whose parent was killed
+     * too is reaped by the system some time later; until then Linux lists it as a zombie, which
+     * runs nothing.
+     */
+    private static boolean gone(long pid) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (System.nanoTime() < deadline) {
+            if (ProcessHandle.of(pid).map(h -> !h.isAlive()).orElse(true) || zombie(pid)) {
+                return true;
+            }
+            Thread.sleep(100);
+        }
+        return false;
+    }
+
+    private static boolean zombie(long pid) {
+        try {
+            String stat = Files.readString(Path.of("/proc", Long.toString(pid), "stat"));
+            int close = stat.lastIndexOf(')');
+            return close > 0 && stat.length() > close + 2 && stat.charAt(close + 2) == 'Z';
+        } catch (java.io.IOException e) {
+            return false;
         }
     }
 }
