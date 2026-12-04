@@ -291,7 +291,9 @@ The store works on Windows as elsewhere, with these differences (ING-65,
   read-only and a hard-linked tree file can be written through. The [mitigations](#hard-links)
   still apply: an entry is compared with the content git serves before it is linked into a new
   tree, and `--verify` hashes every tree again. Set `INGOT_STORE_LINK=copy` where trees are edited
-  in place.
+  in place. This is a known difference from POSIX systems; whether to set the DOS read-only mark
+  instead, which Windows also enforces on deletes, is tracked in
+  [#171](https://github.com/romulofebasi/ingot/issues/171).
 - **Files in use.** An antivirus scanner that opens a new file, or a Gradle daemon or an IDE that
   holds a jar open, makes a delete or a rename fail for a moment. Deletes and renames under
   `INGOT_HOME` (store entries, trees, compiled outputs, records) retry with a growing pause for
