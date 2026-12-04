@@ -55,7 +55,7 @@ package in `ingot.lock` carries the same kind of stamp.
 | `inputs` | Digest of what the lock was resolved from; see [the fast path](#the-fast-path). Absent in locks written by Ingot 0.2.0. |
 | `path` | Package path. Entries are sorted by path. |
 | `version` | Selected version, or `rev` for a root `rev` requirement. |
-| `source` | The git URL used, after any `git` override in a manifest. |
+| `source` | The git URL used, after any `git` override in a manifest. It must be one of the [accepted forms](security.md#git-urls); a lock with any other `source` is refused. |
 | `subdir` | The repository subdirectory that holds the package ([packages in subdirectories](manifest.md#packages-in-subdirectories)). Written only for such a package; absent means the repository root. |
 | `tag` | The tag the version came from (`lib/v1.2.0` for a package in `lib`). Empty for `rev`. |
 | `commit` | The full commit id the tag pointed at. |
