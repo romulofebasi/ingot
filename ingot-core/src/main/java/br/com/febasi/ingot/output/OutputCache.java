@@ -75,9 +75,28 @@ public final class OutputCache {
     /** What {@link #retain} deleted. */
     public record Removed(long entries, long bytes, long temporary) {}
 
+    /**
+     * Where a missing output may come from instead of a compile: the jars a package published
+     * with its signed release tag (ADR-0027). Empty means compile.
+     */
+    public interface PrebuiltJars {
+        /** The checked jars that stand for {@code o}, or empty to compile it. Never throws for a bad asset. */
+        java.util.Optional<Prebuilt.Jars> jars(Output o, Map<String, Output> plan);
+
+        /**
+         * The statement ({@code Prebuilt.Statement#lockValue}) under which a prebuilt output of
+         * {@code o} may be used in this build, checked without a process or the network: the
+         * project opted in, its lock records the statement and a signer for this version and
+         * commit, and its trust rule still trusts that signer. Empty means this build never
+         * reads a prebuilt entry of {@code o}, even one another project stored.
+         */
+        java.util.Optional<String> approved(Output o);
+    }
+
     private final Path root;
     private final String compiler;
     private final Consumer<String> warnings;
+    private volatile PrebuiltJars prebuilt;
 
     /** The cache of {@code home}, compiled by the JDK this process runs on. */
     public OutputCache(Path home, Consumer<String> warnings) {
@@ -93,6 +112,17 @@ public final class OutputCache {
 
     public Path root() {
         return root;
+    }
+
+    /**
+     * Lets {@link #ensure} take a missing output from {@code jars} before compiling it (ADR-0027).
+     * Such an entry's record says {@value #PREBUILT}.
+     *
+     * @return this cache
+     */
+    public OutputCache prebuilt(PrebuiltJars jars) {
+        this.prebuilt = jars;
+        return this;
     }
 
     /**
@@ -216,9 +246,27 @@ public final class OutputCache {
         return p.path() + " " + p.version() + " " + p.commit() + " " + m.hash() + " release " + release(p);
     }
 
-    /** The entry of {@code o}, which may not exist. */
+    /**
+     * The entry of {@code o}, which may not exist: the prebuilt entry this build approves when it
+     * exists ({@link #prebuiltEntry}), otherwise the entry compiled from source.
+     */
     public Path entry(Output o) {
+        java.util.Optional<Path> prebuiltEntry = prebuiltEntry(o);
+        if (prebuiltEntry.isPresent() && Files.isDirectory(prebuiltEntry.get(), LinkOption.NOFOLLOW_LINKS)) {
+            return prebuiltEntry.get();
+        }
         return root.resolve(o.key());
+    }
+
+    /**
+     * Where a prebuilt output of {@code o} lives, when this build approves one (ADR-0027): a key of
+     * its own, the SHA-256 of the compile key and the statement, so a build that did not opt in,
+     * or no longer trusts the signer, or locks another statement, never reads it.
+     */
+    private java.util.Optional<Path> prebuiltEntry(Output o) {
+        PrebuiltJars from = prebuilt;
+        return from == null ? java.util.Optional.empty()
+                : from.approved(o).map(s -> root.resolve(sha256(o.key() + "\nprebuilt " + s + "\n")));
     }
 
     /** The Maven repository of {@code o}'s entry, for a build tool to read. */
@@ -231,7 +279,7 @@ public final class OutputCache {
         return entry(o).resolve(o.jar());
     }
 
-    /** Whether {@code o} was compiled: one {@code stat}. */
+    /** Whether {@code o} was compiled, or a prebuilt output this build approves is stored: one or two {@code stat}s. */
     public boolean present(Output o) {
         return Files.isDirectory(entry(o), LinkOption.NOFOLLOW_LINKS);
     }
@@ -256,6 +304,14 @@ public final class OutputCache {
         }
         if (!visiting.add(o.path())) {
             throw new IngotException(o.path() + " depends on itself through " + o.closure() + "; binary mode cannot compile a cycle");
+        }
+        PrebuiltJars from = prebuilt;
+        java.util.Optional<Path> target = prebuiltEntry(o);
+        java.util.Optional<Prebuilt.Jars> asset = target.isEmpty() ? java.util.Optional.empty() : from.jars(o, plan);
+        if (asset.isPresent()) {
+            publish(o, new JavaCompilation.Jars(asset.get().jar(), asset.get().sources()), target.get(),
+                    PREBUILT + "\nprebuilt " + from.approved(o).orElseThrow());
+            return true;
         }
         List<Path> classpath = new ArrayList<>();
         for (String c : o.closure()) {
@@ -361,14 +417,34 @@ public final class OutputCache {
      * existing one is kept and the temporary copy removed.
      */
     void publish(Output o, JavaCompilation.Jars jars) {
-        publish(o, jars, false);
+        publish(o, jars, null);
     }
 
     /** The record line of an entry imported from a cache directory (ING-33), which export leaves out unless asked. */
     static final String IMPORTED = "origin cache";
 
+    /** The record line of an entry whose jars came from a release asset (ADR-0027), which export leaves out unless asked. */
+    static final String PREBUILT = "origin prebuilt";
+
+    /** Whether a record names an origin other than a compile in this home, so export leaves it out unless asked. */
+    static boolean foreign(String record) {
+        return record.lines().anyMatch(l -> l.equals(IMPORTED) || l.equals(PREBUILT));
+    }
+
     /** {@link #publish(Output, JavaCompilation.Jars)}; {@code imported} marks an entry that came from a cache directory. */
     void publish(Output o, JavaCompilation.Jars jars, boolean imported) {
+        publish(o, jars, imported ? IMPORTED : null);
+    }
+
+    private void publish(Output o, JavaCompilation.Jars jars, String origin) {
+        publish(o, jars, root.resolve(o.key()), origin);
+    }
+
+    /**
+     * {@link #publish(Output, JavaCompilation.Jars)} into {@code entry}, with {@code origin} lines in
+     * the record, or none when it is {@code null}.
+     */
+    private void publish(Output o, JavaCompilation.Jars jars, Path entry, String origin) {
         Path tmp = null;
         try {
             tmp = temporary(o);
@@ -380,13 +456,12 @@ public final class OutputCache {
             write(tmp.resolve(o.file(".pom")), pom);
             write(tmp.resolve(o.file(".module")), module);
             StringBuilder record = new StringBuilder(o.encode());
-            if (imported) {
-                record.append(IMPORTED).append('\n');
+            if (origin != null) {
+                record.append(origin).append('\n');
             }
             record.append(FILE).append(o.jar()).append(' ').append(sha256(jars.jar())).append('\n');
             record.append(FILE).append(o.file("-sources.jar")).append(' ').append(sha256(jars.sources())).append('\n');
             write(tmp.resolve(RECORD), record.toString().getBytes(StandardCharsets.UTF_8));
-            Path entry = entry(o);
             try {
                 Files.move(tmp, entry, StandardCopyOption.ATOMIC_MOVE);
                 tmp = null;
@@ -396,7 +471,7 @@ public final class OutputCache {
                 // rename(2) onto an existing directory fails with EEXIST or ENOTEMPTY, which the JDK
                 // reports as FileAlreadyExistsException or a plain FileSystemException. Either way,
                 // another process published the same key first, with the same bytes: keep its entry.
-                if (!present(o)) {
+                if (!Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
                     throw e;
                 }
             }

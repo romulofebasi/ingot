@@ -172,6 +172,7 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
     private int release(List<String> args, String member) {
         String override = value(args, "--override");
         String packageOption = value(args, "--package");
+        String prebuilt = value(args, "--prebuilt");
         Set<String> options = options(args, Set.of("--yes", "--tag", "--sign", "--offline"));
         if (args.size() > 1) {
             throw new Usage("release takes at most one level: ingot release [major|minor|patch]");
@@ -195,6 +196,10 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         }
         if (packageOption != null && !options.contains("--sign")) {
             throw new Usage("--package names the package in the signed tag message (ingot-package: <path>); it needs --sign");
+        }
+        if (prebuilt != null && (!create || !options.contains("--sign"))) {
+            throw new Usage("--prebuilt <dir> needs --yes and --sign: the statement of the prebuilt jar goes into the signed tag,"
+                    + " and consumers trust it only from a signed tag (docs/prebuilt.md#publishing)");
         }
         ApiBuilds.Target target = ApiBuilds.target(git, dir, member(member))
                 .orElseThrow(() -> new IngotException("ingot release tags a commit, and " + dir + " is not in a git repository"));
@@ -266,17 +271,34 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
                     + (override == null ? "" : " --override \"...\"") + " --yes` to create " + tag);
             return 0;
         }
+        List<java.nio.file.Path> assets = List.of();
+        if (prebuilt != null) {
+            String path = PrebuiltRelease.packagePath(git, target, Optional.ofNullable(packagePath));
+            if (packagePath == null) {
+                // The statement names the path; the tag names it too, so bind = "message" rules accept it (ING-60).
+                text = text + "\n" + TrustInfo.PACKAGE_LINE + path + "\n";
+            }
+            br.com.febasi.ingot.output.Prebuilt.Published built = PrebuiltRelease.build(git, target, head, path, next.toString(),
+                    workspaces, home, err);
+            assets = PrebuiltRelease.write(built, dir.resolve(prebuilt));
+            text = text + "\n" + built.statement().line() + "\n";
+            out.println("built the prebuilt jar of " + path + " " + next + ": " + built.statement().jar());
+        }
         List<String> tagArgs = new ArrayList<>(List.of("tag", options.contains("--sign") ? "-s" : "-a", "--cleanup=verbatim", "-F", "-", tag, head));
         GitRunner.Result r = git.run(target.top(), tagArgs, text.getBytes(StandardCharsets.UTF_8));
         if (r.exitCode() != 0) {
             throw new IngotException("git tag " + tag + " failed: " + r.stderr());
         }
         out.println("created " + (options.contains("--sign") ? "signed" : "annotated") + " tag " + tag + " at " + head.substring(0, 7));
-        if (options.contains("--sign") && packagePath == null) {
+        if (options.contains("--sign") && packagePath == null && prebuilt == null) {
             err.println("note: the tag message does not name the package, so consumers whose trust rule has bind = \"message\" refuse"
                     + " this tag; pass --package <package path> to name it (docs/trust.md#binding-a-signature-to-the-package)");
         }
         out.println("push it with: git push origin " + tag);
+        if (!assets.isEmpty()) {
+            out.println("then attach the prebuilt jars to its GitHub release: gh release create " + tag + " "
+                    + String.join(" ", assets.stream().map(a -> dir.toAbsolutePath().normalize().relativize(a.toAbsolutePath().normalize()).toString()).toList()));
+        }
         return 0;
     }
 

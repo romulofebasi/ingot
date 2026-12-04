@@ -39,6 +39,7 @@
 | [ADR-0024](./0024-dependency-context-for-agents.md) | Dependency context for agents through MCP | Proposed | 2026-11-30 |
 | [ADR-0025](./0025-local-patches.md) | Local patches of dependencies | Proposed | 2026-11-30 |
 | [ADR-0026](./0026-organization-dependency-index.md) | An organization dependency index, shown in Eved | Proposed | 2026-11-30 |
+| [ADR-0027](./0027-prebuilt-binaries-bound-to-signed-tags.md) | Prebuilt binaries, bound to signed tags | Accepted | 2026-12-04 |
 | [ADR-0028](./0028-windows-support.md) | Windows support: tested bridges first, then a native CLI | Proposed | 2026-12-04 |
 | [ADR-0029](./0029-guided-adoption.md) | Guided adoption with `ingot init` and `ingot doctor` | Proposed | 2026-12-04 |
 

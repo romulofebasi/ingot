@@ -130,6 +130,13 @@ class ManifestSchemaTest {
                         "github.com/acme/legacy" = { signers = ["alice"] }
                         "gitlab.com/x" = ["alice"]
                         "*" = "unsigned"
+                        """),
+                Arguments.of("prebuilt binaries", """
+                        [package]
+                        name = "app"
+
+                        [prebuilt]
+                        use = "signed"
                         """));
     }
 
@@ -226,6 +233,9 @@ class ManifestSchemaTest {
             allow version     | [package]\\nname = "x"\\n[allow-processors]\\n"github.com/a/b" = ["maven:x:y:1"]    | /allow-processors/github.com~1a~1b/0
             allow wildcard    | [package]\\nname = "x"\\n[allow-processors]\\n"github.com/a/b" = ["*"]              | /allow-processors/github.com~1a~1b/0
             allow bad path    | [package]\\nname = "x"\\n[allow-processors]\\n"acme/b" = ["maven:x:y"]              | /allow-processors/acme~1b
+            prebuilt value    | [package]\\nname = "x"\\n[prebuilt]\\nuse = "always"                                 | /prebuilt/use
+            prebuilt key      | [package]\\nname = "x"\\n[prebuilt]\\nuse = "signed"\\nverify = "reproduced"         | /prebuilt/verify
+            prebuilt no use   | [package]\\nname = "x"\\n[prebuilt]\\n                                             | /prebuilt
             """)
     void manifestsTheParserRejectsFailAtTheOffendingValue(String name, String input, String pointer) {
         String toml = input.replace("\\n", "\n");

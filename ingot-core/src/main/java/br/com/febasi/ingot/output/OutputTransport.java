@@ -144,7 +144,7 @@ public final class OutputTransport {
                     // Written again below, if this home compiled it.
                 }
             }
-            if (!includeImported && text.lines().anyMatch(OutputCache.IMPORTED::equals)) {
+            if (!includeImported && OutputCache.foreign(text)) {
                 leftOut++;
                 continue;
             }

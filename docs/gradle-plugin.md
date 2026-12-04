@@ -363,6 +363,12 @@ the entry published and drops its copy. Both wrote the same bytes.
 **Integrity.** `-Pingot.verify=true` also checks every output's jars against the SHA-256 in
 its record; one that differs is removed with a warning and compiled again.
 
+**Prebuilt jars.** With `[prebuilt] use = "signed"` in the root `ingot.toml`, a missing output
+of a package whose signed tag states its jar's SHA-256 is downloaded from the package's GitHub
+release instead of compiled, after the core verifies the tag again and the digests; anything
+that does not match is compiled as above ([prebuilt binaries](prebuilt.md)). The plugin never
+resolves for it and never writes the lock.
+
 ### Source mode
 
 A package in source mode is a `java-library` project of the build, compiled by Gradle in

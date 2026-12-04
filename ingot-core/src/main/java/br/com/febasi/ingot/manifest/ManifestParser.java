@@ -28,7 +28,7 @@ public final class ManifestParser {
     public static final String FILE_NAME = "ingot.toml";
 
     private static final Set<String> TOP_LEVEL = Set.of("package", "dependencies", "dev-dependencies", "workspace", "maven-repositories",
-            "build", "allow-processors", TrustParser.TRUST, TrustParser.SIGNERS, TrustParser.PACKAGES);
+            "build", "allow-processors", TrustParser.TRUST, TrustParser.SIGNERS, TrustParser.PACKAGES, "prebuilt");
     private static final Set<String> BUILD_KEYS = Set.of("annotation-processors", "processor-options");
     /** A {@code javac -A} key: Java identifiers separated by dots. */
     private static final Pattern OPTION_KEY = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
@@ -66,7 +66,7 @@ public final class ManifestParser {
             if (!TOP_LEVEL.contains(key)) {
                 throw new TomlException(root.entry(key).keyPosition(),
                         "unknown key \"" + key + "\" (expected [package], [dependencies], [dev-dependencies], [workspace]"
-                        + ", [maven-repositories], [build], [allow-processors], [trust], [trust-signers] or [trust-packages])");
+                        + ", [maven-repositories], [build], [allow-processors], [trust], [trust-signers], [trust-packages] or [prebuilt])");
             }
         }
         TomlTable pkg = table(root, "package");
@@ -79,7 +79,30 @@ public final class ManifestParser {
         return new Manifest(source, info, deps, dev, workspace(table(root, "workspace")),
                 repositories(table(root, "maven-repositories")), build(table(root, "build")),
                 allowedProcessors(table(root, "allow-processors")), TrustParser.manifest(table(root, TrustParser.TRUST),
-                        table(root, TrustParser.SIGNERS), table(root, TrustParser.PACKAGES)));
+                        table(root, TrustParser.SIGNERS), table(root, TrustParser.PACKAGES)), prebuilt(table(root, "prebuilt")));
+    }
+
+    /**
+     * {@code [prebuilt]} (ADR-0027): {@code use = "off"} (the default) or {@code "signed"}. Any
+     * other key or value fails, so a typo never leaves prebuilt binaries on or off unnoticed.
+     */
+    private static String prebuilt(TomlTable t) {
+        if (t == null) {
+            return Manifest.PREBUILT_OFF;
+        }
+        for (String key : t.keys()) {
+            if (!key.equals("use")) {
+                throw new TomlException(t.entry(key).keyPosition(), "unknown key \"" + key + "\" in [prebuilt] (expected use)");
+            }
+        }
+        String use = string(t, "use");
+        if (use == null) {
+            throw new TomlException(t.position(), "[prebuilt] needs use = \"signed\" or \"off\"");
+        }
+        if (!use.equals(Manifest.PREBUILT_OFF) && !use.equals(Manifest.PREBUILT_SIGNED)) {
+            throw new TomlException(t.entry("use").valuePosition(), "[prebuilt] use must be \"signed\" or \"off\", not \"" + use + "\"");
+        }
+        return use;
     }
 
     /**

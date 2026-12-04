@@ -118,7 +118,7 @@ From "the same code" to "code from the people you trust, with the compatibility 
 ### v1.0.0 - Stable contracts and public organization
 
 - `ING-18` License, organization and namespace.
-- `ING-19` Prebuilt binary release assets.
+- `ING-19` Prebuilt binary release assets ([ADR-0027](docs/adr/0027-prebuilt-binaries-bound-to-signed-tags.md)).
 - `ING-20` IntelliJ plugin.
 - `ING-45` Workspace and tree follow-ups.
 - `ING-60` Bind tag signatures to the package ([ADR-0022](docs/adr/0022-signed-tags-and-trust-policy.md)).

@@ -88,7 +88,8 @@ projects as for any other, since their keys are the same commits and content has
    An output that this home **imported** from a cache directory (its record says
    `origin cache`) is not written into `<dir>` unless `--include-imported` is given: it was
    trusted on the word of that cache's writer, and passing it on would extend that trust to
-   whoever reads `<dir>` ([trust](#outputs-trusted-only-from-a-trusted-writer)). One that is
+   whoever reads `<dir>` ([trust](#outputs-trusted-only-from-a-trusted-writer)). The same holds
+   for an output downloaded as a [prebuilt jar](prebuilt.md) (`origin prebuilt`). One that is
    already in `<dir>` and verifies is kept, so exporting back into the directory it came from,
    as the CI example does, needs no flag.
 4. With `--prune`, removes every entry the current lock does not use, so the directory holds

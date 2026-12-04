@@ -116,7 +116,7 @@ latest release, or run `scripts/install.sh`, which checks it against `SHA256SUMS
 | **Git is the registry** | The repository path is the name, semver tags are the versions. Packages in monorepo subdirectories and multi-package workspaces. [Manifest](docs/manifest.md) |
 | **Private by default** | Reads with the git credentials you already have. No tokens in build files. |
 | **Reproducible** | [Minimal version selection](docs/adr/0003-minimal-version-selection.md): the same manifest resolves to the same versions next year. The lock records commit and content hash, so a moved tag fails. [Lockfile](docs/lockfile.md) |
-| **Signed and trusted** | Tags verified against your trust policy (SSH and OpenPGP), the signer recorded in the lock, and a changed signer never accepted silently. [Trust](docs/trust.md) |
+| **Signed and trusted** | Tags verified against your trust policy (SSH and OpenPGP), the signer recorded in the lock, and a changed signer never accepted silently; opt in to prebuilt jars that a trusted signed tag vouches for. [Trust](docs/trust.md), [Prebuilt](docs/prebuilt.md) |
 | **Nothing to install** | The Gradle plugin and the Maven extension come from Maven Central with Ingot inside; your build stays as it is, Maven artifacts stay with Maven, and the CLI is optional. [Install](docs/install.md) |
 | **Standalone and native** | `ingot build`, `test`, `run`, `package` without build scripts; a native CLI that needs no JVM to start. [Standalone](docs/standalone.md) |
 | **Every editor** | IntelliJ, Eclipse, VS Code and NetBeans through the bridges; `ingot ide sync` and `ingot lsp` for the rest; a JSON Schema for `ingot.toml`; an IntelliJ plugin with the dependency graph. [IDE integration](docs/ide-integration.md) |

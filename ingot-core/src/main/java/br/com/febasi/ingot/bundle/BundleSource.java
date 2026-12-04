@@ -101,6 +101,12 @@ public final class BundleSource implements PackageSource {
         return fallback.tagSignature(ref, tag, commit, allowed, recorded, bound);
     }
 
+    @Override
+    public Optional<br.com.febasi.ingot.source.SignedTag> signedTag(PackageRef ref, String tag, String commit,
+            List<br.com.febasi.ingot.trust.TrustPolicy.Signer> allowed, String marker) {
+        return fallback.signedTag(ref, tag, commit, allowed, marker);
+    }
+
     /** The sessions of the source this bundle falls back to; reading the bundle keeps nothing open. */
     @Override
     public Session session() {

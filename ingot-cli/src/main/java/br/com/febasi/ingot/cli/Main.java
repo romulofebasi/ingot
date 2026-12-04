@@ -99,7 +99,8 @@ public final class Main {
                          Compare the API of HEAD with the last release tag of the
                          package, check or compute the version and show the tag; a dry
                          run unless --yes (--override "<reason>", --sign, --package
-                         <path> names the package in a signed tag, never pushes)
+                         <path> names the package in a signed tag, never pushes;
+                         --prebuilt <dir> also writes a prebuilt jar the signed tag vouches for)
               api-diff <from> <to>
                          The API changes between two versions (tags, versions, commits
                          or jars), classified major, minor or patch; --json
@@ -420,7 +421,7 @@ public final class Main {
     private Workspace workspace(Path dir, Set<String> options) {
         GitSource source = source();
         return new Workspace(dir, options.contains("--verify") ? source.verifying() : source, Parallel.fromEnvironment(env),
-                w -> err.println("warning: " + w));
+                w -> err.println("warning: " + w)).notes(n -> err.println("note: " + n));
     }
 
     /** The git source of {@code INGOT_HOME}, with the store link {@code INGOT_STORE_LINK} chooses. */

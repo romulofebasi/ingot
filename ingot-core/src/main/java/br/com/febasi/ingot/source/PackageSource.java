@@ -134,6 +134,18 @@ public interface PackageSource {
     }
 
     /**
+     * The message of the tag {@code tag} of {@code ref}, from the local git cache only, when its
+     * tag object names {@code commit} and {@code tag}, its message contains {@code marker}, and its
+     * signature verifies against {@code allowed} now (ADR-0027). Never answered from a record of
+     * an earlier check, since the record does not cover the message. Empty otherwise, including
+     * for a source without a local git cache.
+     */
+    default java.util.Optional<SignedTag> signedTag(PackageRef ref, String tag, String commit,
+            java.util.List<TrustPolicy.Signer> allowed, String marker) {
+        return java.util.Optional.empty();
+    }
+
+    /**
      * What a source keeps open between calls while a session is open, such as the git
      * processes that read a mirror (ING-56). Closing it releases them; calls made after the
      * last session closed still work, without keeping anything open.

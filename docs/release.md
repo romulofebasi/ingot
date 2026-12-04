@@ -53,6 +53,7 @@ Build progress goes to standard error, so standard output is only the diff (or J
 | `--yes`, `--tag` | Create the tag. Without it, the command is a dry run |
 | `--sign` | Create the tag with `git tag -s`, signed with the key your git configuration names (OpenPGP, SSH or gitsign). Consumers verify it with a [trust policy](trust.md) ([ADR-0022](adr/0022-signed-tags-and-trust-policy.md)). When the package path is known, the message ends with the line `ingot-package: <path>`, which [bound rules](trust.md#binding-a-signature-to-the-package) require |
 | `--package <path>` | With `--sign`: the package path the signed message names, for a package that is not in a workspace (a workspace names its packages through `[workspace] repository`, and `--package` must then agree). A package in a subdirectory has a path that ends with that subdirectory |
+| `--prebuilt <dir>` | Also compile the package's jar and sources jar into `<dir>` and state their SHA-256 in the tag message, so consumers that trust your key can download them instead of compiling ([prebuilt binaries](prebuilt.md#publishing-a-prebuilt-jar)). Needs `--yes` and `--sign`. The path the statement names is `--package` or `[workspace] repository`, otherwise the GitHub `origin` remote's, and the tag also names it with `ingot-package:` |
 | `--member <name>` | The workspace member to release; run in a member's directory, the member is chosen for you. Required at a workspace root without sources of its own |
 | `--offline` | Never contact a Maven repository while building |
 
