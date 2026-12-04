@@ -7,11 +7,11 @@ and navigate without it.
 
 | Feature | What it does | Network |
 | :-- | :-- | :-- |
-| Ingot tool window | The dependency graph: the root, its workspace members and what each requires, then every git package once. Each row has the version, the commit, git or Maven, and how it is required (`compile-only`, `runtime-only`, `optional`, `dev`). The details pane shows the tag, the full commit, the repository and the subdirectory; "Why This Version?" adds the requirement chain from `ingot why` | No |
+| Ingot tool window | The dependency graph: the root, its workspace members and what each requires, then every git package once. Each row has the version, the commit, git or Maven, and how it is required (`compile-only`, `runtime-only`, `optional`, `dev`). The details pane shows the tag, the full commit, the repository and the subdirectory; "Why This Version?" adds the requirement chain from `ingot why` | No, unless the cache lacks a locked commit (see [How it works](#how-it-works)) |
 | Lock notifications | When `ingot.toml` or `ingot.lock` changes on disk (a save, a `git pull`, a lock from a terminal) and when the project opens: a warning when the lock is missing or no longer matches the manifest, with "Run ingot lock", and when a locked tag moved at the last host read | No |
 | Check for Updates | Runs `ingot outdated` on request: newer compatible releases and new majors are marked in the tree, a moved or deleted tag is a warning | Yes, on request |
 | Add Dependency from Git | Enter a package path (`github.com/acme/money-java`), list its version tags, pick one: the plugin adds `"path" = "version"` to `[dependencies]` of `ingot.toml` (undoable) and runs `ingot lock` | Yes, on request |
-| Editing `ingot.toml` | In IDEs with the IntelliJ Platform LSP API, `ingot lsp` runs for `ingot.toml`: version completion from git tags, hover with the locked commit, lock diagnostics and quick fixes | As [`ingot lsp`](ide-integration.md#tier-3-ingot-lsp-and-the-intellij-plugin) |
+| Editing `ingot.toml` | In IDEs with the IntelliJ Platform LSP API, `ingot lsp` runs for `ingot.toml`: version completion from git tags, hover with the locked commit, lock diagnostics and quick fixes | Yes while you type a version: completion lists the tags with `git ls-remote`, as [`ingot lsp`](ide-integration.md#tier-3-ingot-lsp-and-the-intellij-plugin) does |
 
 The actions are in Tools, Ingot, and on the tool window's toolbar.
 
@@ -40,9 +40,11 @@ Every answer comes from the `ingot` command, run as a process, and is read as da
 A refresh first asks `ingot lsp` for the lock problems, which needs no network. Only when the
 lock matches the manifest does it run `ingot model --no-fetch`, which then answers from the
 lock and the cache. A stale lock would make the CLI resolve, so the plugin shows "Run ingot
-lock" instead and never starts a host read the user did not ask for. When the cache lacks a
-locked commit (a fresh clone, a pruned store), `ingot model` reads the host as it does in a
-terminal; run `ingot fetch` once to avoid it.
+lock" instead of resolving behind your back. When the cache lacks a locked commit (a fresh
+clone, a pruned store), `ingot model` still reads the host, as it does in a terminal; run
+`ingot fetch` once to avoid it. Locking, Check for Updates and listing tags read the hosts
+because you asked, and version completion in the editor reads them as you type, as `ingot lsp`
+does in any editor.
 
 ## Finding and running `ingot`
 
@@ -50,6 +52,8 @@ The executable is, in order: the path in Settings, Tools, Ingot (used alone when
 wrong path is reported instead of replaced), the first `ingot` on the `PATH` of your login
 shell, `$INGOT_INSTALL_DIR`, `~/.local/bin` (where `scripts/install.sh` installs), then the
 Homebrew prefixes (`/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`).
+On Windows only `ingot.exe` is accepted: a `.bat` or `.cmd` runs through `cmd.exe`, which
+would parse the arguments as a command line.
 
 - The command runs with a fixed argument list, without a shell, in the project directory, with
   the environment of your login shell (so `INGOT_HOME`, `INGOT_GIT` and git's credential
@@ -116,3 +120,6 @@ Plugins, the gear menu, Install Plugin from Disk, and pick
   versions in `ingot.toml` (with completion from `ingot lsp`) or with `ingot update`.
 - Listing tags needs a package path the host can answer for; a dependency with a custom `git`
   URL is added with its path and then needs the `git` key by hand.
+- Add Dependency from Git edits a `[dependencies]` table of `"path" = ...` lines. A manifest
+  that spells its dependencies as an inline table (`dependencies = { ... }`), dotted keys or
+  `[dependencies.<path>]` tables is refused with a message, and the dependency is added by hand.

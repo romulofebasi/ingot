@@ -12,7 +12,10 @@ graph and keeps <code>ingot.lock</code> in view:</p>
   <li>Editing support for <code>ingot.toml</code> through <code>ingot lsp</code>, in IDEs with the LSP API.</li>
 </ul>
 <p>Everything comes from the <code>ingot</code> command, which must be installed. The plugin never
-resolves on its own, runs nothing in untrusted projects, and contacts git hosts only when you ask.</p>
+resolves on its own and runs nothing in untrusted projects. Locking, checking for updates and
+listing tags read git hosts when you ask. Reading the graph answers from the lock and the cache,
+and reads a host only when the cache lacks a locked commit. Version completion in
+<code>ingot.toml</code> lists tags from the host as you type, as <code>ingot lsp</code> does.</p>
 ]]></description>
 
     <depends>com.intellij.modules.platform</depends>

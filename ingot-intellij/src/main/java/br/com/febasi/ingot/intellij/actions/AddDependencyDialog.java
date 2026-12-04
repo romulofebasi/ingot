@@ -4,6 +4,8 @@ import br.com.febasi.ingot.intellij.IngotException;
 import br.com.febasi.ingot.intellij.IngotService;
 import br.com.febasi.ingot.intellij.cli.LspQueries.Tag;
 import br.com.febasi.ingot.intellij.cli.ManifestEdit;
+import br.com.febasi.ingot.intellij.ui.PlainText;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
@@ -84,7 +86,7 @@ final class AddDependencyDialog extends DialogWrapper {
         String p = path.getText().trim();
         String problem = ManifestEdit.pathProblem(p);
         if (problem != null) {
-            note.setText(problem);
+            note.setText(PlainText.of(problem));
             return;
         }
         try {
@@ -104,7 +106,9 @@ final class AddDependencyDialog extends DialogWrapper {
                 note.setText(tags.size() + " versions, newest first, read from the git host now.");
             }
         } catch (IngotException e) {
-            note.setText(e.getMessage());
+            note.setText(PlainText.of(e.getMessage()));
+        } catch (ProcessCanceledException e) {
+            // The user cancelled the listing: the dialog stays as it was.
         }
     }
 

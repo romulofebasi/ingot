@@ -63,6 +63,11 @@ public final class ManifestEdit {
         if (trailing) {
             lines.removeLast();
         }
+        String other = otherSpelling(lines);
+        if (other != null) {
+            throw new IllegalArgumentException("ingot.toml declares its dependencies as " + other
+                    + ", which this action does not edit. Add " + entry + " there by hand.");
+        }
         int header = -1;
         for (int i = 0; i < lines.size(); i++) {
             if (isHeader(lines.get(i), "dependencies")) {
@@ -93,6 +98,34 @@ public final class ManifestEdit {
             lines.add(last + 1, entry);
         }
         return String.join(nl, lines) + nl;
+    }
+
+    /** A top-level key before the first table header: {@code dependencies = {...}} or {@code dependencies."a/b" = ...}. */
+    private static final Pattern TOP_LEVEL = Pattern.compile("[\"']?dependencies[\"']?\\s*([.=]).*");
+    /** A sub-table of dependencies: {@code [dependencies."github.com/a/b"]}. */
+    private static final Pattern SUBTABLE = Pattern.compile("\\[\\s*[\"']?dependencies[\"']?\\s*\\..*");
+
+    /**
+     * How the manifest spells its dependencies when that is not a {@code [dependencies]} table of
+     * {@code "path" = ...} lines, or {@code null}. Appending a table then would declare them twice.
+     */
+    private static String otherSpelling(List<String> lines) {
+        boolean topLevel = true;
+        for (String line : lines) {
+            String t = line.trim();
+            if (SUBTABLE.matcher(t).matches()) {
+                return "[dependencies.<path>] tables";
+            }
+            if (t.startsWith("[")) {
+                topLevel = false;
+                continue;
+            }
+            java.util.regex.Matcher m = TOP_LEVEL.matcher(t);
+            if (topLevel && m.matches()) {
+                return m.group(1).equals("=") ? "an inline table (dependencies = { ... })" : "dotted keys (dependencies.\"<path>\" = ...)";
+            }
+        }
+        return null;
     }
 
     private static boolean isHeader(String line, String table) {

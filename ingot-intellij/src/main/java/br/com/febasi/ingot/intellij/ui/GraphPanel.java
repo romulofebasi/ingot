@@ -104,7 +104,7 @@ public final class GraphPanel extends SimpleToolWindowPanel implements Disposabl
         status.setVisible(line != null);
         if (line != null) {
             status.setText(line);
-            status.setToolTipText(state.error() != null ? state.error() : problems);
+            status.setToolTipText(PlainText.of(state.error() != null ? state.error() : problems));
             status.setIcon(state.error() != null && state.problems().isEmpty() ? AllIcons.General.Error : AllIcons.General.Warning);
         }
         if (state.model() == null) {

@@ -78,7 +78,8 @@ public final class IngotCli {
         String configured = IngotSettings.getInstance().executable();
         return locate(configured).orElseThrow(() -> new IngotException(configured.isEmpty()
                 ? "The ingot executable was not found on PATH, in $INGOT_INSTALL_DIR, ~/.local/bin or Homebrew. Install it or set its path in Settings, Tools, Ingot."
-                : "The ingot executable set in Settings, Tools, Ingot is not an executable file: " + configured));
+                : "The ingot executable set in Settings, Tools, Ingot is not an executable file"
+                        + " (on Windows, an ingot.exe): " + configured));
     }
 
     /** Fails unless the user trusts the project: a manifest from an untrusted project must not start processes. */

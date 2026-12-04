@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -52,6 +53,25 @@ public class ManifestEditTest {
     public void refusesADependencyTheTableAlreadyDeclares() {
         String text = "[dependencies]\n'github.com/acme/money-java' = { version = \"1.0.0\" }\n";
         assertThrows(IllegalArgumentException.class, () -> ManifestEdit.addDependency(text, "github.com/acme/money-java", "1.4.2"));
+    }
+
+    @Test
+    public void refusesManifestsThatSpellDependenciesAnotherWay() {
+        // Appending a [dependencies] table to any of these would declare the table twice.
+        String inline = "dependencies = { \"github.com/acme/decimal-java\" = \"0.9.0\" }\n\n[package]\nname = \"billing\"\n";
+        String dotted = "dependencies.\"github.com/acme/decimal-java\" = \"0.9.0\"\n\n[package]\nname = \"billing\"\n";
+        String subtable = "[package]\nname = \"billing\"\n\n[dependencies.\"github.com/acme/decimal-java\"]\nversion = \"0.9.0\"\n";
+        for (String[] c : new String[][] {{inline, "inline table"}, {dotted, "dotted keys"}, {subtable, "[dependencies.<path>]"}}) {
+            IllegalArgumentException e = assertThrows(c[0], IllegalArgumentException.class,
+                    () -> ManifestEdit.addDependency(c[0], "github.com/acme/money-java", "1.4.2"));
+            assertTrue(e.getMessage(), e.getMessage().contains(c[1]));
+            assertTrue(e.getMessage(), e.getMessage().contains("\"github.com/acme/money-java\" = \"1.4.2\""));
+        }
+        // Keys that only look alike are not a second spelling.
+        String fine = "[package]\nname = \"billing\"\ndescription = \"dependencies = none\"\n\n[dev-dependencies]\n";
+        assertTrue(ManifestEdit.addDependency(fine, "github.com/a/b", "1.0.0").endsWith("[dependencies]\n\"github.com/a/b\" = \"1.0.0\"\n"));
+        String devInline = "dev-dependencies = {}\n";
+        assertTrue(ManifestEdit.addDependency(devInline, "github.com/a/b", "1.0.0").contains("[dependencies]"));
     }
 
     @Test

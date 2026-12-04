@@ -1,6 +1,9 @@
 package br.com.febasi.ingot.intellij.settings;
 
 import br.com.febasi.ingot.intellij.IngotCli;
+import br.com.febasi.ingot.intellij.ui.PlainText;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextField;
@@ -27,9 +30,14 @@ public final class IngotConfigurable implements Configurable {
         executable = new JBTextField();
         executable.getEmptyText().setText("Search PATH, $INGOT_INSTALL_DIR, ~/.local/bin and Homebrew");
         timeout = new JSpinner(new SpinnerNumberModel(IngotSettings.DEFAULT_TIMEOUT_SECONDS, 5, 3600, 5));
-        Optional<Path> found = IngotCli.locate("");
-        JBLabel detected = new JBLabel(found.map(p -> "Found: " + p).orElse("No ingot executable found; install it or set the path"));
+        JBLabel detected = new JBLabel("Searching for ingot...");
         detected.setComponentStyle(com.intellij.util.ui.UIUtil.ComponentStyle.SMALL);
+        // The search reads the login shell's PATH and the file system: never on the event dispatch thread.
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            Optional<Path> found = IngotCli.locate("");
+            String text = found.map(p -> "Found: " + p).orElse("No ingot executable found; install it or set the path");
+            ApplicationManager.getApplication().invokeLater(() -> detected.setText(PlainText.of(text)), ModalityState.any());
+        });
         JPanel panel = FormBuilder.createFormBuilder()
                 .addLabeledComponent("Path to ingot:", executable)
                 .addComponentToRightColumn(detected)

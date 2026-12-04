@@ -2,6 +2,7 @@ package br.com.febasi.ingot.intellij.actions;
 
 import br.com.febasi.ingot.intellij.IngotException;
 import br.com.febasi.ingot.intellij.IngotService;
+import br.com.febasi.ingot.intellij.ui.PlainText;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
@@ -43,7 +44,7 @@ public final class AddDependencyAction extends IngotAction {
         try {
             ManifestWriter.addDependency(project, manifest, dialog.packagePath(), dialog.selectedVersion());
         } catch (IllegalArgumentException ex) {
-            Messages.showErrorDialog(project, ex.getMessage(), "Add Dependency from Git");
+            Messages.showErrorDialog(project, PlainText.of(ex.getMessage()), "Add Dependency from Git");
             return;
         }
         service.runLock(null);

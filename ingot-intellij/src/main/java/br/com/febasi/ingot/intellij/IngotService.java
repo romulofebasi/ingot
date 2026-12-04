@@ -22,7 +22,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 /**
  * What the plugin knows about the project's Ingot graph, and the commands that refresh it.
@@ -32,8 +36,8 @@ import java.util.function.Consumer;
  *   <li><b>Refresh</b> (on open, on a change of {@code ingot.toml} or {@code ingot.lock}, and on
  *       request) asks {@code ingot lsp} for the lock problems of the manifest, offline. Only
  *       when the lock is current does it read the graph with {@code ingot model --no-fetch},
- *       which then answers from the lock and the cache: a stale lock would make the CLI resolve,
- *       and the plugin never starts a host read the user did not ask for.</li>
+ *       which then answers from the lock and the cache: a stale lock would make the CLI resolve.
+ *       The CLI still reads a host when the cache lacks a locked commit.</li>
  *   <li><b>Lock</b>, <b>check for updates</b> ({@code ingot outdated}) and listing tags contact
  *       the git hosts, and run only from a user action.</li>
  * </ul>
@@ -68,8 +72,12 @@ public final class IngotService implements Disposable {
     }
 
     private final Project project;
-    private volatile State state = State.EMPTY;
+    private final AtomicReference<State> state = new AtomicReference<>(State.EMPTY);
     private final AtomicBoolean refreshing = new AtomicBoolean();
+    /** Locks the plugin started and that have not finished; their manifest edits are not drift. */
+    private final AtomicInteger locking = new AtomicInteger();
+    /** Counts lock starts and ends, so a refresh that overlapped a lock does not notify. */
+    private final AtomicLong lockEvents = new AtomicLong();
     private final AtomicBoolean pending = new AtomicBoolean();
     private volatile List<LockProblem> notified = List.of();
     private final Alarm refreshAlarm;
@@ -84,7 +92,7 @@ public final class IngotService implements Disposable {
     }
 
     public State state() {
-        return state;
+        return state.get();
     }
 
     /** The directory of the project's root {@code ingot.toml}, if it has one. */
@@ -192,8 +200,8 @@ public final class IngotService implements Disposable {
             pending.set(true);
             return;
         }
-        State before = state;
-        update(new State(before.model(), before.problems(), before.outdated(), before.error(), true));
+        update(s -> new State(s.model(), s.problems(), s.outdated(), s.error(), true));
+        long lockEventsAtStart = lockEvents.get();
         new Task.Backgroundable(project, "Reading the Ingot graph", true) {
             @Override
             public void run(ProgressIndicator indicator) {
@@ -201,18 +209,24 @@ public final class IngotService implements Disposable {
                 List<LockProblem> problems = List.of();
                 try {
                     problems = lockProblems(dir, indicator);
-                    boolean lockable = problems.stream().noneMatch(p -> LspQueries.LOCK_CODES.contains(p.code()));
-                    IngotModel model = lockable ? model(dir, indicator) : null;
-                    update(state.with(model, problems, null));
+                    boolean current = problems.stream().noneMatch(p -> LspQueries.LOCK_CODES.contains(p.code()));
+                    IngotModel model = current ? model(dir, indicator) : null;
+                    List<LockProblem> found = problems;
+                    update(s -> s.with(model, found, null));
                 } catch (IngotException e) {
-                    update(state.with(null, problems, e.getMessage()));
+                    List<LockProblem> found = problems;
+                    update(s -> s.with(null, found, e.getMessage()));
                 }
-                notifyProblems(problems);
+                // A lock the plugin started rewrites ingot.toml and ingot.lock; what this refresh saw
+                // in between is not drift, and the refresh after the lock reports what remains.
+                if (locking.get() == 0 && lockEvents.get() == lockEventsAtStart) {
+                    notifyProblems(problems);
+                }
             }
 
             @Override
             public void onCancel() {
-                update(state.with(state.model(), state.problems(), state.error()));
+                update(s -> s.with(s.model(), s.problems(), s.error()));
             }
 
             @Override
@@ -231,12 +245,15 @@ public final class IngotService implements Disposable {
         if (root.isEmpty()) {
             return;
         }
+        locking.incrementAndGet();
+        lockEvents.incrementAndGet();
         new Task.Backgroundable(project, "Running ingot lock", true) {
             @Override
             public void run(ProgressIndicator indicator) {
                 try {
                     lock(root.get(), indicator);
-                    state = new State(state.model(), state.problems(), null, state.error(), state.busy());
+                    // The report described the previous lock.
+                    update(s -> new State(s.model(), s.problems(), null, s.error(), s.busy()));
                     IngotNotifications.info(project, "ingot.lock is up to date.");
                     if (after != null) {
                         ApplicationManager.getApplication().invokeLater(after, project.getDisposed());
@@ -244,6 +261,12 @@ public final class IngotService implements Disposable {
                 } catch (IngotException e) {
                     IngotNotifications.error(project, "ingot lock failed", e.getMessage());
                 }
+            }
+
+            @Override
+            public void onFinished() {
+                lockEvents.incrementAndGet();
+                locking.decrementAndGet();
                 refresh();
             }
         }.queue();
@@ -260,8 +283,7 @@ public final class IngotService implements Disposable {
             public void run(ProgressIndicator indicator) {
                 try {
                     OutdatedReport report = outdated(root.get(), indicator);
-                    State s = state;
-                    update(new State(s.model(), s.problems(), report, s.error(), s.busy()));
+                    update(s -> new State(s.model(), s.problems(), report, s.error(), s.busy()));
                     IngotNotifications.outdated(project, report);
                 } catch (IngotException e) {
                     IngotNotifications.error(project, "ingot outdated failed", e.getMessage());
@@ -304,10 +326,15 @@ public final class IngotService implements Disposable {
     }
 
     private void update(State s) {
-        state = s;
+        update(old -> s);
+    }
+
+    /** Changes the state atomically and tells the listeners, on the event dispatch thread, what it is then. */
+    private void update(UnaryOperator<State> change) {
+        state.updateAndGet(change);
         ApplicationManager.getApplication().invokeLater(() -> {
             if (!project.isDisposed()) {
-                project.getMessageBus().syncPublisher(TOPIC).stateChanged(state);
+                project.getMessageBus().syncPublisher(TOPIC).stateChanged(state.get());
             }
         }, project.getDisposed());
     }

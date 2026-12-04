@@ -3,7 +3,7 @@
 // root never pays for it. Run it with the root wrapper: `./gradlew -p ingot-intellij check`
 // (docs/intellij-plugin.md).
 plugins {
-    // Provisions the JDK 21 toolchain when it is not installed, as the root build does for 25.
+    // Provisions the JDK 25 toolchain (pluginJavaRelease) when it is not installed, as the root build does.
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 

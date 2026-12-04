@@ -16,8 +16,9 @@ import java.util.function.Function;
  * directory of {@code PATH}, then the places the documented installers write to:
  * {@code $INGOT_INSTALL_DIR} and {@code ~/.local/bin} (scripts/install.sh) and the Homebrew
  * prefixes. A desktop launch on macOS does not see the shell's {@code PATH}, hence the
- * fallbacks. Only regular executable files named {@code ingot} ({@code ingot.exe},
- * {@code ingot.bat} on Windows) are accepted.
+ * fallbacks. Only regular executable files named {@code ingot} are accepted, and on Windows
+ * only {@code .exe} files: a {@code .bat} or {@code .cmd} runs through {@code cmd.exe}, which
+ * would parse the arguments (paths among them) as a command line.
  */
 public final class IngotLocator {
     private final Function<String, String> env;
@@ -44,8 +45,14 @@ public final class IngotLocator {
     /** The configured executable when {@code configured} is set, otherwise the first one found. */
     public Optional<Path> find(String configured) {
         if (configured != null && !configured.isBlank()) {
-            Path p = Path.of(configured.trim());
-            return executable(p) ? Optional.of(p) : Optional.empty();
+            Path p;
+            try {
+                p = Path.of(configured.trim());
+            } catch (java.nio.file.InvalidPathException e) {
+                return Optional.empty();
+            }
+            boolean allowed = !windows || String.valueOf(p.getFileName()).toLowerCase(java.util.Locale.ROOT).endsWith(".exe");
+            return allowed && executable(p) ? Optional.of(p) : Optional.empty();
         }
         for (Path dir : directories()) {
             for (String name : names()) {
@@ -95,7 +102,7 @@ public final class IngotLocator {
     }
 
     private List<String> names() {
-        return windows ? List.of("ingot.exe", "ingot.bat", "ingot.cmd") : List.of("ingot");
+        return windows ? List.of("ingot.exe") : List.of("ingot");
     }
 
     private static boolean executable(Path p) {

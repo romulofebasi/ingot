@@ -50,6 +50,26 @@ public class IngotLocatorTest {
     }
 
     @Test
+    public void onWindowsOnlyAnExeIsRunNeverABatchFileThatCmdWouldParse() throws IOException {
+        Path root = tmp.getRoot().toPath();
+        Path scripts = Files.createDirectories(root.resolve("scripts"));
+        for (String name : new String[] {"ingot.bat", "ingot.cmd", "ingot"}) {
+            Path p = Files.writeString(scripts.resolve(name), "");
+            Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+        Path exes = Files.createDirectories(root.resolve("exes"));
+        Path exe = Files.writeString(exes.resolve("ingot.exe"), "");
+        Files.setPosixFilePermissions(exe, PosixFilePermissions.fromString("rwxr-xr-x"));
+        IngotLocator windows = new IngotLocator(Map.of("PATH", scripts + File.pathSeparator + exes)::get, root.resolve("home"), true);
+        assertEquals(Optional.of(exe), windows.find(""));
+        assertEquals(Optional.empty(), windows.find(scripts.resolve("ingot.bat").toString()));
+        assertEquals(Optional.empty(), windows.find(scripts.resolve("ingot.cmd").toString()));
+        assertEquals(Optional.of(exe), windows.find(exe.toString()));
+        IngotLocator onlyScripts = new IngotLocator(Map.of("PATH", scripts.toString())::get, root.resolve("home"), true);
+        assertEquals(Optional.empty(), onlyScripts.find(""));
+    }
+
+    @Test
     public void aConfiguredPathIsUsedAloneSoAMistakeIsReported() throws IOException {
         Path root = tmp.getRoot().toPath();
         executable(root.resolve("onpath"));
