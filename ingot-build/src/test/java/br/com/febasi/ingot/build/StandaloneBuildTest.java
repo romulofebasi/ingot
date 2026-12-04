@@ -258,6 +258,15 @@ class StandaloneBuildTest {
     // package --------------------------------------------------------------------------------------
 
     @Test
+    void packagePrintsItsPathsWithSlashesOnEverySystem() throws Exception {
+        // ING-66: Windows relativizes to build\dist\app.jar; the CLI prints build/dist/app.jar everywhere.
+        application();
+        standalone(app).pack(StandaloneBuild.Options.DEFAULT, null, false);
+        assertTrue(output().contains("wrote build/dist/app.jar and 2 libraries in build/dist/lib"), output());
+        assertEquals("build/dist/app.jar", StandaloneBuild.shown("build\\dist\\app.jar"));
+    }
+
+    @Test
     void packageWritesARunnableThinJarWithLibAndARunnableFatJar() throws Exception {
         application();
         StandaloneBuild.Packaged thin = standalone(app).pack(StandaloneBuild.Options.DEFAULT, null, false);

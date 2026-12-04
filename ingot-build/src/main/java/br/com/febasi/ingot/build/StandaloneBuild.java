@@ -780,6 +780,18 @@ public final class StandaloneBuild {
                 .map(Unit::name).toList()));
     }
 
+    /**
+     * A path relative to the package as the CLI prints it: with {@code /} on every system, so
+     * output and the scripts that read it are the same on Windows (ING-66).
+     */
+    static String shown(Path relative) {
+        return shown(relative.toString());
+    }
+
+    static String shown(String relative) {
+        return relative.replace('\\', '/');
+    }
+
     // ingot package ------------------------------------------------------------------------------
 
     /**
@@ -804,7 +816,7 @@ public final class StandaloneBuild {
             Jars.Merged merged = Jars.merge(jars, Jars.manifest(attributes));
             Path jar = dist.resolve(u.name() + "-all.jar");
             Jars.write(jar, merged.jar());
-            out.println("wrote " + u.directory().relativize(jar) + " (" + jars.size() + " jars merged"
+            out.println("wrote " + shown(u.directory().relativize(jar)) + " (" + jars.size() + " jars merged"
                     + (merged.duplicates() > 0 ? ", " + merged.duplicates() + " duplicate entries kept from the first jar" : "") + ")");
             return new Packaged(jar, null, runtime.size());
         }
@@ -829,8 +841,8 @@ public final class StandaloneBuild {
         SortedMap<String, byte[]> files = new TreeMap<>(Jars.files(u.classes("main")));
         Path jar = dist.resolve(u.name() + ".jar");
         Jars.write(jar, Jars.jar(files, Jars.manifest(attributes)));
-        out.println("wrote " + u.directory().relativize(jar) + " and " + names.size() + (names.size() == 1 ? " library" : " libraries")
-                + " in " + u.directory().relativize(lib));
+        out.println("wrote " + shown(u.directory().relativize(jar)) + " and " + names.size() + (names.size() == 1 ? " library" : " libraries")
+                + " in " + shown(u.directory().relativize(lib)));
         return new Packaged(jar, lib, names.size());
     }
 }

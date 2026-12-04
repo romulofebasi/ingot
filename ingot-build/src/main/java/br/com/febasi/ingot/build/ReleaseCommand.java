@@ -305,7 +305,7 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         out.println("push it with: git push origin " + tag);
         if (!assets.isEmpty()) {
             out.println("then attach the prebuilt jars to its GitHub release: gh release create " + tag + " "
-                    + String.join(" ", assets.stream().map(a -> dir.toAbsolutePath().normalize().relativize(a.toAbsolutePath().normalize()).toString()).toList()));
+                    + String.join(" ", assets.stream().map(a -> StandaloneBuild.shown(dir.toAbsolutePath().normalize().relativize(a.toAbsolutePath().normalize()))).toList()));
         }
         return 0;
     }
