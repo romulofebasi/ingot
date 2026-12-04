@@ -303,7 +303,7 @@ class DoctorTest {
                 [dependencies]
                 "example.com/acme/lib" = { version = "1.0.0", git = "%s" }
                 "example.com/acme/other" = { version = "1.0.0", git = "%s" }
-                "example.com/acme/private" = { version = "1.0.0", git = "https://alice:s3cret@127.0.0.1:9/acme/private.git" }
+                "example.com/acme/private" = { version = "1.0.0", git = "https://127.0.0.1:9/acme/private.git" }
                 """.formatted(lib.url(), other.url()));
         assertTrue(checks(false).stream().noneMatch(c -> c.id().startsWith("host")), "offline by default");
         List<Check> hosts = checks(true).stream().filter(c -> c.id().equals("host")).toList();
@@ -312,17 +312,31 @@ class DoctorTest {
         assertTrue(hosts.get(0).summary().startsWith("local: "), hosts.get(0).summary());
         fails(hosts.get(1), "credentials you already use reach 127.0.0.1:9");
         assertTrue(hosts.get(1).summary().startsWith("127.0.0.1:9: "), hosts.get(1).summary());
-        String printed = text(hosts) + Json.write(Doctor.json(hosts, "test", true));
+    }
+
+    @Test
+    void aManifestWithCredentialsInAGitUrlFailsWithoutPrintingThem() throws Exception {
+        // Since ING-73 the manifest refuses user information in a git URL, so --online never reaches git with it.
+        Files.writeString(project.resolve("ingot.toml"), """
+                [package]
+                name = "app"
+
+                [dependencies]
+                "example.com/acme/private" = { version = "1.0.0", git = "https://alice:s3cret@127.0.0.1:9/acme/private.git" }
+                """);
+        List<Check> all = checks(true);
+        assertTrue(all.stream().noneMatch(c -> c.id().equals("host")), "no host is asked: " + all);
+        String printed = text(all) + Json.write(Doctor.json(all, "test", true));
         assertFalse(printed.contains("s3cret"), printed);
         assertFalse(printed.contains("alice"), printed);
     }
 
     @Test
     void credentialsInAMessageOfGitAreRemoved() throws Exception {
-        // A git that echoes the URL it was given, user information included, as some remote helpers do.
+        // A git whose message carries user information it got elsewhere (a url.insteadOf rewrite, a helper).
         git = new GitRunner(executable(tmp.resolve("echoing/git"), """
                 [ "$1" = --version ] && { echo 'git version 2.47.0'; exit 0; }
-                echo "fatal: repository not found: $*" >&2
+                echo "fatal: repository not found: https://alice:s3c@ret@git.example.com/acme/private.git ($*)" >&2
                 exit 128
                 """).toString());
         Files.writeString(project.resolve("ingot.toml"), """
@@ -330,13 +344,15 @@ class DoctorTest {
                 name = "app"
 
                 [dependencies]
-                "example.com/acme/private" = { version = "1.0.0", git = "https://alice:s3c@ret@git.example.com/acme/private.git" }
+                "example.com/acme/private" = { version = "1.0.0", git = "https://git.example.com/acme/private.git" }
                 """);
         Check host = checks(true).stream().filter(c -> c.id().equals("host")).findFirst().orElseThrow();
         fails(host, "git.example.com");
-        assertEquals("git.example.com: fatal: repository not found: ls-remote --end-of-options"
-                + " https://git.example.com/acme/private.git HEAD", host.summary(),
-                "user information is removed up to the last @, and the URL can never be read as an option");
+        assertTrue(host.summary().startsWith("git.example.com: fatal: repository not found: "), host.summary());
+        assertFalse(host.summary().contains("alice"), host.summary());
+        assertFalse(host.summary().contains("s3c"), host.summary());
+        assertTrue(host.summary().contains("(ls-remote --end-of-options https://git.example.com/acme/private.git HEAD)"),
+                "the URL can never be read as an option: " + host.summary());
     }
 
     @Test
