@@ -77,22 +77,19 @@ else's machine. The longer comparison: [docs/comparison.md](docs/comparison.md).
 
 ## Quick start
 
-**1. Install `ingot`.** Download the native binary for macOS or Linux from the latest release,
-or run `scripts/install.sh`, which also checks it against `SHA256SUMS`. `git` must be on `PATH`.
-[Install guide](docs/install.md).
+**1. Write `ingot.toml`** at the root of your project: by hand (the example above is enough), or
+with `ingot init` if you have the CLI. Any Gradle or Maven library becomes an Ingot package
+by adding an `ingot.toml` at its root: the standard `src/main/java` layout is the Ingot
+layout ([manifest reference](docs/manifest.md)).
 
-**2. Declare.** `ingot init` writes an `ingot.toml`; add dependencies as above. Any Gradle or
-Maven library becomes an Ingot package by adding an `ingot.toml` at its root: the standard
-`src/main/java` layout is the Ingot layout ([manifest reference](docs/manifest.md)).
-
-**3. Lock.** `ingot lock` resolves and writes `ingot.lock`. Commit both files.
-
-**4. Build** in the lane of the build you already have. Ingot adds git dependencies to it, or
-builds without one:
+**2. Add Ingot to the build you already have.** For Gradle and Maven there is nothing to
+install: the plugin and the extension come from Maven Central like any build dependency, with
+the Ingot core inside, and need only git and the JDK 25 your build runs on. Standalone builds
+use the `ingot` CLI.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-use/first-use-dark.svg">
-  <img src="docs/assets/first-use/first-use-light.svg" width="880" alt="First pour. Every lane starts with ingot init, ingot lock and committing both files. Already on Maven: bridge mode; add .mvn/extensions.xml and a dependency in pom.xml, run mvn verify, and each git package becomes a reactor module built from source. Already on Gradle: hybrid mode; add the plugin to settings.gradle.kts and implementation(ingot(...)) to build.gradle.kts, run ./gradlew build, and each git package is compiled once per machine into a jar with sources. Fresh, or no custom build logic: standalone mode; keep src/main/java, no build scripts, run ingot build for a reproducible jar in build/libs.">
+  <img src="docs/assets/first-use/first-use-light.svg" width="880" alt="First pour. Every lane starts the same: write ingot.toml by hand or with ingot init, the first build writes ingot.lock, and you commit both. Already on Maven: bridge mode, nothing to install; add .mvn/extensions.xml and a dependency in pom.xml, run mvn verify, and each git package becomes a reactor module built from source. Already on Gradle: hybrid mode, nothing to install; add the plugin to settings.gradle.kts and implementation(ingot(...)) to build.gradle.kts, run ./gradlew build, and each git package is compiled once per machine into a jar with sources. Fresh, or no custom build logic: standalone mode, which needs the ingot CLI; keep src/main/java, no build scripts, run ingot build for a reproducible jar in build/libs.">
 </picture>
 
 Copy the snippets for your lane from [first use](docs/first-use.md):
@@ -100,6 +97,17 @@ Copy the snippets for your lane from [first use](docs/first-use.md):
 [no build tool](docs/first-use.md#standalone-no-build-tool). The three modes are defined in
 [ADR-0009](docs/adr/0009-usage-modes.md); where scopes, shading, ProGuard and signing live in
 each is in [build customization](docs/build-customization.md).
+
+**3. Build.** The first `./gradlew build`, `mvn verify` or `ingot build` resolves and writes
+`ingot.lock`; commit it with `ingot.toml`. With the CLI, `ingot lock` does the same without
+building.
+
+**Do I need the `ingot` CLI?** Not for Gradle or Maven builds. Install it for standalone
+builds (`ingot build`, `test`, `run`, `package`) and for the tools outside a build: `init`,
+`outdated` and `update`, `why`, `sbom` and `licenses`, `release` and `api-diff`, `vendor`,
+`store`, `lsp`, `ide sync`. It is a native binary for macOS and Linux; download it from the
+latest release, or run `scripts/install.sh`, which checks it against `SHA256SUMS`
+([install guide](docs/install.md)).
 
 ## Features
 
@@ -109,7 +117,7 @@ each is in [build customization](docs/build-customization.md).
 | **Private by default** | Reads with the git credentials you already have. No tokens in build files. |
 | **Reproducible** | [Minimal version selection](docs/adr/0003-minimal-version-selection.md): the same manifest resolves to the same versions next year. The lock records commit and content hash, so a moved tag fails. [Lockfile](docs/lockfile.md) |
 | **Signed and trusted** | Tags verified against your trust policy (SSH and OpenPGP), the signer recorded in the lock, and a changed signer never accepted silently. [Trust](docs/trust.md) |
-| **Your build, unchanged** | Gradle plugin and Maven extension; Maven artifacts stay with Maven. [Install](docs/install.md) |
+| **Nothing to install** | The Gradle plugin and the Maven extension come from Maven Central with Ingot inside; your build stays as it is, Maven artifacts stay with Maven, and the CLI is optional. [Install](docs/install.md) |
 | **Standalone and native** | `ingot build`, `test`, `run`, `package` without build scripts; a native CLI that needs no JVM to start. [Standalone](docs/standalone.md) |
 | **Every editor** | IntelliJ, Eclipse, VS Code and NetBeans through the bridges; `ingot ide sync` and `ingot lsp` for the rest; a JSON Schema for `ingot.toml`. [IDE integration](docs/ide-integration.md) |
 | **Fast and offline** | No network when the lock answers, one copy of each file on disk, parallel git per host, compiled packages reused across projects. [Benchmarks](docs/benchmarks.md) |
