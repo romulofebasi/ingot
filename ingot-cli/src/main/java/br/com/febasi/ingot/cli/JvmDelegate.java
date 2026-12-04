@@ -2,6 +2,7 @@ package br.com.febasi.ingot.cli;
 
 import br.com.febasi.ingot.IngotException;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -68,7 +69,7 @@ final class JvmDelegate {
         } catch (IOException e) {
             throw new IngotException("cannot write the arguments of the JVM: " + e.getMessage(), e);
         }
-        ProcessBuilder pb = new ProcessBuilder(java.toString(), "-cp", wildcardClassPath(lib.toString(), java.io.File.separatorChar),
+        ProcessBuilder pb = new ProcessBuilder(java.toString(), "-cp", wildcardClassPath(lib.toString(), File.separatorChar),
                 Main.class.getName()).inheritIO();
         pb.environment().put(Main.DELEGATED, "1");
         pb.environment().put(ARGS, argsFile.toString());
