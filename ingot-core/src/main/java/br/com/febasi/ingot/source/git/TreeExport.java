@@ -45,7 +45,8 @@ public final class TreeExport {
      * @return how many files were written
      */
     public static int export(GitRunner git, Path repo, String commit, String path, Path into, String what) {
-        List<String> args = new ArrayList<>(List.of("ls-tree", "-r", "-z", "--full-tree", commit));
+        // The directory is a name: --literal-pathspecs keeps ":", "*" and "[" from being pathspec magic or patterns.
+        List<String> args = new ArrayList<>(List.of("--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", commit));
         if (!path.isEmpty()) {
             args.add("--");
             args.add(path);
@@ -70,6 +71,15 @@ public final class TreeExport {
         }
         SafeTree.checkFolding(paths, what);
         Process p = git.start(repo, List.of("cat-file", "--batch"));
+        // Drained like GitRunner.run, so git never blocks on a full error pipe; kept for the message.
+        ByteArrayOutputStream errors = new ByteArrayOutputStream();
+        Thread errReader = Thread.ofVirtual().start(() -> {
+            try (InputStream in = p.getErrorStream()) {
+                in.transferTo(errors);
+            } catch (IOException ignored) {
+                // The process is gone.
+            }
+        });
         Thread writer = Thread.ofVirtual().start(() -> {
             try (OutputStream in = p.getOutputStream()) {
                 for (Entry e : entries) {
@@ -107,7 +117,11 @@ public final class TreeExport {
             writer.join();
             return entries.size();
         } catch (IOException | NumberFormatException e) {
-            throw new IngotException("cannot export " + what + ": " + e.getMessage(), e);
+            String stderr;
+            synchronized (errors) {
+                stderr = errors.toString(StandardCharsets.UTF_8).strip();
+            }
+            throw new IngotException("cannot export " + what + ": " + e.getMessage() + (stderr.isEmpty() ? "" : " (" + stderr + ")"), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IngotException("interrupted while exporting " + what, e);
@@ -125,6 +139,7 @@ public final class TreeExport {
                 p.destroyForcibly();
                 Thread.currentThread().interrupt();
             }
+            errReader.interrupt();
         }
     }
 

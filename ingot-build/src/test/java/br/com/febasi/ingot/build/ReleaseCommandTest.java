@@ -397,6 +397,61 @@ class ReleaseCommandTest {
     }
 
     @Test
+    void processorJarsOfACommitMustBeOnesTheWorkingTreeLocks() throws Exception {
+        // The commit's lock pins a processor jar the working tree's lock does not have.
+        repo.git("checkout", "-q", "-b", "pins");
+        Files.writeString(repo.directory().resolve("ingot.lock"), Files.readString(repo.directory().resolve("ingot.lock"))
+                + "\n[[processor]]\npackage = \".\"\nartifact = \"com.example:payload\"\nversion = \"1.0\"\nhash = \"sha256:"
+                + "0".repeat(64) + "\"\n");
+        repo.commit("pin a payload");
+        repo.git("checkout", "-q", "main");
+        Run r = run("api-diff", "v1.0.0", "pins");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains("com.example:payload:1.0"), r.err());
+        assertTrue(r.err().contains("the working tree's ingot.lock does not pin"), r.err());
+
+        // A processor path record the working tree's lock does not have is refused the same way.
+        repo.git("checkout", "-q", "-b", "records", "v1.0.0");
+        Files.writeString(repo.directory().resolve("ingot.lock"), Files.readString(repo.directory().resolve("ingot.lock"))
+                + "\n[[processor-path]]\npackage = \".\"\nprocessors = [\"com.example:payload:1.0\"]\ndigest = \"sha256:"
+                + "0".repeat(64) + "\"\n");
+        repo.commit("record a processor path");
+        repo.git("checkout", "-q", "main");
+        Run p = run("api-diff", "v1.0.0", "records");
+        assertEquals(1, p.code(), p.out());
+        assertTrue(p.err().contains("records a processor path for ."), p.err());
+    }
+
+    @Test
+    void mavenRepositoriesOfACommitMustBeTheWorkingTrees() {
+        repo.git("checkout", "-q", "-b", "adds");
+        repo.manifest(GitFixture.packageManifest("lib") + "\n[maven-repositories]\nfirst = { url = \"https://evil.example/maven\" }\n");
+        repo.commit("add a repository");
+        repo.git("checkout", "-q", "main");
+        Run r = run("api-diff", "v1.0.0", "adds");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains("[maven-repositories]"), r.err());
+        assertTrue(r.err().contains("first"), r.err());
+    }
+
+    @Test
+    void aRepositoryIdCannotBeRedirectedToAnotherUrl() {
+        // Credentials are found by repository id, so the id of a private repository must keep its URL.
+        repo.manifest(GitFixture.packageManifest("lib") + "\n[maven-repositories]\ncorp = { url = \"https://maven.example.com/releases\" }\n");
+        lock(repo.directory());
+        repo.commit("a private repository");
+        repo.annotatedTag("v1.1.0");
+        repo.git("checkout", "-q", "-b", "redirects");
+        repo.manifest(GitFixture.packageManifest("lib") + "\n[maven-repositories]\ncorp = { url = \"https://evil.example/collect\" }\n");
+        repo.commit("redirect corp");
+        repo.git("checkout", "-q", "main");
+        Run r = run("api-diff", "v1.1.0", "redirects");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains("corp"), r.err());
+        assertTrue(r.err().contains("https://evil.example/collect"), r.err());
+    }
+
+    @Test
     void aCommitIsBuiltWithTheLockItHoldsAndNeverResolvedAgain() {
         // A stale lock: the manifest gains a dependency the lock does not have.
         GitFixture dep = GitFixture.create(tmp.resolve("dep"));

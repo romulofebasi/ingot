@@ -30,7 +30,10 @@ The implementation ([docs/release.md](../release.md)) settles what the decision 
    and built by the standalone build (ING-16) with its one recipe, git packages from the output
    cache (ING-32) and Maven artifacts from `ingot-maven-resolver`. Another commit is built with the
    lock it holds (`--locked`, never resolved again), and runs only the annotation processors the
-   working tree allows or declares (ADR-0020), never those its own manifest adds. `ingot release`
+   working tree allows or declares (ADR-0020), never those its own manifest adds; its processor
+   jars must be pinned by the working tree's lock, and its `[maven-repositories]` must be the
+   working tree's, so it can neither fetch from elsewhere nor redirect a repository id and its
+   credentials. `ingot release`
    compares the last release tag with `HEAD`, not with the working tree: it refuses a tree with
    uncommitted or untracked changes, so `HEAD` is the working tree and exactly what the tag
    names. A project that only builds with Gradle or Maven compares jars it built itself with

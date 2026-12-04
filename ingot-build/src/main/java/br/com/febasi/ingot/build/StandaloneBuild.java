@@ -131,6 +131,55 @@ public final class StandaloneBuild {
         return this;
     }
 
+    /**
+     * Fails, before anything is resolved or downloaded, when the build of another commit would
+     * fetch from a repository, or run a processor jar, that the working tree ({@link #trusted})
+     * does not already use: its {@code [maven-repositories]} must be the working tree's (credentials
+     * are found by repository id, so an id must keep its URL), and every {@code [[processor]]} and
+     * {@code [[processor-path]]} entry of its lock must be in the working tree's lock.
+     */
+    private void requireTrustedSources() {
+        if (trusted == null) {
+            return;
+        }
+        List<br.com.febasi.ingot.manifest.MavenRepository> mine = trusted.manifest().mavenRepositories();
+        List<br.com.febasi.ingot.manifest.MavenRepository> theirs = workspace.manifest().mavenRepositories();
+        if (!mine.equals(theirs)) {
+            throw new IngotException("its [maven-repositories] (" + repositories(theirs) + ") are not the working tree's ("
+                    + repositories(mine) + "). A build of another commit resolves only from the working tree's repositories, so it"
+                    + " can neither add one nor send the credentials of a repository id to another URL"
+                    + " (docs/release.md#how-a-version-is-built)");
+        }
+        Lockfile own = Lockfile.read(workspace.directory()).orElse(null);
+        if (own == null) {
+            return;
+        }
+        Lockfile known = Lockfile.read(trusted.directory()).orElse(null);
+        Set<String> pinned = new HashSet<>();
+        if (known != null) {
+            known.processors().forEach(e -> pinned.add(e.artifact() + " " + e.version() + " " + e.hash()));
+        }
+        for (br.com.febasi.ingot.lock.ProcessorLockEntry e : own.processors()) {
+            if (!pinned.contains(e.artifact() + " " + e.version() + " " + e.hash())) {
+                throw new IngotException("its " + Lockfile.FILE_NAME + " pins the annotation processor jar " + e.gav() + " (" + e.hash()
+                        + "), which the working tree's " + Lockfile.FILE_NAME + " does not pin. A build of another commit runs only"
+                        + " processor jars the working tree has locked (docs/release.md#how-a-version-is-built)");
+            }
+        }
+        for (br.com.febasi.ingot.lock.ProcessorPath p : own.processorPaths()) {
+            if (known == null || !known.processorPath(p.pkg()).equals(java.util.Optional.of(p))) {
+                throw new IngotException("its " + Lockfile.FILE_NAME + " records a processor path for " + p.pkg() + " ("
+                        + String.join(", ", p.processors()) + ") that the working tree's " + Lockfile.FILE_NAME + " does not."
+                        + " A build of another commit runs only processor jars the working tree has locked"
+                        + " (docs/release.md#how-a-version-is-built)");
+            }
+        }
+    }
+
+    private static String repositories(List<br.com.febasi.ingot.manifest.MavenRepository> repositories) {
+        return repositories.isEmpty() ? "none" : String.join(", ", repositories.stream().map(r -> r.id() + " = " + r.url()).toList());
+    }
+
     /** Fails when {@code u} declares a processor that the same package of {@link #trusted} does not. */
     private void requireTrustedProcessors(Unit u) {
         List<br.com.febasi.ingot.manifest.AnnotationProcessor> declared = u.manifest().build().processors();
@@ -159,6 +208,7 @@ public final class StandaloneBuild {
             Map<String, Unit> byPath, Options options) {}
 
     private Project resolve(Options o) {
+        requireTrustedSources();
         Workspace.LockResult git = workspace.lock(o.locked(), true, o.refresh());
         // ADR-0020: a package of the build list runs annotation processors only when the root allows each one.
         Processors.requireAllowed((trusted == null ? workspace : trusted).manifest(), git.resolution());

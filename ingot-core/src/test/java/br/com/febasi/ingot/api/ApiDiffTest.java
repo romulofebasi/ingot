@@ -271,6 +271,14 @@ class ApiDiffTest {
         assertEquals(List.of("lib.Plugin#compareTo(java.lang.Object)"), subjects(e, ApiRule.ABSTRACT_METHOD_ADDED), e.changes().toString());
         assertEquals(Bump.MAJOR, e.required());
 
+        // Comparator redeclares equals(Object), which every implementation already has from Object.
+        Map<String, String> comparator = new LinkedHashMap<>(BASE);
+        comparator.put("lib/Plugin.java", BASE.get("lib/Plugin.java").replace("public interface Plugin {",
+                "public interface Plugin extends java.util.Comparator<String> {"));
+        ApiDiff c = diff("plugin-comparator", comparator);
+        assertEquals(List.of("lib.Plugin#compare(java.lang.Object, java.lang.Object)"), subjects(c, ApiRule.ABSTRACT_METHOD_ADDED),
+                c.changes().toString());
+
         // A supertype without abstract methods, and one added to a type nobody outside can extend, stay minor.
         Map<String, String> marker = new LinkedHashMap<>(BASE);
         marker.put("lib/Plugin.java", BASE.get("lib/Plugin.java").replace("public interface Plugin {", "public interface Plugin extends java.io.Serializable {"));

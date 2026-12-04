@@ -118,7 +118,9 @@ public final class SafeTree {
     private static String[] segments(String relative, String what) {
         String[] segments = relative.split("/", -1);
         for (String s : segments) {
-            if (s.isEmpty() || s.equals(".") || s.equals("..") || s.indexOf('\\') >= 0 || s.indexOf('\0') >= 0) {
+            // .git in any case, as git's verify_path refuses it: a tree must not plant hooks or configuration.
+            if (s.isEmpty() || s.equals(".") || s.equals("..") || s.indexOf('\\') >= 0 || s.indexOf('\0') >= 0
+                    || s.equalsIgnoreCase(".git")) {
                 throw new IngotException(what + " names the unsafe path " + relative);
             }
         }

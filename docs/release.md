@@ -99,7 +99,8 @@ A diff never reads a `build/` directory that may be stale or built with other fl
 commit, the files of the package's directory (or of its workspace) are written into a temporary
 directory exactly as the commit holds them: listed with `git ls-tree` and streamed from one
 `git cat-file --batch`, below the directory and never through a link (as `ingot fetch` writes
-trees). Unlike `git archive`, none of the commit's `.gitattributes` apply, so `export-ignore`
+trees, and never a `.git` directory; the directory is taken as a name, never as a pathspec).
+Unlike `git archive`, none of the commit's `.gitattributes` apply, so `export-ignore`
 cannot drop a source or the lock and `export-subst` cannot change a constant between two commits.
 The copy is then built by the [standalone build](standalone.md) with its one recipe
 (`--release <java> -g -encoding UTF-8 -proc:none`): git packages come from the output cache,
@@ -119,6 +120,16 @@ Another commit is input, not your code, so its build is held to the working tree
   commit's manifest allows, and the commit's own packages only the processors the same packages
   of the working tree declare. A branch cannot make `api-diff` run code by allowing or declaring
   a processor.
+- **Processor jars the working tree locks.** Every `[[processor]]` entry (artifact, version and
+  SHA-256) and every `[[processor-path]]` record of the commit's lock must also be in the working
+  tree's lock, so a commit cannot pin a jar of its own, even for a processor the working tree
+  allows.
+- **The working tree's repositories.** The commit's `[maven-repositories]` must be exactly the
+  working tree's. A commit can neither add a repository to fetch from nor point the id of a
+  private repository at another URL, which would send your credentials for that id there.
+
+Each refusal names what differs. To compare a commit that changes any of these, update the
+working tree first, or compare jars built elsewhere.
 
 So `release` and `api-diff` on refs need a package that builds in standalone mode. A package that
 builds only with Gradle or Maven (generated sources, other compiler flags, other languages)
@@ -232,7 +243,10 @@ What the comparison cannot see, so a clean diff is not a guarantee:
 - **Annotations.** Adding or removing `@Deprecated` or any other annotation is not reported.
 - **Inheritance beyond the jar.** Members inherited from other jars (the JDK, dependencies) are
   not compared; a supertype from another jar is compared by name, and only the public abstract
-  methods of a JDK supertype added to an implementable type are looked at.
+  methods of a JDK supertype added to an implementable type are looked at, minus those
+  `java.lang.Object` already has (an interface may redeclare `equals`). JDK supertypes and the
+  superclasses of JDK exceptions are read from the JDK that runs Ingot, which may differ from the
+  package's `java` release.
 - **Constructors and protected members.** A class whose constructors are all private still
   exposes its protected members to the model.
 - **Packaging.** Multi-release jar variants (`META-INF/versions`) are not read. A symbolic link in

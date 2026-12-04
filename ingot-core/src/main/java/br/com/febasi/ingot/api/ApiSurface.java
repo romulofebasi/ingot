@@ -479,8 +479,14 @@ public final class ApiSurface {
     Optional<Set<String>> externalAbstractMethods(String type) {
         return jdk(type).map(c -> {
             Set<String> out = new TreeSet<>();
+            Set<String> fromObject = new HashSet<>();
+            for (java.lang.reflect.Method m : Object.class.getMethods()) {
+                fromObject.add(m.getName() + java.lang.invoke.MethodType.methodType(m.getReturnType(), m.getParameterTypes()).toMethodDescriptorString());
+            }
             for (java.lang.reflect.Method m : c.getMethods()) {
-                if (java.lang.reflect.Modifier.isAbstract(m.getModifiers())) {
+                // An interface may redeclare equals or hashCode; every implementation has them from Object.
+                if (java.lang.reflect.Modifier.isAbstract(m.getModifiers()) && !fromObject.contains(m.getName()
+                        + java.lang.invoke.MethodType.methodType(m.getReturnType(), m.getParameterTypes()).toMethodDescriptorString())) {
                     out.add(m.getName() + java.lang.invoke.MethodType.methodType(m.getReturnType(), m.getParameterTypes()).toMethodDescriptorString());
                 }
             }
