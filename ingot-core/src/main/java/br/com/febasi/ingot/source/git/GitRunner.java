@@ -40,8 +40,8 @@ public final class GitRunner {
      */
     public record Executable(String executable, String reason) {}
 
-    /** The executable to start, or {@code null} for the one {@link #choice} chooses. */
-    private final String executable;
+    /** The command that starts git, or {@code null} for the executable {@link #choice} chooses. */
+    private final List<String> executable;
     private final GitExecutable.Cache choice;
 
     /** Runs the git of {@code PATH}, or on macOS the git its shim would run (docs/security.md#the-git-binary). */
@@ -51,7 +51,18 @@ public final class GitRunner {
 
     /** Runs {@code executable}, a command name looked up on {@code PATH} or a path. */
     public GitRunner(String executable) {
-        this.executable = Objects.requireNonNull(executable, "executable");
+        this(List.of(Objects.requireNonNull(executable, "executable")));
+    }
+
+    /**
+     * Runs {@code command} followed by git's arguments: git started through a launcher, as tests
+     * run a wrapper script with {@code sh} where a script cannot be started directly (Windows).
+     */
+    public GitRunner(List<String> command) {
+        if (command.isEmpty()) {
+            throw new IllegalArgumentException("no command");
+        }
+        this.executable = List.copyOf(command);
         this.choice = null;
     }
 
@@ -68,7 +79,7 @@ public final class GitRunner {
      */
     public Executable executable() {
         if (executable != null) {
-            return new Executable(executable, "given to this runner");
+            return new Executable(String.join(" ", executable), "given to this runner");
         }
         GitExecutable.Choice c = choice.choice();
         return new Executable(c.executable(), c.reason());
@@ -164,17 +175,24 @@ public final class GitRunner {
     }
 
     private Process launch(Path dir, List<String> args, Map<String, String> environment, boolean isolated) {
-        String git = executable != null ? executable : choice.get();
+        if (executable != null) {
+            try {
+                return start(executable, dir, args, environment, isolated);
+            } catch (IOException e) {
+                throw new IngotException("cannot run git (" + e.getMessage() + "). Ingot needs git 2.30 or newer on the PATH.", e);
+            }
+        }
+        String git = choice.get();
         try {
             try {
-                return start(git, dir, args, environment, isolated);
+                return start(List.of(git), dir, args, environment, isolated);
             } catch (IOException e) {
                 // A chosen git may be gone since it was chosen (Xcode updated under a Gradle daemon).
-                String instead = executable == null ? choice.failed(git) : null;
+                String instead = choice.failed(git);
                 if (instead == null) {
                     throw e;
                 }
-                return start(instead, dir, args, environment, isolated);
+                return start(List.of(instead), dir, args, environment, isolated);
             }
         } catch (IOException e) {
             throw new IngotException("cannot run git (" + e.getMessage() + "). Ingot needs git 2.30 or newer on the PATH.", e);
@@ -184,25 +202,27 @@ public final class GitRunner {
     private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
 
     /**
-     * The command line for {@code git args}. On Windows git runs with {@code core.longpaths=true}
+     * The value of {@code GIT_CONFIG_PARAMETERS} git runs with, given the inherited one, or
+     * {@code null} to leave it as it is. On Windows git runs with {@code core.longpaths=true}
      * (ING-65, ADR-0028 decision 5): trees under {@code %USERPROFILE%\.ingot} can pass 260
-     * characters, and without it Git for Windows refuses such paths. The setting is the only one
-     * Ingot passes and carries nothing secret.
+     * characters, and without it Git for Windows refuses such paths. It is passed the way
+     * {@code git -c} passes configuration to the processes git starts, in the form git 2.30 reads,
+     * after what the environment already holds, so the arguments stay the same on every system. It
+     * is the only setting Ingot passes and it carries nothing secret.
      */
-    static List<String> command(String git, List<String> args, boolean windows) {
-        List<String> command = new ArrayList<>(args.size() + 3);
-        command.add(git);
-        if (windows) {
-            command.add("-c");
-            command.add("core.longpaths=true");
+    static String configParameters(String inherited, boolean windows) {
+        if (!windows) {
+            return null;
         }
-        command.addAll(args);
-        return command;
+        String longPaths = "'core.longpaths=true'";
+        return inherited == null || inherited.isBlank() ? longPaths : inherited + " " + longPaths;
     }
 
-    private static Process start(String git, Path dir, List<String> args, Map<String, String> environment, boolean isolated)
+    private static Process start(List<String> git, Path dir, List<String> args, Map<String, String> environment, boolean isolated)
             throws IOException {
-        ProcessBuilder pb = new ProcessBuilder(command(git, args, WINDOWS));
+        List<String> command = new ArrayList<>(git);
+        command.addAll(args);
+        ProcessBuilder pb = new ProcessBuilder(command);
         if (dir != null) {
             pb.directory(dir.toFile());
         }
@@ -211,6 +231,10 @@ public final class GitRunner {
         }
         if (environment != null) {
             pb.environment().putAll(environment);
+        }
+        String parameters = configParameters(pb.environment().get("GIT_CONFIG_PARAMETERS"), WINDOWS);
+        if (parameters != null) {
+            pb.environment().put("GIT_CONFIG_PARAMETERS", parameters);
         }
         pb.environment().put("GIT_TERMINAL_PROMPT", "0");
         pb.environment().put("LC_ALL", "C");

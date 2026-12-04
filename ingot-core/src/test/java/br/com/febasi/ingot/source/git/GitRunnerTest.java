@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.source.git;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.file.Path;
@@ -15,10 +16,11 @@ class GitRunnerTest {
     Path tmp;
 
     @Test
-    void onWindowsGitRunsWithLongPathsBeforeTheSubcommand() {
-        assertEquals(List.of("git", "-c", "core.longpaths=true", "fetch", "--quiet"),
-                GitRunner.command("git", List.of("fetch", "--quiet"), true));
-        assertEquals(List.of("git", "fetch", "--quiet"), GitRunner.command("git", List.of("fetch", "--quiet"), false));
+    void onWindowsGitRunsWithLongPathsAfterTheInheritedConfiguration() {
+        assertEquals("'core.longpaths=true'", GitRunner.configParameters(null, true));
+        assertEquals("'core.longpaths=true'", GitRunner.configParameters("", true));
+        assertEquals("'user.name=x' 'core.longpaths=true'", GitRunner.configParameters("'user.name=x'", true));
+        assertNull(GitRunner.configParameters("'user.name=x'", false), "elsewhere the environment is left alone");
     }
 
     @Test
