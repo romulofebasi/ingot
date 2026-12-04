@@ -43,13 +43,21 @@ public final class Volumes {
             existing = existing.getParent();
         }
         String type = p.type().apply(existing);
-        if (APPLE_DOUBLE.contains(type.toLowerCase(Locale.ROOT))) {
+        if (keepsAppleDouble(p.os(), type)) {
             throw new IngotException((what.isEmpty() ? "" : what + " ") + dir + " is on a volume of type " + type
                     + ", where macOS keeps the extended attributes of every file in an AppleDouble file (._<name>) next to it. Verification cannot tell"
                     + " those from files someone added, and builds would read them, so Ingot refuses the volume."
                     + " Use a directory on APFS or another file system with extended attributes"
                     + " (docs/store.md, Volumes without extended attributes).");
         }
+    }
+
+    /**
+     * Whether macOS ({@code os}) writes AppleDouble files on a volume of file system type
+     * {@code type}, as {@link java.nio.file.FileStore#type()} names it; {@code ingot doctor} asks it.
+     */
+    public static boolean keepsAppleDouble(String os, String type) {
+        return mac(os) && APPLE_DOUBLE.contains(type.toLowerCase(Locale.ROOT));
     }
 
     private static String systemType(Path p) {

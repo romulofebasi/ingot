@@ -67,6 +67,11 @@ out=$("$bin" -C "$tmp/app" lock --locked)
 expect "$out" "from ingot.lock and the cache" "lock --locked"
 expect "$out" "ingot.lock is up to date" "lock --locked"
 
+step "doctor"
+out=$("$bin" -C "$tmp/app" doctor) || fail "doctor reported a failure: $out"
+expect "$out" "ingot.lock is up to date with ingot.toml" "doctor"
+expect "$("$bin" -C "$tmp/app" doctor --json --online)" "\"schema\": \"ingot.doctor/1\"" "doctor --json --online"
+
 step "resolve"
 expect "$("$bin" -C "$tmp/app" resolve)" "example.com/smoke/base 1.0.0" "resolve"
 

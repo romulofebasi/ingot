@@ -4,6 +4,9 @@ import br.com.febasi.ingot.CacheTransport;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.StoreMaintenance;
 import br.com.febasi.ingot.Workspace;
+import br.com.febasi.ingot.cli.adopt.Check;
+import br.com.febasi.ingot.cli.adopt.Doctor;
+import br.com.febasi.ingot.cli.adopt.Machine;
 import br.com.febasi.ingot.freshness.Freshness;
 import br.com.febasi.ingot.json.Json;
 import br.com.febasi.ingot.lock.Lockfile;
@@ -64,6 +67,9 @@ public final class Main {
 
             Commands:
               init       Write an ingot.toml for the current directory
+              doctor     Check git, the JDK, the build tool, INGOT_HOME, the lock and
+                         the trust tools, with a fix for each problem; read-only and
+                         offline (--online: one git ls-remote per host, --json)
               resolve    Print the build list without writing anything
               lock       Resolve and write ingot.lock
               fetch      Download and verify the sources of every locked package
@@ -140,7 +146,9 @@ public final class Main {
               --verify       (lock, fetch, model) Hash every cached source tree again
                              instead of trusting its verification record
                              (vendor) Check vendor/ingot against ingot.lock, offline
+              --online       (doctor) Also check that git reaches every host of the manifest
               --json         (resolve) Print ingot.model/1 without fetching sources
+                             (doctor) Print ingot.doctor/1
                              (why, why-not) Print ingot.why/1 or ingot.why-not/1
                              (outdated) Same as --format json
                              (licenses) Print ingot.licenses/1
@@ -278,6 +286,7 @@ public final class Main {
             Set<String> options = new HashSet<>(args.subList(1, args.size()));
             int code = switch (command) {
                 case "init" -> init(dir, options);
+                case "doctor" -> doctor(dir, options);
                 case "resolve" -> resolve(dir, options);
                 case "lock" -> lock(dir, args.subList(1, args.size()));
                 case "fetch" -> fetch(dir, args.subList(1, args.size()));
@@ -697,6 +706,19 @@ public final class Main {
             out.println("updated .gitignore for the files `ingot ide sync` writes");
         }
         return OK;
+    }
+
+    /** {@code ingot doctor} (ING-68, docs/install.md#check-the-setup): exit 1 when a check fails. */
+    private int doctor(Path dir, Set<String> options) {
+        allow(options, "doctor", "--online", "--json");
+        boolean online = options.contains("--online");
+        List<Check> checks = new Doctor(home(), git, Machine.system(env)).checks(dir, online);
+        if (options.contains("--json")) {
+            out.print(Json.write(Doctor.json(checks, version(), online)));
+        } else {
+            Doctor.text(checks, out);
+        }
+        return Doctor.failed(checks) ? FAILED : OK;
     }
 
     private int resolve(Path dir, Set<String> options) {

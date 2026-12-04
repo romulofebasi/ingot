@@ -30,6 +30,14 @@ public final class GitRunner {
         }
     }
 
+    /**
+     * The git a runner starts and why it was chosen, for {@code ingot doctor} (ING-68).
+     *
+     * @param executable an absolute path, or {@code git} for the git on {@code PATH}
+     * @param reason why it was chosen, for example {@code the git the shim runs} or {@code INGOT_GIT}
+     */
+    public record Executable(String executable, String reason) {}
+
     /** The executable to start, or {@code null} for the one {@link #choice} chooses. */
     private final String executable;
     private final GitExecutable.Cache choice;
@@ -49,6 +57,19 @@ public final class GitRunner {
     GitRunner(GitExecutable.Cache choice) {
         this.executable = null;
         this.choice = Objects.requireNonNull(choice, "choice");
+    }
+
+    /**
+     * The git this runner starts, chosen as a command would choose it.
+     *
+     * @throws IngotException when {@code INGOT_GIT} names a git Ingot does not trust
+     */
+    public Executable executable() {
+        if (executable != null) {
+            return new Executable(executable, "given to this runner");
+        }
+        GitExecutable.Choice c = choice.choice();
+        return new Executable(c.executable(), c.reason());
     }
 
     /** Runs git in {@code dir} (or the current directory when {@code null}). */

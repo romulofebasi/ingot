@@ -145,6 +145,17 @@ class GitExecutableTest {
     }
 
     @Test
+    void aRunnerSaysWhichGitItStartsAndWhy() throws IOException {
+        GitRunner shimmed = new GitRunner(new GitExecutable.Cache(() -> host(MAC, env()), () -> List.of("same")));
+        assertEquals(new GitRunner.Executable(candidate.toRealPath().toString(), "the git the shim runs"), shimmed.executable());
+        Map<String, String> refused = env();
+        refused.put("INGOT_GIT", "relative/git");
+        GitRunner overridden = new GitRunner(new GitExecutable.Cache(() -> host(MAC, refused), () -> List.of("same")));
+        assertThrows(IngotException.class, overridden::executable, "an INGOT_GIT Ingot refuses is reported, not run");
+        assertEquals(new GitRunner.Executable("/opt/git", "given to this runner"), new GitRunner("/opt/git").executable());
+    }
+
+    @Test
     void onWindowsTheOverrideMustBeAnExe() throws IOException {
         for (String name : List.of("git.exe", "GIT.EXE")) {
             Path exe = script(tmp.resolve("win-" + name + "/" + name), "echo exe");

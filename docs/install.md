@@ -19,7 +19,7 @@ Not for a Gradle or Maven build: the bridges need git and the JDK 25 your build 
 on, and lock during the build. Install the CLI for:
 
 - standalone builds: `ingot build`, `test`, `run` and `package` ([standalone mode](standalone.md));
-- the tools outside a build: `ingot init`, `outdated` and `update`, `why`, `sbom` and
+- the tools outside a build: `ingot init`, `doctor`, `outdated` and `update`, `why`, `sbom` and
   `licenses`, `release` and `api-diff`, `vendor`, `store`, `lsp` and `ide sync`
   ([commands](commands.md)).
 
@@ -124,6 +124,42 @@ It is on Maven Central from v0.9.0, so Maven finds it with no extra repository. 
 change can be installed into your local Maven repository from a checkout
 ([CONTRIBUTING.md](../CONTRIBUTING.md#using-a-local-build)). Maven runs on JDK 25. Setup and
 options: [Maven extension](maven-extension.md).
+
+## Check the setup
+
+`ingot doctor` checks the machine and the project in the current directory, and prints a fix
+for each problem. It is read-only and offline: it never writes a file or installs anything,
+and the only process it starts is `git --version`.
+
+```console
+$ ingot doctor
+ok    git        git 2.50.1 at /usr/bin/git (not macOS)
+fail  jdk        Maven runs on JDK 21 at /usr/lib/jvm/java-21 (JAVA_HOME); 25 or newer is needed
+                 fix: set JAVA_HOME to a JDK 25 or newer; `mvn --version` shows the Java Maven uses (docs/maven-extension.md#requirements)
+ok    maven      Maven 3.9.11 (.mvn/wrapper/maven-wrapper.properties)
+ok    home       INGOT_HOME /home/dev/.ingot, writable, ext4
+ok    link       the store places files by hardlink (INGOT_STORE_LINK=auto)
+ok    space      41.2 GiB free on the volume of INGOT_HOME
+ok    project    ingot.toml: package billing
+warn  lock       ingot.lock is out of date with ingot.toml
+                 fix: run `ingot lock`, or the build, and commit ingot.lock; a build with --locked fails until then
+doctor: 6 ok, 1 warning, 1 failure
+```
+
+| Check | What it looks at |
+| :-- | :-- |
+| `git` | `git --version` is 2.30 or newer, and which git runs: the one on `PATH`, the one behind the macOS shim, or `INGOT_GIT` ([security](security.md#the-git-binary)) |
+| `jdk` | A JDK 25 for the build the project uses: the Gradle daemon criteria (`gradle/gradle-daemon-jvm.properties`) or `JAVA_HOME`, the JDK Maven runs on, or `javac` for standalone builds. The release is read from the JDK's `release` file |
+| `gradle`, `maven` | The version in the wrapper's `distributionUrl` (Gradle 9.0, Maven 3.9 or newer); without a wrapper it is a warning, since the version is not known without running the build |
+| `home`, `link`, `space` | `INGOT_HOME` can be written, is not on a FAT or exFAT volume on macOS, how the store places files (`INGOT_STORE_LINK`), and the free space |
+| `long-paths` | Windows only: whether long paths are enabled cannot be read without starting a process, so it is reported as unknown with the `reg query` that tells |
+| `project`, `lock` | `ingot.toml` parses, and `ingot.lock` is up to date with it (the check the fast path makes) |
+| `trust` | With a [trust policy](trust.md): `ssh-keygen` or `gpg` on `PATH` for the signature kinds its signers use |
+
+Each line is `ok`, `warn` or `fail`; the command exits with 1 when any check fails. `--json`
+prints the same as `ingot.doctor/1` for tools. `--online` adds one `git ls-remote` per distinct
+host of the manifests, with the git credentials you already use, to show that they reach every
+host; it prints the host, never the URL, and removes user information from git's messages.
 
 ## Checking what you install
 
