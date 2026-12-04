@@ -13,7 +13,7 @@ in CI), and `--json` prints machine output for tools.
 
 | Command | What it does |
 | :-- | :-- |
-| `ingot init` | Write an `ingot.toml` for the current directory |
+| `ingot init` | Detect Gradle (Kotlin or Groovy DSL), Maven or a standalone project from its files, and print the setup as a unified diff: `ingot.toml` (a workspace for a multi-project build), the settings plugin or `.mvn/extensions.xml`, `.gitignore` entries. `--yes` applies it; `--mode gradle\|maven\|standalone`, `--single` (no workspace), `--force` (edit files with uncommitted changes), `--no-plugin-repository`. Ends with the offline `ingot doctor` ([first use](first-use.md)) |
 | `ingot doctor` | Check git, the JDK and the build tool for the project, `INGOT_HOME`, the lock against the manifest and the tools of the trust policy, with a fix for each problem; read-only and offline, `--online` asks each git host once, `--json` for tools ([check the setup](install.md#check-the-setup)) |
 | `ingot resolve` | Print the build list without writing anything |
 | `ingot lock` | Resolve and write `ingot.lock`; with a [trust policy](trust.md), each tag's signature is verified and its signer recorded. `--refresh --accept-signer <path>=<signer>` accepts a changed signer ([signer changes](trust.md#signer-changes)) |

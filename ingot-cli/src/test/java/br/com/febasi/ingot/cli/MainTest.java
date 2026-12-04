@@ -239,13 +239,13 @@ class MainTest {
     void initWritesAManifestOnceThatParses() throws Exception {
         Path dir = tmp.resolve("My App");
         Files.createDirectories(dir);
-        Run r = run(dir, "init");
+        Run r = run(dir, "init", "--yes");
         assertEquals(0, r.code(), r.err());
         String text = Files.readString(dir.resolve("ingot.toml"));
         assertTrue(text.startsWith("#:schema https://"), text);
         assertTrue(text.contains("name = \"my-app\""), text);
         assertEquals(0, run(dir, "resolve").code(), "the generated manifest resolves");
-        Run again = run(dir, "init");
+        Run again = run(dir, "init", "--yes");
         assertEquals(1, again.code());
         assertTrue(again.err().endsWith("ingot.toml already exists\n"), again.err());
     }

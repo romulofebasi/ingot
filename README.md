@@ -78,7 +78,8 @@ else's machine. The longer comparison: [docs/comparison.md](docs/comparison.md).
 ## Quick start
 
 **1. Write `ingot.toml`** at the root of your project: by hand (the example above is enough), or
-with `ingot init` if you have the CLI. Any Gradle or Maven library becomes an Ingot package
+with `ingot init` if you have the CLI, which also sets up the build: it shows the `ingot.toml`
+and build file changes as a diff, and `ingot init --yes` applies them. Any Gradle or Maven library becomes an Ingot package
 by adding an `ingot.toml` at its root: the standard `src/main/java` layout is the Ingot
 layout ([manifest reference](docs/manifest.md)).
 

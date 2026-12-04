@@ -377,7 +377,7 @@ class IdeSyncTest {
         Path dir = tmp.resolve("fresh");
         GitFixture fresh = GitFixture.create(dir);
         Files.writeString(dir.resolve(".gitignore"), "build/\n.idea/\n");
-        Run init = run(dir, "init");
+        Run init = run(dir, "init", "--yes");
         assertEquals(0, init.code(), init.err());
         assertTrue(init.out().contains("updated .gitignore"), init.out());
         String gitignore = Files.readString(dir.resolve(".gitignore"));

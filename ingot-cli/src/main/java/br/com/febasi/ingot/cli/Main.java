@@ -4,8 +4,10 @@ import br.com.febasi.ingot.CacheTransport;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.StoreMaintenance;
 import br.com.febasi.ingot.Workspace;
+import br.com.febasi.ingot.cli.adopt.BuildMode;
 import br.com.febasi.ingot.cli.adopt.Check;
 import br.com.febasi.ingot.cli.adopt.Doctor;
+import br.com.febasi.ingot.cli.adopt.Init;
 import br.com.febasi.ingot.cli.adopt.Machine;
 import br.com.febasi.ingot.freshness.Freshness;
 import br.com.febasi.ingot.json.Json;
@@ -26,7 +28,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -57,16 +58,17 @@ public final class Main {
      */
     private static final Set<String> HINTED = Set.of("lock", "fetch", "vendor", "tree", "resolve");
 
-    private static final String SCHEMA_URL =
-            "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.toml.schema.json";
-
     private static final String HELP = """
             ingot: git-native dependencies for the JVM
 
             Usage: ingot [-C <dir>] <command> [options]
 
             Commands:
-              init       Write an ingot.toml for the current directory
+              init       Detect Gradle, Maven or a standalone project from its files and
+                         set Ingot up: ingot.toml (a workspace for a multi-project build),
+                         the Gradle plugin or the Maven extension. Prints the diff; --yes
+                         applies it (--mode gradle|maven|standalone, --single, --force,
+                         --no-plugin-repository). Ends with the offline doctor
               doctor     Check git, the JDK, the build tool, INGOT_HOME, the lock and
                          the trust tools, with a fix for each problem; read-only and
                          offline (--online: one git ls-remote per host, --json)
@@ -285,7 +287,7 @@ public final class Main {
             }
             Set<String> options = new HashSet<>(args.subList(1, args.size()));
             int code = switch (command) {
-                case "init" -> init(dir, options);
+                case "init" -> init(dir, args.subList(1, args.size()));
                 case "doctor" -> doctor(dir, options);
                 case "resolve" -> resolve(dir, options);
                 case "lock" -> lock(dir, args.subList(1, args.size()));
@@ -679,33 +681,17 @@ public final class Main {
         return String.format(Locale.ROOT, "%.1f MiB", n / (1024.0 * 1024));
     }
 
-    private int init(Path dir, Set<String> options) {
-        allow(options, "init");
-        Path file = dir.resolve(ManifestParser.FILE_NAME);
-        String name = dir.getFileName() == null ? "app" : dir.getFileName().toString().toLowerCase(Locale.ROOT)
-                .replaceAll("[^a-z0-9-]+", "-").replaceAll("^[^a-z]+", "").replaceAll("-+$", "");
-        if (name.isEmpty()) {
-            name = "app";
-        }
-        String text = "#:schema " + SCHEMA_URL + "\n\n"
-                + "[package]\n"
-                + "name = \"" + name + "\"\n"
-                + "java = \"25\"\n\n"
-                + "[dependencies]\n"
-                + "# \"github.com/owner/repo\" = \"1.0.0\"\n"
-                + "# \"maven:group:artifact\" = \"1.0.0\"\n";
-        try {
-            Files.writeString(file, text, StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
-        } catch (FileAlreadyExistsException e) {
-            throw new IngotException(file + " already exists");
-        } catch (IOException e) {
-            throw new IngotException("cannot write " + file + ": " + e.getMessage(), e);
-        }
-        out.println("wrote " + ManifestParser.FILE_NAME);
-        if (br.com.febasi.ingot.cli.ide.GitIgnore.add(dir)) {
-            out.println("updated .gitignore for the files `ingot ide sync` writes");
-        }
-        return OK;
+    /** {@code ingot init} (ING-67, docs/first-use.md): a dry run unless --yes. */
+    private int init(Path dir, List<String> args) {
+        List<String> rest = new ArrayList<>(args);
+        String mode = valueOption(rest, "--mode");
+        Set<String> options = new HashSet<>(rest);
+        allow(options, "init", "--yes", "--force", "--no-plugin-repository", "--single");
+        BuildMode chosen = mode == null ? null : BuildMode.of(mode)
+                .orElseThrow(() -> new UsageException("--mode must be gradle, maven or standalone, not \"" + mode + "\""));
+        Init.Options o = new Init.Options(options.contains("--yes"), options.contains("--force"), chosen,
+                Init.PLUGIN_REPOSITORY && !options.contains("--no-plugin-repository"), options.contains("--single"));
+        return new Init(out, git, version(), new Doctor(home(), git, Machine.system(env))).run(dir, o);
     }
 
     /** {@code ingot doctor} (ING-68, docs/install.md#check-the-setup): exit 1 when a check fails. */

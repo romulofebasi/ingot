@@ -22,8 +22,8 @@ build files, not dependencies.
 ## Every lane starts the same
 
 1. **Write `ingot.toml`** at the root of the build, next to `settings.gradle.kts` or `.mvn`:
-   by hand, or with `ingot init` (which writes it for the current directory) if you have the
-   CLI. Add your git dependencies:
+   by hand, or with `ingot init` if you have the CLI, which also sets up the build
+   ([below](#with-the-cli-ingot-init-and-ingot-doctor)). Add your git dependencies:
 
    ```toml
    # ingot.toml
@@ -53,6 +53,72 @@ Every key of the manifest is in the [manifest reference](manifest.md).
 git uses the credentials you already have (SSH agent, `gh auth`, a credential helper). In the
 bridge and hybrid lanes the CLI is optional: install it for the tools outside a build listed
 in [install](install.md#do-i-need-the-ingot-cli).
+
+### With the CLI: `ingot init` and `ingot doctor`
+
+`ingot doctor` checks the machine first: git 2.30 or newer, a JDK 25 for your build, the build
+tool version and the Ingot home, each with a fix when something is missing
+([install](install.md#check-the-setup)).
+
+Run `ingot init` at the root of the build, next to `settings.gradle.kts`,
+`pom.xml` or `src/`. It detects the lane from the files (it never runs the build) and
+prints every change as a unified diff; `ingot init --yes` applies it:
+
+```console
+$ ingot init
+detected: Gradle (Kotlin DSL), settings.gradle.kts
+  name    billing (rootProject.name in settings.gradle.kts)
+  java    25 (the toolchain in build.gradle.kts)
+  module  (not set)
+
+--- /dev/null
++++ b/ingot.toml
+@@ -0,0 +1,9 @@
+...
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -1,11 +1,13 @@
+ pluginManagement {
+     repositories {
+         gradlePluginPortal()
++        mavenCentral()
+     }
+ }
+
+ plugins {
+     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
++    id("br.com.febasi.ingot") version "0.9.1"
+ }
+
+ rootProject.name = "billing"
+
+ingot.toml           new: package billing, java 25
+settings.gradle.kts  the plugin br.com.febasi.ingot 0.9.1 in plugins {}, Maven Central in pluginManagement
+dry run: 2 files would change; run `ingot init --yes` with the same options to apply
+...
+$ ingot init --yes
+```
+
+- **What it writes.** `ingot.toml`, plus the setup of the lane below: the settings plugin
+  (and Maven Central in `pluginManagement` while the Plugin Portal review is pending;
+  `--no-plugin-repository` leaves it out), `.mvn/extensions.xml`, or `.gitignore` entries.
+  The package name, the module and the Java release come from the build only when it
+  states them literally (`rootProject.name`, a toolchain, `<artifactId>`,
+  `<maven.compiler.release>`, `module-info.java`); a computed value is flagged for you to set.
+- **Multi-project builds.** Gradle `include` and Maven `<modules>` become a
+  [workspace](manifest.md#workspace): the diff lists the members, each with its own
+  `ingot.toml`, and the repository path comes from the `origin` remote. `--single` sets up
+  the root alone.
+- **What it does not do.** It never edits dependencies, and it never edits a file whose
+  shape it does not know (a computed `plugins` block, a block on one line): it prints the
+  snippet to add and where instead. With `--yes` it refuses a tracked file with uncommitted
+  changes unless `--force`. JitPack coordinates and Gradle `sourceControl` blocks get a hint
+  with the matching `ingot.toml` line, not an edit.
+- **Again.** Run twice, it reports "nothing to change". `--mode gradle|maven|standalone`
+  overrides the detection. It ends with the offline `ingot doctor`.
+
+The sections below show what `ingot init` sets up in each lane, to read before applying it or
+to do by hand.
 
 ## Bridge: Maven
 

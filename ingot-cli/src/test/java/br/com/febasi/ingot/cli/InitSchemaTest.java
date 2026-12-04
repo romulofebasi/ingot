@@ -22,7 +22,7 @@ class InitSchemaTest {
         Path dir = tmp.resolve("Payments Service");
         Files.createDirectories(dir);
         PrintStream sink = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
-        int code = new Main(sink, sink, Map.of("INGOT_HOME", tmp.resolve("home").toString()), dir).run(new String[] {"init"});
+        int code = new Main(sink, sink, Map.of("INGOT_HOME", tmp.resolve("home").toString()), dir).run(new String[] {"init", "--yes"});
         assertEquals(0, code);
         return Files.readString(dir.resolve("ingot.toml"));
     }
