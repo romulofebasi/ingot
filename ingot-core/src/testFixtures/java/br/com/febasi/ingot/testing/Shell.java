@@ -10,8 +10,7 @@ import java.util.Locale;
 /**
  * Runs the {@code sh} scripts tests write (a git that counts its calls, a fake gpg) on every
  * system (ING-65). On POSIX systems a script is started directly. Windows cannot start a script,
- * so there it runs with the {@code sh} of Git for Windows, found next to the git on {@code PATH},
- * with MSYS path conversion off so git's arguments reach git unchanged.
+ * so there it runs with the {@code sh} of Git for Windows, found next to the git on {@code PATH}.
  */
 public final class Shell {
     public static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
@@ -23,9 +22,7 @@ public final class Shell {
         if (!WINDOWS) {
             return List.of(script.toString());
         }
-        Path usrBin = gitUsrBin();
-        return List.of(usrBin.resolve("env.exe").toString(), "MSYS_NO_PATHCONV=1", "MSYS2_ARG_CONV_EXCL=*",
-                usrBin.resolve("sh.exe").toString(), path(script));
+        return List.of(gitUsrBin().resolve("sh.exe").toString(), path(script));
     }
 
     /** A {@link GitRunner} that runs the wrapper {@code script} as its git. */
@@ -33,9 +30,16 @@ public final class Shell {
         return new GitRunner(command(script));
     }
 
-    /** {@code p} as a script names it: with forward slashes, which the shell of Git for Windows reads too. */
+    /**
+     * {@code p} as a script or a tool of Git for Windows names it: {@code /c/Users/...} on
+     * Windows, the absolute path elsewhere.
+     */
     public static String path(Path p) {
-        return p.toAbsolutePath().toString().replace('\\', '/');
+        String s = p.toAbsolutePath().toString();
+        if (!WINDOWS || s.length() < 2 || s.charAt(1) != ':') {
+            return s;
+        }
+        return "/" + Character.toLowerCase(s.charAt(0)) + s.substring(2).replace('\\', '/');
     }
 
     /** {@code usr/bin} of the Git for Windows that holds the first git on {@code PATH}. */
@@ -50,7 +54,7 @@ public final class Shell {
             }
             for (Path p = git.getParent(); p != null; p = p.getParent()) {
                 Path candidate = p.resolve("usr").resolve("bin");
-                if (Files.isRegularFile(candidate.resolve("sh.exe")) && Files.isRegularFile(candidate.resolve("env.exe"))) {
+                if (Files.isRegularFile(candidate.resolve("sh.exe"))) {
                     return candidate;
                 }
             }

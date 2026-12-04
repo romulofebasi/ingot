@@ -43,12 +43,28 @@ class CatFileTest {
         return repo;
     }
 
-    /** A git that never answers: every command sleeps. */
+    /**
+     * A git that never answers: every command starts a helper and both sleep, so a kill must end
+     * the whole process tree. A Java program, so it runs as a native process on every system.
+     */
     private GitRunner silent() throws IOException {
-        Path script = tmp.resolve("silent-git");
-        Files.writeString(script, "#!/bin/sh\nexec sleep 60\n");
-        assertTrue(script.toFile().setExecutable(true));
-        return Shell.runner(script);
+        Path program = tmp.resolve("SilentGit.java");
+        Path java = Path.of(System.getProperty("java.home"), "bin", Shell.WINDOWS ? "java.exe" : "java");
+        Files.writeString(program, """
+                public class SilentGit {
+                    public static void main(String[] args) throws Exception {
+                        if (args.length == 0 || !args[0].equals("helper")) {
+                            new ProcessBuilder(%s, %s, "helper").start();
+                        }
+                        Thread.sleep(60_000);
+                    }
+                }
+                """.formatted(quoted(java.toString()), quoted(program.toString())));
+        return new GitRunner(List.of(java.toString(), program.toString()));
+    }
+
+    private static String quoted(String s) {
+        return "\"" + s.replace("\\", "\\\\") + "\"";
     }
 
     /** Children of this JVM that were alive before the test, which it did not start (a console host on Windows). */

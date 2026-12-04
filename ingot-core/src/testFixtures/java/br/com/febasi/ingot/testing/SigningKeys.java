@@ -162,7 +162,8 @@ public final class SigningKeys implements AutoCloseable {
         ProcessBuilder pb = new ProcessBuilder(new ArrayList<>(List.of(command))).redirectErrorStream(false);
         Map<String, String> env = pb.environment();
         if (gnupgHome != null) {
-            env.put("GNUPGHOME", gnupgHome.toString());
+            // The gpg of Git for Windows reads only its own form of an absolute path.
+            env.put("GNUPGHOME", Shell.path(gnupgHome));
         }
         try {
             Process p = pb.start();

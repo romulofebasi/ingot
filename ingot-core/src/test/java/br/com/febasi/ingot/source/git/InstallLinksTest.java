@@ -52,9 +52,9 @@ class InstallLinksTest {
         Map<String, byte[]> files = new LinkedHashMap<>();
         try (Stream<Path> walk = Files.walk(tree.directory())) {
             for (Path p : (Iterable<Path>) walk::iterator) {
-                String rel = tree.directory().relativize(p).toString();
+                String rel = tree.directory().relativize(p).toString().replace('\\', '/');
                 if (Files.isSymbolicLink(p)) {
-                    files.put(rel, Files.readSymbolicLink(p).toString().getBytes(StandardCharsets.UTF_8));
+                    files.put(rel, Files.readSymbolicLink(p).toString().replace('\\', '/').getBytes(StandardCharsets.UTF_8));
                 } else if (Files.isRegularFile(p)) {
                     files.put(rel, Files.readAllBytes(p));
                 }
