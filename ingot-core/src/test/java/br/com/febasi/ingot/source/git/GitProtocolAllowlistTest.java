@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import br.com.febasi.ingot.testing.GitFixture;
+import br.com.febasi.ingot.testing.Shell;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,18 +32,21 @@ class GitProtocolAllowlistTest {
         marker = tmp.resolve("marker");
         Path helpers = Files.createDirectories(tmp.resolve("helpers"));
         Path helper = helpers.resolve("git-remote-ingotprobe");
-        Files.writeString(helper, "#!/bin/sh\ntouch '" + marker + "'\nexit 1\n", StandardCharsets.UTF_8);
+        Files.writeString(helper, "#!/bin/sh\ntouch '" + Shell.path(marker) + "'\nexit 1\n", StandardCharsets.UTF_8);
         assertTrue(helper.toFile().setExecutable(true));
         Path bin = Files.createDirectories(tmp.resolve("bin"));
         wrapper = bin.resolve("git-with-helpers");
-        Files.writeString(wrapper, "#!/bin/sh\nPATH='" + helpers + "':\"$PATH\"\nexport PATH\nexec git \"$@\"\n", StandardCharsets.UTF_8);
+        Files.writeString(wrapper, "#!/bin/sh\nPATH='" + Shell.path(helpers) + "':\"$PATH\"\nexport PATH\nexec git \"$@\"\n",
+                StandardCharsets.UTF_8);
         assertTrue(wrapper.toFile().setExecutable(true));
     }
 
     @Test
     void withoutTheAllowlistTheHelperRuns() throws Exception {
         // The control: the same git, started without GitRunner, runs the helper.
-        ProcessBuilder pb = new ProcessBuilder(List.of(wrapper.toString(), "ls-remote", "ingotprobe::x")).directory(tmp.toFile());
+        List<String> command = new java.util.ArrayList<>(Shell.command(wrapper));
+        command.addAll(List.of("ls-remote", "ingotprobe::x"));
+        ProcessBuilder pb = new ProcessBuilder(command).directory(tmp.toFile());
         pb.environment().remove("GIT_ALLOW_PROTOCOL");
         pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor();
         assertTrue(Files.exists(marker), "the helper is reachable, so the next tests mean something");
@@ -50,7 +54,7 @@ class GitProtocolAllowlistTest {
 
     @Test
     void gitRunnerRefusesARemoteHelper() {
-        GitRunner.Result r = new GitRunner(wrapper.toString()).run(tmp, List.of("ls-remote", "ingotprobe::x"));
+        GitRunner.Result r = Shell.runner(wrapper).run(tmp, List.of("ls-remote", "ingotprobe::x"));
         assertNotEquals(0, r.exitCode());
         assertTrue(r.stderr().contains("not allowed"), r.stderr());
         assertFalse(Files.exists(marker), "the helper ran");
@@ -69,7 +73,7 @@ class GitProtocolAllowlistTest {
 
     @Test
     void gitRunnerRefusesExt() {
-        GitRunner.Result r = new GitRunner(wrapper.toString()).run(tmp, List.of("ls-remote", "ext::sh -c touch% " + marker));
+        GitRunner.Result r = Shell.runner(wrapper).run(tmp, List.of("ls-remote", "ext::sh -c touch% " + Shell.path(marker)));
         assertNotEquals(0, r.exitCode());
         assertFalse(Files.exists(marker), "ext ran a command");
     }
@@ -79,7 +83,7 @@ class GitProtocolAllowlistTest {
         GitFixture repo = GitFixture.create(tmp.resolve("repo"));
         repo.commit("first");
         repo.tag("v1.0.0");
-        GitRunner git = new GitRunner(wrapper.toString());
+        GitRunner git = Shell.runner(wrapper);
         for (String url : List.of(repo.url(), repo.directory().toString())) {
             GitRunner.Result r = git.run(tmp, List.of("ls-remote", "--tags", "--end-of-options", url));
             assertEquals(0, r.exitCode(), r.stderr());
