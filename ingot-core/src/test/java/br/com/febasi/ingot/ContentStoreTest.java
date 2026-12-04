@@ -141,7 +141,8 @@ class ContentStoreTest {
         for (String digest : unique) {
             assertTrue(Files.isRegularFile(source(mode).store().entry(digest)), digest);
         }
-        if (mode == Store.Mode.HARDLINK) {
+        if (mode == Store.Mode.HARDLINK && inode(v1.resolve(SHARED)) != null) {
+            // Windows has no file key to compare.
             assertEquals(inode(v1.resolve(SHARED)), inode(v2.resolve(SHARED)), "the file both versions share is one inode");
             assertNotEquals(inode(v1.resolve(CHANGED)), inode(v2.resolve(CHANGED)));
         }
@@ -281,8 +282,11 @@ class ContentStoreTest {
         workspace(a, Store.Mode.HARDLINK).vendor("ingot test");
         Path vendored = a.resolve("vendor/ingot").resolve(DECIMAL + "@1.0.0").resolve(SHARED);
         assertTrue(Files.isRegularFile(vendored, LinkOption.NOFOLLOW_LINKS));
-        assertEquals(1, Files.getAttribute(vendored, "unix:nlink"), "a vendored file shares no inode");
-        assertEquals(2, Files.getAttribute(tree("1.0.0").resolve(SHARED), "unix:nlink"), "the cached tree does");
+        if (vendored.getFileSystem().supportedFileAttributeViews().contains("unix")) {
+            // Windows has no link count to read.
+            assertEquals(1, Files.getAttribute(vendored, "unix:nlink"), "a vendored file shares no inode");
+            assertEquals(2, Files.getAttribute(tree("1.0.0").resolve(SHARED), "unix:nlink"), "the cached tree does");
+        }
         assertEquals(lockedHash(a), workspace(a, Store.Mode.HARDLINK).verifyVendored().get(DECIMAL).hash());
     }
 

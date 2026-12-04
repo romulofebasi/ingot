@@ -300,7 +300,7 @@ class SignedTagsTest {
         try (Stream<Path> mirrors = Files.list(tmp.resolve("home/git"))) {
             for (Path m : mirrors.filter(p -> p.toString().endsWith(".git")).toList()) {
                 Files.writeString(m.resolve("config"), Files.readString(m.resolve("config"))
-                        + "[gpg \"ssh\"]\n\tallowedSignersFile = " + planted + "\n[gpg]\n\tminTrustLevel = undefined\n");
+                        + "[gpg \"ssh\"]\n\tallowedSignersFile = " + planted.toString().replace('\\', '/') + "\n[gpg]\n\tminTrustLevel = undefined\n");
             }
         }
 

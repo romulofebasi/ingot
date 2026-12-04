@@ -279,7 +279,8 @@ class LockFastPathTest {
     private static void deleteTree(Path root) throws IOException {
         try (Stream<Path> walk = Files.walk(root)) {
             for (Path p : (Iterable<Path>) walk.sorted(Comparator.reverseOrder())::iterator) {
-                Files.delete(p);
+                // Git marks its objects read-only, which stops a plain delete on Windows.
+                HomeFiles.deleteIfExists(p);
             }
         }
     }

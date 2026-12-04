@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.source.Materialized;
@@ -26,6 +27,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** ING-30: a materialized tree is hashed once and recorded; warm commands trust the record. */
 class VerifyOnceTest {
+    private static final boolean POSIX = java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
+
     private static final String DECIMAL = "example.com/acme/decimal";
     private static final String MONEY = "example.com/acme/money";
     private static final String NESTED = "src/main/java/com/acme/Decimal.java";
@@ -116,6 +119,7 @@ class VerifyOnceTest {
 
     @Test
     void warmCommandsDoNotReadPackageFiles() throws Exception {
+        assumeTrue(POSIX, "the test makes files unreadable through POSIX modes, which Windows does not have");
         Path file = tree("decimal").resolve(NESTED);
         Path manifest = tree("decimal").resolve("ingot.toml");
         assertTrue(file.toFile().setReadable(false, false));
@@ -275,6 +279,7 @@ class VerifyOnceTest {
 
     @Test
     void cachedTreesStayReadOnly() throws Exception {
+        assumeTrue(POSIX, "Windows has no POSIX modes: tree files are not read-only there (docs/store.md#windows)");
         deleteTree(tree("money"));
         workspace().lock(true, true);
         for (String name : List.of("decimal", "money")) {

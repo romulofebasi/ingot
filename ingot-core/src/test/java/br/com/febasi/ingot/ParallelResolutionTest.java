@@ -177,12 +177,15 @@ class ParallelResolutionTest {
         assertTrue(sequential.startsWith("cannot list the tags of " + path("missing-a")), sequential);
 
         TracingGit slow = TracingGit.create(tmp.resolve("bin"), 60);
+        // Processes this JVM already had (a console host on Windows) are not the command's.
+        java.util.Set<Long> earlier = ProcessHandle.current().descendants().map(ProcessHandle::pid)
+                .collect(java.util.stream.Collectors.toSet());
         for (int i = 0; i < RUNS; i++) {
             delete(home);
             String parallel = assertThrows(IngotException.class, () -> run(app, home, slow.runner(), 16, false)).getMessage();
             assertEquals(sequential, parallel, "run " + i);
-            assertEquals(0, ProcessHandle.current().descendants().filter(ProcessHandle::isAlive).count(),
-                    "no git process outlives the failed command");
+            assertEquals(0, ProcessHandle.current().descendants().filter(ProcessHandle::isAlive).filter(h -> !earlier.contains(h.pid()))
+                    .count(), "no git process outlives the failed command");
         }
     }
 
