@@ -102,6 +102,15 @@ final class GitExecutable {
          * @throws IngotException when {@code INGOT_GIT} names a git Ingot does not trust
          */
         String get() {
+            return choice().executable();
+        }
+
+        /**
+         * The executable to start and why it was chosen.
+         *
+         * @throws IngotException when {@code INGOT_GIT} names a git Ingot does not trust
+         */
+        Choice choice() {
             List<String> k = key.get();
             Cached c = cached;
             if (c == null || !c.key().equals(k)) {
@@ -116,7 +125,7 @@ final class GitExecutable {
             if (c.error() != null) {
                 throw new IngotException(c.error());
             }
-            return c.choice().executable();
+            return c.choice();
         }
 
         /**

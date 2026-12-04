@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.doctor-1.schema.json",
+  "title": "ingot.doctor/1",
+  "description": "The report of `ingot doctor --json`: every check of the machine and the project, with its status, what was found and the fix (docs/install.md#check-the-setup). Fields are only added within /1; consumers ignore unknown fields.",
+  "type": "object",
+  "required": ["schema", "ingot", "online", "checks", "failed"],
+  "properties": {
+    "schema": { "const": "ingot.doctor/1" },
+    "ingot": { "type": "string", "minLength": 1, "description": "The version of Ingot that ran the checks." },
+    "online": { "type": "boolean", "description": "Whether --online asked each git host." },
+    "checks": {
+      "type": "array",
+      "description": "In the order the checks ran.",
+      "items": {
+        "type": "object",
+        "required": ["id", "status", "summary", "fix"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z-]*$",
+            "description": "What was checked: git, jdk, gradle, maven, home, link, space, long-paths, project, lock, trust, host or hosts. Several checks can share an id, one host check per host."
+          },
+          "status": { "enum": ["ok", "warn", "fail"] },
+          "summary": { "type": "string", "minLength": 1, "description": "What was found, in one line. Never a URL with credentials." },
+          "fix": { "type": ["string", "null"], "description": "What to do; null when nothing needs doing." }
+        }
+      }
+    },
+    "failed": { "type": "boolean", "description": "Whether any check has the status fail; the command then exits with 1." }
+  }
+}

@@ -30,6 +30,14 @@ public final class GitRunner {
         }
     }
 
+    /**
+     * The git a runner starts and why it was chosen, for {@code ingot doctor} (ING-68).
+     *
+     * @param executable an absolute path, or {@code git} for the git on {@code PATH}
+     * @param reason why it was chosen, for example {@code the git the shim runs} or {@code INGOT_GIT}
+     */
+    public record Executable(String executable, String reason) {}
+
     /** The executable to start, or {@code null} for the one {@link #choice} chooses. */
     private final String executable;
     private final GitExecutable.Cache choice;
@@ -51,6 +59,19 @@ public final class GitRunner {
         this.choice = Objects.requireNonNull(choice, "choice");
     }
 
+    /**
+     * The git this runner starts, chosen as a command would choose it.
+     *
+     * @throws IngotException when {@code INGOT_GIT} names a git Ingot does not trust
+     */
+    public Executable executable() {
+        if (executable != null) {
+            return new Executable(executable, "given to this runner");
+        }
+        GitExecutable.Choice c = choice.choice();
+        return new Executable(c.executable(), c.reason());
+    }
+
     /** Runs git in {@code dir} (or the current directory when {@code null}). */
     public Result run(Path dir, List<String> args) {
         return run(dir, args, null);
@@ -58,7 +79,7 @@ public final class GitRunner {
 
     /** Runs git with {@code stdin} written from a separate thread, so large inputs cannot deadlock. */
     public Result run(Path dir, List<String> args, byte[] stdin) {
-        return run(dir, args, stdin, null, null);
+        return run(dir, args, stdin, null, false, null);
     }
 
     /**
@@ -70,13 +91,24 @@ public final class GitRunner {
      * git has not finished within {@code timeout}: it was killed, with every process it started.
      */
     Optional<Result> runIsolated(List<String> args, Map<String, String> environment, Duration timeout) {
-        return Optional.ofNullable(run(null, args, null, Objects.requireNonNull(environment, "environment"),
+        return Optional.ofNullable(run(null, args, null, Objects.requireNonNull(environment, "environment"), true,
+                Objects.requireNonNull(timeout, "timeout")));
+    }
+
+    /**
+     * Runs git in {@code dir} with {@code environment} added to the inherited one, for a command
+     * that must not hang, such as {@code ingot doctor --online}. Empty when git has not finished
+     * within {@code timeout}: it was killed, with every process it started (ssh, remote helpers).
+     */
+    public Optional<Result> run(Path dir, List<String> args, Map<String, String> environment, Duration timeout) {
+        return Optional.ofNullable(run(dir, args, null, Objects.requireNonNull(environment, "environment"), false,
                 Objects.requireNonNull(timeout, "timeout")));
     }
 
     /** Runs git; with {@code timeout}, {@code null} when it did not finish in time and was killed. */
-    private Result run(Path dir, List<String> args, byte[] stdin, Map<String, String> isolated, Duration timeout) {
-        Process p = launch(dir, args, isolated);
+    private Result run(Path dir, List<String> args, byte[] stdin, Map<String, String> environment, boolean isolated,
+            Duration timeout) {
+        Process p = launch(dir, args, environment, isolated);
         Thread writer = Thread.ofVirtual().start(() -> {
             try (OutputStream in = p.getOutputStream()) {
                 if (stdin != null) {
@@ -126,28 +158,29 @@ public final class GitRunner {
      * many requests ({@link CatFile}). The caller closes it on every path.
      */
     Process start(Path dir, List<String> args) {
-        return launch(dir, args, null);
+        return launch(dir, args, null, false);
     }
 
-    private Process launch(Path dir, List<String> args, Map<String, String> isolated) {
+    private Process launch(Path dir, List<String> args, Map<String, String> environment, boolean isolated) {
         String git = executable != null ? executable : choice.get();
         try {
             try {
-                return start(git, dir, args, isolated);
+                return start(git, dir, args, environment, isolated);
             } catch (IOException e) {
                 // A chosen git may be gone since it was chosen (Xcode updated under a Gradle daemon).
                 String instead = executable == null ? choice.failed(git) : null;
                 if (instead == null) {
                     throw e;
                 }
-                return start(instead, dir, args, isolated);
+                return start(instead, dir, args, environment, isolated);
             }
         } catch (IOException e) {
             throw new IngotException("cannot run git (" + e.getMessage() + "). Ingot needs git 2.30 or newer on the PATH.", e);
         }
     }
 
-    private static Process start(String git, Path dir, List<String> args, Map<String, String> isolated) throws IOException {
+    private static Process start(String git, Path dir, List<String> args, Map<String, String> environment, boolean isolated)
+            throws IOException {
         List<String> command = new ArrayList<>();
         command.add(git);
         command.addAll(args);
@@ -155,9 +188,11 @@ public final class GitRunner {
         if (dir != null) {
             pb.directory(dir.toFile());
         }
-        if (isolated != null) {
+        if (isolated) {
             pb.environment().keySet().removeIf(k -> k.startsWith("GIT_") || k.equals("GNUPGHOME"));
-            pb.environment().putAll(isolated);
+        }
+        if (environment != null) {
+            pb.environment().putAll(environment);
         }
         pb.environment().put("GIT_TERMINAL_PROMPT", "0");
         pb.environment().put("LC_ALL", "C");
