@@ -39,6 +39,7 @@ class ReleaseCommandsTest {
         mono.manifest("[package]\nname = \"mono\"\n\n[workspace]\nrepository = \"example.com/acme/mono\"\nmembers = [\"lib\"]\n");
         mono.file("lib/ingot.toml", GitFixture.packageManifest("lib"));
         mono.file("lib/src/main/java/lib/A.java", "package lib;\npublic class A { public void a() {} }\n");
+        assertEquals(0, run(mono.directory(), "lock").code(), "a commit is built with the lock it holds");
         mono.commit("lib");
         mono.annotatedTag("lib/v1.0.0");
         mono.file("lib/src/main/java/lib/A.java", "package lib;\npublic class A { }\n");

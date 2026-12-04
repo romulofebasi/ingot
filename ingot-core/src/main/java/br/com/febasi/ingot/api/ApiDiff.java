@@ -82,6 +82,12 @@ public final class ApiDiff {
             out.add(new ApiChange(ApiRule.TYPE_MADE_SEALED, name, null, "now sealed, permits " + String.join(", ", b.permits())));
         } else if (a.sealed() && !b.sealed() && !b.isFinal()) {
             out.add(new ApiChange(ApiRule.TYPE_MODIFIER_RELAXED, name, null, "no longer sealed"));
+        } else if (a.sealed() && b.sealed()) {
+            for (String p : b.permits()) {
+                if (!a.permits().contains(p)) {
+                    out.add(new ApiChange(ApiRule.PERMITTED_SUBCLASS_ADDED, name, null, "now permits " + p));
+                }
+            }
         }
         Set<String> superBefore = from.supertypes(name);
         Set<String> superAfter = to.supertypes(name);
@@ -93,6 +99,9 @@ public final class ApiDiff {
         for (String s : superAfter) {
             if (!superBefore.contains(s)) {
                 out.add(new ApiChange(ApiRule.SUPERTYPE_ADDED, name, null, "now a " + s));
+                if (implementable(b) && to.type(s).isEmpty()) {
+                    externalAbstract(to, name, s, out);
+                }
             }
         }
         if (a.signature() != null && !Objects.equals(a.signature(), b.signature())) {
@@ -208,10 +217,16 @@ public final class ApiDiff {
                 out.add(new ApiChange(ApiRule.METHOD_GENERICS_CHANGED, name, m.display(),
                         m.signature() + " -> " + Objects.toString(n.signature(), "none")));
             }
+            if (throwsBreak(from, to, m, n)) {
+                out.add(new ApiChange(ApiRule.THROWS_CHANGED, name, m.display(),
+                        "throws " + throwsText(m) + " -> throws " + throwsText(n)));
+            }
         }
         for (Map.Entry<String, Method> e : after.entrySet()) {
             Method n = e.getValue();
-            if (before.containsKey(e.getKey()) || !here(to, name, n.owner())) {
+            // A new abstract method breaks implementations of this type whoever declares it: a
+            // supertype added to an interface callers implement brings its methods along.
+            if (before.containsKey(e.getKey()) || (!here(to, name, n.owner()) && !(n.isAbstract() && implementable(b)))) {
                 continue;
             }
             Method declared = declared(a, e.getKey());
@@ -228,8 +243,58 @@ public final class ApiDiff {
         }
     }
 
+    /**
+     * The abstract methods an implementable type gains from {@code supertype}, a type of another
+     * jar: from the JDK by reflection, or one entry for the whole supertype when the JDK does not
+     * have it, since its methods are unknown.
+     */
+    private static void externalAbstract(ApiSurface to, String name, String supertype, List<ApiChange> out) {
+        java.util.Optional<Set<String>> methods = to.externalAbstractMethods(supertype);
+        if (methods.isEmpty()) {
+            out.add(new ApiChange(ApiRule.ABSTRACT_METHOD_ADDED, name, null, "now a " + supertype
+                    + ", a type of another jar whose abstract methods are unknown here; implementations may have to implement them"));
+            return;
+        }
+        Map<String, Method> implemented = to.methods(name);
+        for (String key : methods.get()) {
+            Method known = implemented.get(key);
+            if (known == null || known.isAbstract()) {
+                String method = key.substring(0, key.indexOf('('));
+                String descriptor = key.substring(key.indexOf('('));
+                out.add(new ApiChange(ApiRule.ABSTRACT_METHOD_ADDED, name,
+                        method + "(" + String.join(", ", ApiSurface.parameters(descriptor)) + ")", "from " + supertype));
+            }
+        }
+    }
+
+    /**
+     * Whether callers must change for the {@code throws} clause of {@code n}, the new version of
+     * {@code m}: a checked exception that no old one covers is added, or a checked exception that
+     * a caller's {@code catch} may name is gone with no new one related to it.
+     */
+    private static boolean throwsBreak(ApiSurface from, ApiSurface to, Method m, Method n) {
+        for (String e : n.exceptions()) {
+            if (!m.exceptions().contains(e) && to.checked(e) && m.exceptions().stream().noneMatch(old -> to.extendsClass(e, old))) {
+                return true;
+            }
+        }
+        for (String e : m.exceptions()) {
+            if (n.exceptions().contains(e) || !from.checked(e) || e.equals("java.lang.Exception") || e.equals("java.lang.Throwable")) {
+                continue;
+            }
+            if (n.exceptions().stream().noneMatch(x -> to.extendsClass(x, e) || to.extendsClass(e, x))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static Method declared(Type t, String key) {
         return t.methods().stream().filter(x -> (x.name() + x.descriptor()).equals(key)).findFirst().orElse(null);
+    }
+
+    private static String throwsText(Method m) {
+        return m.exceptions().isEmpty() ? "nothing" : String.join(", ", m.exceptions());
     }
 
     private static boolean constructor(Method m) {

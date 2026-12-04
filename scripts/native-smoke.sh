@@ -194,6 +194,7 @@ mkdir -p "$d/src/main/java/smoke"
 printf '[package]\nname = "released"\n\n[dependencies]\n' > "$d/ingot.toml"
 printf 'build/\n' > "$d/.gitignore"
 printf 'package smoke;\npublic class Api { public void kept() {} public void dropped() {} }\n' > "$d/src/main/java/smoke/Api.java"
+"$bin" -C "$d" lock >/dev/null
 (cd "$d" && g init -q -b main && g config user.name smoke && g config user.email smoke@example.com \
     && g add -A && g commit -qm v1 && g tag -a v1.0.0 -m v1.0.0)
 printf 'package smoke;\npublic class Api { public void kept() {} }\n' > "$d/src/main/java/smoke/Api.java"

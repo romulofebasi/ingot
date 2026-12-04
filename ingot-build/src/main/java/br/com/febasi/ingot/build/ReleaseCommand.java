@@ -86,6 +86,9 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         } catch (IngotException e) {
             err.println("error: " + e.getMessage());
             return 1;
+        } catch (RuntimeException e) {
+            err.println("error: " + e.getMessage() + " (" + e.getClass().getSimpleName() + ")");
+            return 1;
         }
     }
 
@@ -101,6 +104,9 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         ApiBuilds.Side from;
         ApiBuilds.Side to;
         if (target.isPresent()) {
+            if (!java.nio.file.Files.exists(dir.resolve(args.get(0))) || !java.nio.file.Files.exists(dir.resolve(args.get(1)))) {
+                requirePackage(member);
+            }
             ApiBuilds builds = builds(target.get(), options.contains("--offline"));
             from = builds.side(args.get(0), dir);
             to = builds.side(args.get(1), dir);
@@ -172,6 +178,9 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         if (override != null && override.isBlank()) {
             throw new Usage("--override needs a reason, which the tag message records");
         }
+        if (override != null && override.chars().anyMatch(Character::isISOControl)) {
+            throw new Usage("--override takes one line of text without control characters: the tag message records it as written");
+        }
         if (override != null && asked == null) {
             throw new Usage("--override needs an explicit level: ingot release <level> --override \"<reason>\"");
         }
@@ -181,6 +190,7 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         }
         ApiBuilds.Target target = ApiBuilds.target(git, dir, member(member))
                 .orElseThrow(() -> new IngotException("ingot release tags a commit, and " + dir + " is not in a git repository"));
+        requirePackage(member);
         clean(target);
         ApiBuilds builds = builds(target, options.contains("--offline"));
         String head = builds.commit("HEAD").orElseThrow(() -> new IngotException("the repository has no commit to release"));
@@ -283,6 +293,19 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
 
     private ApiBuilds builds(ApiBuilds.Target target, boolean offline) {
         return new ApiBuilds(git, target, workspaces, home, env, err, err, offline);
+    }
+
+    /** Refuses a workspace root that builds nothing itself when no member is named: there is no package to release. */
+    private void requirePackage(String member) {
+        if (member != null || !java.nio.file.Files.isRegularFile(dir.resolve(br.com.febasi.ingot.manifest.ManifestParser.FILE_NAME))
+                || java.nio.file.Files.isDirectory(dir.resolve("src"))) {
+            return;
+        }
+        List<Workspace.Member> members = workspaces.apply(dir).members();
+        if (!members.isEmpty()) {
+            throw new Usage(dir + " is a workspace root without sources: name the package with --member ("
+                    + String.join(", ", members.stream().map(Workspace.Member::subdir).toList()) + ")");
+        }
     }
 
     /** The member's subdirectory, from its name or subdirectory, or {@code null} for the package in {@code dir}. */

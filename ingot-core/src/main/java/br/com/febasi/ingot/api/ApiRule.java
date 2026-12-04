@@ -28,6 +28,7 @@ public enum ApiRule {
     MEMBER_STATIC_CHANGED(Bump.MAJOR, "binary", "13.4.10, 13.4.19", "A field or method changes between static and instance"),
     ABSTRACT_METHOD_ADDED(Bump.MAJOR, "source", "13.4.16, 13.5.3", "A type that callers may implement or extend gains an abstract method (an annotation interface: an element without a default); implementations no longer compile, and fail with AbstractMethodError when it is called"),
     ENUM_CONSTANT_REMOVED(Bump.MAJOR, "binary", "13.4.26", "An enum constant is removed"),
+    THROWS_CHANGED(Bump.MAJOR, "source", "11.2, 13.4.21", "A method or constructor declares a checked exception callers must now handle, or drops one a caller's catch may name; it still links, but callers no longer compile"),
     RECORD_COMPONENTS_CHANGED(Bump.MAJOR, "source", "13.4.27", "The components of a record change; record patterns that deconstruct it no longer compile"),
 
     // Minor: additions.
@@ -39,6 +40,7 @@ public enum ApiRule {
     METHOD_ADDED(Bump.MINOR, "none", "13.4.12", "An accessible concrete or static method or a constructor is added"),
     DEFAULT_METHOD_ADDED(Bump.MINOR, "none", "13.5.6", "An interface gains a default method, or an annotation interface an element with a default"),
     ENUM_CONSTANT_ADDED(Bump.MINOR, "none", "13.4.26", "An enum constant is added"),
+    PERMITTED_SUBCLASS_ADDED(Bump.MINOR, "none", "13.4.2, 13.5.2", "A sealed type permits another subtype; a switch over it without a default is no longer exhaustive (docs/release.md#limits)"),
     VARARGS_ADDED(Bump.MINOR, "none", "8.4.1", "A fixed arity method becomes variable arity"),
     MEMBER_VISIBILITY_WIDENED(Bump.MINOR, "none", "13.4.7", "A field, method or constructor becomes more accessible"),
     MEMBER_MODIFIER_RELAXED(Bump.MINOR, "none", "13.4.9, 13.4.16, 13.4.17", "A field or method stops being final, or a method stops being abstract");

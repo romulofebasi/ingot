@@ -49,6 +49,7 @@ class ApiDiffTest {
                     public final void fixed() {}
                     public void rotate() {}
                     public int area() { return 1; }
+                    public void load() throws java.io.IOException {}
                 }
                 """);
         BASE.put("lib/Base.java", """
@@ -84,6 +85,16 @@ class ApiDiffTest {
                 """);
         BASE.put("lib/Hidden.java", "package lib;\nclass Hidden { public void secret() {} }\n");
         BASE.put("lib/Sealed.java", "package lib;\npublic final class Sealed { protected void inner() {} }\n");
+        BASE.put("lib/Choice.java", """
+                package lib;
+                public sealed interface Choice permits Choice.Yes, Choice.No {
+                    record Yes() implements Choice {}
+                    record No() implements Choice {}
+                }
+                """);
+        BASE.put("lib/Other.java", "package lib;\npublic interface Other { void other(); }\n");
+        BASE.put("lib/Failure.java", "package lib;\npublic class Failure extends Exception {}\n");
+        BASE.put("lib/Oops.java", "package lib;\npublic class Oops extends RuntimeException {}\n");
     }
 
     /** One rule's case: an edit of the base, and the subject the entry must name. */
@@ -137,7 +148,11 @@ class ApiDiffTest {
             edit(ApiRule.ENUM_CONSTANT_ADDED, "lib.Color#BLUE", "lib/Color.java", "RED, GREEN", "RED, GREEN, BLUE"),
             edit(ApiRule.VARARGS_ADDED, "lib.Shape#scale(int[])", "lib/Shape.java", "int[] factors", "int... factors"),
             edit(ApiRule.MEMBER_VISIBILITY_WIDENED, "lib.Shape#hook()", "lib/Shape.java", "protected void hook", "public void hook"),
-            edit(ApiRule.MEMBER_MODIFIER_RELAXED, "lib.Shape#fixed()", "lib/Shape.java", "public final void fixed", "public void fixed"));
+            edit(ApiRule.MEMBER_MODIFIER_RELAXED, "lib.Shape#fixed()", "lib/Shape.java", "public final void fixed", "public void fixed"),
+            edit(ApiRule.THROWS_CHANGED, "lib.Shape#load()", "lib/Shape.java", "throws java.io.IOException",
+                    "throws java.io.IOException, java.util.concurrent.TimeoutException"),
+            edit(ApiRule.PERMITTED_SUBCLASS_ADDED, "lib.Choice", "lib/Choice.java", "permits Choice.Yes, Choice.No {",
+                    "permits Choice.Yes, Choice.No, Choice.Maybe {\n    record Maybe() implements Choice {}"));
 
     private static ApiSurface base;
 
@@ -236,6 +251,52 @@ class ApiDiffTest {
                 "minor  enum-constant-added         lib.Color#BLUE",
                 "major  method-removed              lib.Shape#area(): returned int",
                 "minor  method-added                lib.Shape#area(): returns long"), lines);
+    }
+
+    private static List<String> subjects(ApiDiff d, ApiRule rule) {
+        return d.changes().stream().filter(c -> c.rule() == rule).map(ApiChange::subject).toList();
+    }
+
+    @Test
+    void aNewSupertypeOfAnImplementableTypeAddsItsAbstractMethods() {
+        Map<String, String> api = new LinkedHashMap<>(BASE);
+        api.put("lib/Plugin.java", BASE.get("lib/Plugin.java").replace("public interface Plugin {", "public interface Plugin extends Other {"));
+        ApiDiff d = diff("plugin-extends-other", api);
+        assertEquals(List.of("lib.Plugin#other()"), subjects(d, ApiRule.ABSTRACT_METHOD_ADDED), d.changes().toString());
+        assertEquals(Bump.MAJOR, d.required());
+
+        Map<String, String> external = new LinkedHashMap<>(BASE);
+        external.put("lib/Plugin.java", BASE.get("lib/Plugin.java").replace("public interface Plugin {", "public interface Plugin extends Comparable<Plugin> {"));
+        ApiDiff e = diff("plugin-comparable", external);
+        assertEquals(List.of("lib.Plugin#compareTo(java.lang.Object)"), subjects(e, ApiRule.ABSTRACT_METHOD_ADDED), e.changes().toString());
+        assertEquals(Bump.MAJOR, e.required());
+
+        // A supertype without abstract methods, and one added to a type nobody outside can extend, stay minor.
+        Map<String, String> marker = new LinkedHashMap<>(BASE);
+        marker.put("lib/Plugin.java", BASE.get("lib/Plugin.java").replace("public interface Plugin {", "public interface Plugin extends java.io.Serializable {"));
+        marker.put("lib/Sealed.java", "package lib;\npublic final class Sealed implements Comparable<Sealed> { protected void inner() {}"
+                + " public int compareTo(Sealed o) { return 0; } }\n");
+        ApiDiff m = diff("plugin-serializable", marker);
+        assertEquals(Bump.MINOR, m.required(), m.changes().toString());
+    }
+
+    @Test
+    void onlyCheckedExceptionsCallersMustHandleCount() {
+        Map<String, String> unchecked = new LinkedHashMap<>(BASE);
+        unchecked.put("lib/Shape.java", BASE.get("lib/Shape.java").replace("throws java.io.IOException", "throws java.io.IOException, IllegalStateException, lib.Oops"));
+        assertEquals(List.of(), diff("throws-unchecked", unchecked).changes());
+
+        Map<String, String> narrower = new LinkedHashMap<>(BASE);
+        narrower.put("lib/Shape.java", BASE.get("lib/Shape.java").replace("throws java.io.IOException", "throws java.io.FileNotFoundException"));
+        assertEquals(List.of(), diff("throws-narrower", narrower).changes(), "a catch of IOException still compiles");
+
+        Map<String, String> removed = new LinkedHashMap<>(BASE);
+        removed.put("lib/Shape.java", BASE.get("lib/Shape.java").replace("throws java.io.IOException", ""));
+        assertEquals(List.of("lib.Shape#load()"), subjects(diff("throws-removed", removed), ApiRule.THROWS_CHANGED), "a catch of it no longer compiles");
+
+        Map<String, String> own = new LinkedHashMap<>(BASE);
+        own.put("lib/Shape.java", BASE.get("lib/Shape.java").replace("throws java.io.IOException", "throws java.io.IOException, lib.Failure"));
+        assertEquals(List.of("lib.Shape#load()"), subjects(diff("throws-own", own), ApiRule.THROWS_CHANGED), "an exception of the jar that extends Exception is checked");
     }
 
     @Test

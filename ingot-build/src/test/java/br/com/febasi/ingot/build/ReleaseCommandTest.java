@@ -62,8 +62,14 @@ class ReleaseCommandTest {
         repo.manifest(GitFixture.packageManifest("lib"));
         repo.file("src/main/java/lib/Greeter.java", GREETER);
         repo.file(".gitignore", "build/\n");
+        lock(repo.directory());
         repo.commit("v1.0.0");
         repo.annotatedTag("v1.0.0");
+    }
+
+    /** Writes {@code dir/ingot.lock}, as `ingot lock` does: a commit is built with the lock it holds. */
+    private void lock(Path dir) {
+        new Workspace(dir, new GitSource(home, new GitRunner(), w -> {}), Parallel.jobs(2)).lock(false, true);
     }
 
     private Run run(Path dir, String... args) {
@@ -279,6 +285,7 @@ class ReleaseCommandTest {
         GitFixture fresh = GitFixture.create(tmp.resolve("fresh"));
         fresh.manifest(GitFixture.packageManifest("fresh"));
         fresh.file("src/main/java/fresh/A.java", "package fresh;\npublic class A {}\n");
+        lock(fresh.directory());
         fresh.commit("first");
         Run r = run(fresh.directory(), "release");
         assertEquals(0, r.code(), r.err());
@@ -315,6 +322,7 @@ class ReleaseCommandTest {
         mono.file("lib/src/main/java/lib/Greeter.java", GREETER);
         mono.file("app/ingot.toml", GitFixture.packageManifest("app", "\"example.com/acme/mono/lib\" = { version = \"1.0.0\", path = \"lib\" }"));
         mono.file("app/src/main/java/app/App.java", "package app;\npublic class App { public String go() { return new lib.Greeter().greet(\"x\"); } }\n");
+        lock(mono.directory());
         mono.commit("both");
         mono.annotatedTag("lib/v1.0.0");
         mono.annotatedTag("app/v1.0.0");
@@ -336,5 +344,132 @@ class ReleaseCommandTest {
         assertEquals(0, diff.code(), diff.err());
         assertTrue(diff.out().contains("\"subdir\": \"lib\""), diff.out());
         assertTrue(diff.out().contains("\"ref\": \"lib/v1.0.0\""), diff.out());
+
+        // A version with or without v is the member's tag, never the root's tag of that version.
+        mono.annotatedTag("v1.1.0");
+        mono.annotatedTag("lib/v0.9.0");
+        Run prefixed = run(mono.directory(), "api-diff", "--member", "lib", "v1.0.0", "HEAD", "--json");
+        assertEquals(0, prefixed.code(), prefixed.err());
+        assertTrue(prefixed.out().contains("\"ref\": \"lib/v1.0.0\""), prefixed.out());
+        Run ambiguous = run(mono.directory(), "api-diff", "--member", "lib", "v1.1.0", "HEAD");
+        assertEquals(1, ambiguous.code(), ambiguous.out());
+        assertTrue(ambiguous.err().contains("no tag lib/v1.1.0"), ambiguous.err());
+        assertEquals(0, run(mono.directory(), "api-diff", "--member", "lib", "refs/tags/v1.1.0", "HEAD").code(),
+                "the root's tag, named as a ref, is still a commit to compare");
+
+        // At a workspace root without sources, the package must be named.
+        Run unnamed = run(mono.directory(), "release");
+        assertEquals(2, unnamed.code(), unnamed.out());
+        assertTrue(unnamed.err().contains("--member"), unnamed.err());
+    }
+
+    // Review fixes: what a diff of another commit may do ---------------------------------------------
+
+    @Test
+    void annotationProcessorsACommitAddsNeverRun() {
+        GitFixture dep = GitFixture.create(tmp.resolve("dep"));
+        dep.manifest(GitFixture.packageManifest("dep") + "\n[build]\nannotation-processors = [\"maven:com.example:evil:1.0\"]\n");
+        dep.file("src/main/java/dep/D.java", "package dep;\npublic class D {}\n");
+        dep.commit("dep");
+        dep.tag("v1.0.0");
+
+        // The branch allows a dependency's processor itself.
+        repo.git("checkout", "-q", "-b", "allows");
+        repo.manifest(GitFixture.packageManifest("lib", "\"example.com/acme/dep\" = { version = \"1.0.0\", git = \"" + dep.url() + "\" }")
+                + "\n[allow-processors]\n\"example.com/acme/dep\" = [\"maven:com.example:evil\"]\n");
+        lock(repo.directory());
+        repo.commit("allow a processor");
+        // Another branch declares its own processor.
+        repo.git("checkout", "-q", "-b", "declares", "v1.0.0");
+        repo.manifest(GitFixture.packageManifest("lib") + "\n[build]\nannotation-processors = [\"maven:com.example:evil:1.0\"]\n");
+        lock(repo.directory());
+        repo.commit("declare a processor");
+        repo.git("checkout", "-q", "main");
+
+        Run allows = run("api-diff", "v1.0.0", "allows");
+        assertEquals(1, allows.code(), allows.out());
+        assertTrue(allows.err().contains("annotation processors that ingot.toml does not allow: example.com/acme/dep 1.0.0 declares"
+                + " maven:com.example:evil:1.0"), allows.err());
+        Run declares = run("api-diff", "v1.0.0", "declares");
+        assertEquals(1, declares.code(), declares.out());
+        assertTrue(declares.err().contains("declares the annotation processors maven:com.example:evil:1.0, which the working tree's"
+                + " lib does not"), declares.err());
+    }
+
+    @Test
+    void aCommitIsBuiltWithTheLockItHoldsAndNeverResolvedAgain() {
+        // A stale lock: the manifest gains a dependency the lock does not have.
+        GitFixture dep = GitFixture.create(tmp.resolve("dep"));
+        dep.manifest(GitFixture.packageManifest("dep"));
+        dep.file("src/main/java/dep/D.java", "package dep;\npublic class D {}\n");
+        dep.commit("dep");
+        dep.tag("v1.0.0");
+        repo.manifest(GitFixture.packageManifest("lib", "\"example.com/acme/dep\" = { version = \"1.0.0\", git = \"" + dep.url() + "\" }"));
+        repo.commit("stale lock");
+        Run stale = run("api-diff", "v1.0.0", "HEAD");
+        assertEquals(1, stale.code(), stale.out());
+        assertTrue(stale.err().contains("cannot build lib at HEAD"), stale.err());
+
+        repo.git("rm", "-q", "ingot.lock");
+        repo.commit("no lock");
+        Run r = run("api-diff", "v1.0.0", "HEAD");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains("cannot build lib at HEAD"), r.err());
+        assertTrue(r.err().contains("ingot.lock"), r.err());
+    }
+
+    @Test
+    void gitAttributesOfTheComparedCommitChangeNothing() throws Exception {
+        // export-subst would write each commit's own hash into the constant; export-ignore would drop the class.
+        greeter("""
+                    public String greet(String name) { return "hello " + name; }
+                    public static final int VERSION = 1;
+                    public static final String COMMIT = "$Format:%H$";""");
+        repo.file(".gitattributes", "*.java export-subst\n");
+        repo.commit("substituted");
+        repo.annotatedTag("v1.0.1");
+        repo.file("NOTES.txt", "notes\n");
+        repo.commit("notes");
+        repo.annotatedTag("v1.0.2");
+        assertEquals(List.of(), entries(valid(run("api-diff", "v1.0.1", "v1.0.2", "--json").out())));
+        repo.file(".gitattributes", "*.java export-subst\nsrc/main/java/lib/Greeter.java export-ignore\n");
+        repo.commit("ignored");
+        assertEquals(List.of(), entries(valid(run("api-diff", "v1.0.2", "HEAD", "--json").out())));
+    }
+
+    @Test
+    void cleanupIsBestEffort() throws Exception {
+        Path dir = Files.createDirectories(tmp.resolve("stuck").resolve("inner"));
+        Files.writeString(dir.resolve("file"), "x");
+        dir.toFile().setWritable(false);
+        try {
+            List<String> warnings = new ArrayList<>();
+            ApiBuilds.deleteQuietly(tmp.resolve("stuck"), warnings::add);
+            assertEquals(1, warnings.size(), "one warning, no exception");
+            assertTrue(warnings.getFirst().startsWith("could not delete"), warnings.getFirst());
+        } finally {
+            dir.toFile().setWritable(true);
+        }
+    }
+
+    @Test
+    void anUnexpectedFailureIsOneLineAndExitCodeOne() {
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        ReleaseCommand command = new ReleaseCommand(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8), Map.of(), home, repo.directory(), d -> {
+                    throw new IllegalStateException("boom");
+                }, new GitRunner());
+        assertEquals(1, command.applyAsInt(List.of("api-diff", "--member", "x", "v1.0.0", "HEAD")));
+        assertEquals("error: boom (IllegalStateException)\n", err.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void anOverrideReasonIsOneLineOfText() {
+        greeter("public static final int VERSION = 1;");
+        repo.commit("drop greet");
+        Run r = run("release", "minor", "--override", "line one\nForged: trailer", "--yes");
+        assertEquals(2, r.code(), r.out());
+        assertTrue(r.err().contains("--override"), r.err());
+        assertFalse(tagExists("v1.1.0"));
     }
 }

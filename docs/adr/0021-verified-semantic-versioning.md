@@ -24,18 +24,23 @@ Minimal version selection (ADR-0003) assumes that a minor or patch release is co
 
 The implementation ([docs/release.md](../release.md)) settles what the decision left open:
 
-6. Both sides are built, never taken from a build directory: each commit is exported with
-   `git archive` and built by the standalone build (ING-16) with its one recipe, git packages
-   from the output cache (ING-32) and Maven artifacts from `ingot-maven-resolver`. `ingot release`
+6. Both sides are built, never taken from a build directory: the files of each commit's
+   package or workspace are written as the commit holds them (`git ls-tree` and
+   `git cat-file --batch` through `GitRunner`, no `.gitattributes` applied, unlike `git archive`)
+   and built by the standalone build (ING-16) with its one recipe, git packages from the output
+   cache (ING-32) and Maven artifacts from `ingot-maven-resolver`. Another commit is built with the
+   lock it holds (`--locked`, never resolved again), and runs only the annotation processors the
+   working tree allows or declares (ADR-0020), never those its own manifest adds. `ingot release`
    compares the last release tag with `HEAD`, not with the working tree: it refuses a tree with
    uncommitted or untracked changes, so `HEAD` is the working tree and exactly what the tag
    names. A project that only builds with Gradle or Maven compares jars it built itself with
    `ingot api-diff <old.jar> <new.jar>`.
-7. The classification is a table of 32 rules ([rules](../release.md#rules)), each citing the
-   Java Language Specification, chapter 13. Removals and incompatible changes are major,
-   additions are minor. Changes that break only recompilation (generic signatures, a new abstract
-   method, removed varargs, record components) are major too: consumers recompile. Annotations,
-   `throws` clauses and method bodies are not part of the API model.
+7. The classification is a table of 34 rules ([rules](../release.md#rules)), each citing the
+   Java Language Specification, chapter 13 (and 11.2, 8.4.1). Removals and incompatible changes
+   are major, additions are minor. Changes that break only recompilation (generic signatures, a
+   new abstract method, removed varargs, record components, checked exceptions in `throws`) are
+   major too: consumers recompile. A new permitted subtype of a sealed type is minor, like a new
+   enum constant. Annotations and method bodies are not part of the API model.
 8. The last release is the highest `<prefix>vX.Y.Z` tag reachable from `HEAD`, pre-releases
    ignored, with the prefix of ADR-0016 for packages in subdirectories and workspace members.
    Without one, the first release is `0.1.0` (or the level given, from `0.0.0`) and nothing is

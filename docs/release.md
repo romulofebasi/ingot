@@ -49,10 +49,10 @@ Build progress goes to standard error, so standard output is only the diff (or J
 | Option | Meaning |
 | :-- | :-- |
 | `major`, `minor`, `patch` | The level to release. Higher than required is fine; lower is refused |
-| `--override "<reason>"` | Release a lower level than required anyway; the reason is recorded in the tag message. Needs an explicit level, and is refused when the level is already enough |
+| `--override "<reason>"` | Release a lower level than required anyway; the reason, one line of text without control characters, is recorded in the tag message. Needs an explicit level, and is refused when the level is already enough |
 | `--yes`, `--tag` | Create the tag. Without it, the command is a dry run |
 | `--sign` | Create the tag with `git tag -s`, signed with the key your git configuration names (OpenPGP, SSH or gitsign). Verifying signatures and a trust policy are [ADR-0022](adr/0022-signed-tags-and-trust-policy.md), ING-50 |
-| `--member <name>` | The workspace member to release; run in a member's directory, the member is chosen for you |
+| `--member <name>` | The workspace member to release; run in a member's directory, the member is chosen for you. Required at a workspace root without sources of its own |
 | `--offline` | Never contact a Maven repository while building |
 
 The first release of a package, with no earlier tag, compares nothing: it is `v0.1.0`, or the
@@ -82,7 +82,7 @@ Consumers read it with `git tag -l --format='%(contents)' v1.5.0`; it lists at m
 Each side is one of:
 
 - a git ref: a tag (`v1.4.2`, `lib/v1.4.2`), a branch, a commit, `HEAD`;
-- a version of the package: `1.4.2` is the tag `v1.4.2`, or `lib/v1.4.2` for the package in `lib`;
+- a version of the package: `1.4.2` (or `v1.4.2`) is the tag `v1.4.2`, or `lib/v1.4.2` for the package in `lib`. For a package in a subdirectory a version is only ever its own tag: when `lib/v1.4.2` does not exist the command fails rather than compare the root's `v1.4.2`; name another package's tag as a ref (`refs/tags/v1.4.2`) to compare that commit;
 - a jar or a directory of classes built elsewhere, for example by Gradle or Maven. Outside a git
   repository both sides must be classes.
 
@@ -96,22 +96,39 @@ what it breaks, type, member and detail. `--member` and `--offline` mean what th
 ## How a version is built
 
 A diff never reads a `build/` directory that may be stale or built with other flags. For each
-commit, the tree is exported with `git archive` into a temporary directory and built there by the
-[standalone build](standalone.md) with its one recipe (`--release <java> -g -encoding UTF-8
--proc:none`): git packages come from the output cache, Maven artifacts from
-`ingot-maven-resolver` and the lock at that commit. The package's jar is then read, and the
-directory is deleted. Both sides are built the same way on the same JDK, so a difference in the
-classes is a difference in the sources. A commit is built once per command.
+commit, the files of the package's directory (or of its workspace) are written into a temporary
+directory exactly as the commit holds them: listed with `git ls-tree` and streamed from one
+`git cat-file --batch`, below the directory and never through a link (as `ingot fetch` writes
+trees). Unlike `git archive`, none of the commit's `.gitattributes` apply, so `export-ignore`
+cannot drop a source or the lock and `export-subst` cannot change a constant between two commits.
+The copy is then built by the [standalone build](standalone.md) with its one recipe
+(`--release <java> -g -encoding UTF-8 -proc:none`): git packages come from the output cache,
+Maven artifacts from `ingot-maven-resolver`. The package's jar is read and the directory is
+deleted; a failure to delete is a warning, never the outcome. Both sides are built the same way
+on the same JDK, so a difference in the classes is a difference in the sources. A commit is built
+once per command.
+
+Another commit is input, not your code, so its build is held to the working tree:
+
+- **The lock it holds, never resolved again.** The commit must have an `ingot.lock` that answers
+  for its manifest, as `--locked` requires; a missing or stale lock fails with the reason
+  instead of a resolution that could pick other versions.
+- **Annotation processors the working tree accepts.** Processors run code at build time
+  ([ADR-0020](adr/0020-annotation-processors.md)). The git packages of the commit run only the
+  processors the working tree's root manifest allows in `[allow-processors]`, never what the
+  commit's manifest allows, and the commit's own packages only the processors the same packages
+  of the working tree declare. A branch cannot make `api-diff` run code by allowing or declaring
+  a processor.
 
 So `release` and `api-diff` on refs need a package that builds in standalone mode. A package that
 builds only with Gradle or Maven (generated sources, other compiler flags, other languages)
 compares jars it built itself: `ingot api-diff build/old.jar build/libs/new.jar`, then
 `git tag`. Workspace members are built with the whole workspace, as `ingot build` builds them.
 
-On an Apple M3 Pro, comparing two commits of a package of 82 source files and 16,000 lines
-(`ingot-core` itself, built as a standalone package) takes 2.1 s with the JVM launcher: 1.2 s
+On an Apple M3 Pro, comparing two commits of a package of 84 source files and 17,000 lines
+(`ingot-core` itself, built as a standalone package) takes 2.0 s with the JVM launcher: 1.2 s
 and 0.6 s to compile the two sides (the first compile warms the JIT), and about 0.2 s to export,
-read and compare 144 API types.
+read and compare 146 API types.
 
 ## The API model
 
@@ -132,11 +149,20 @@ depending on the JDK only ([ADR-0005](adr/0005-jdk-only-core-and-system-git.md))
   methods their descriptor (name, parameter and return types), generic signature, `static`,
   `final`, `abstract` and varargs; enum constants are recorded as such. An element of an
   annotation interface counts as abstract when it has no default.
-- **Left out.** Synthetic and bridge members, method bodies, `throws` clauses, annotations
-  (they are metadata, not linkage), `transient`, `synchronized`, `native` and `strictfp`.
+- **Exceptions.** The `throws` clause of each method and constructor. Whether an exception is
+  checked is decided through its superclasses, in the jar and then in the JDK that runs Ingot; an
+  exception of another jar whose ancestry is unknown counts as checked.
+- **Left out.** Synthetic and bridge members, method bodies, annotations (they are metadata, not
+  linkage), `transient`, `synchronized`, `native` and `strictfp`.
 
 A member change is reported on the type that declares the member, and on a subtype only when it
-inherits the member from a supertype that is not API, so one change is one entry.
+inherits the member from a supertype that is not API, so one change is one entry. New abstract
+methods are the exception: a type that callers may implement or extend reports every abstract
+method it gains, whoever declares it, because a supertype added to it brings its methods to every
+implementation. A supertype from another jar added to such a type is inspected through the JDK
+that runs Ingot (`Comparable` brings `compareTo`, `Serializable` nothing); one that the JDK does
+not have is one `abstract-method-added` entry for the whole supertype, since its methods are
+unknown.
 
 ## Rules
 
@@ -168,6 +194,7 @@ Language Specification, chapter 13 (Binary Compatibility), and 8.4.1 for varargs
 | `member-static-changed` | major | binary | 13.4.10, 13.4.19 | A field or method changes between static and instance |
 | `abstract-method-added` | major | source | 13.4.16, 13.5.3 | A type that callers may implement or extend gains an abstract method (an annotation interface: an element without a default); implementations no longer compile, and fail with AbstractMethodError when it is called |
 | `enum-constant-removed` | major | binary | 13.4.26 | An enum constant is removed |
+| `throws-changed` | major | source | 11.2, 13.4.21 | A method or constructor declares a checked exception callers must now handle, or drops one a caller's catch may name; it still links, but callers no longer compile |
 | `record-components-changed` | major | source | 13.4.27 | The components of a record change; record patterns that deconstruct it no longer compile |
 | `type-added` | minor | none | 13.3, 13.4.3 | An API type is added, or becomes accessible |
 | `type-visibility-widened` | minor | none | 13.4.3 | A protected nested type becomes public |
@@ -177,6 +204,7 @@ Language Specification, chapter 13 (Binary Compatibility), and 8.4.1 for varargs
 | `method-added` | minor | none | 13.4.12 | An accessible concrete or static method or a constructor is added |
 | `default-method-added` | minor | none | 13.5.6 | An interface gains a default method, or an annotation interface an element with a default |
 | `enum-constant-added` | minor | none | 13.4.26 | An enum constant is added |
+| `permitted-subclass-added` | minor | none | 13.4.2, 13.5.2 | A sealed type permits another subtype; a switch over it without a default is no longer exhaustive (docs/release.md#limits) |
 | `varargs-added` | minor | none | 8.4.1 | A fixed arity method becomes variable arity |
 | `member-visibility-widened` | minor | none | 13.4.7 | A field, method or constructor becomes more accessible |
 | `member-modifier-relaxed` | minor | none | 13.4.9, 13.4.16, 13.4.17 | A field or method stops being final, or a method stops being abstract |
@@ -189,22 +217,26 @@ at link time it is another method. Adding generics where there were none (a raw 
 
 What the comparison cannot see, so a clean diff is not a guarantee:
 
-- **Behavior.** A method that keeps its signature but throws, returns or mutates differently.
+- **Behavior.** A method that keeps its signature but throws unchecked exceptions, returns or
+  mutates differently.
 - **Reflection, serialization, resources.** Names looked up by string, `serialVersionUID` and
   serialized forms, service files and other resources.
-- **`throws` clauses.** Adding a checked exception breaks callers' compilation, and removing one
-  breaks a `catch` of it; telling checked from unchecked exceptions needs the hierarchy of other
-  jars, so neither is reported.
-- **Exhaustiveness.** A new enum constant or a new permitted subtype is minor, as JLS 13.4.26
-  says for enums, but a `switch` without a `default` over it fails at run time with a
-  `MatchException` or `IncompatibleClassChangeError`, and no longer compiles.
+- **Exceptions of other jars.** An exception from a dependency whose superclasses are not in the
+  jar or the JDK counts as checked, so a `throws` change involving it may be reported when a
+  caller would not notice.
+- **Exhaustiveness.** A new enum constant (`enum-constant-added`) or a new permitted subtype
+  (`permitted-subclass-added`) is minor, as JLS 13.4.26 says for enums, but a `switch` without a
+  `default` over it fails at run time with a `MatchException` or
+  `IncompatibleClassChangeError`, and no longer compiles. Both are separate entries so a reviewer
+  sees them; classifying them major would make every new case of a sealed hierarchy a new major.
 - **Annotations.** Adding or removing `@Deprecated` or any other annotation is not reported.
 - **Inheritance beyond the jar.** Members inherited from other jars (the JDK, dependencies) are
-  not compared; a supertype from another jar is compared by name only.
+  not compared; a supertype from another jar is compared by name, and only the public abstract
+  methods of a JDK supertype added to an implementable type are looked at.
 - **Constructors and protected members.** A class whose constructors are all private still
   exposes its protected members to the model.
-- **Packaging.** Multi-release jar variants (`META-INF/versions`) are not read, and a symbolic link
-  in the repository is exported by `git archive` as a file holding its target.
+- **Packaging.** Multi-release jar variants (`META-INF/versions`) are not read. A symbolic link in
+  the commit is written as a file holding its target, and a submodule is skipped.
 
 For a false positive, or a break that is deliberate, the override records why the version is
 right anyway.

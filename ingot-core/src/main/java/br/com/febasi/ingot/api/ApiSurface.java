@@ -90,10 +90,11 @@ public final class ApiSurface {
      * @param descriptor the JVM method descriptor, which together with the name identifies it at link time
      * @param signature its generic signature, or {@code null}
      * @param isAbstract abstract; for an element of an annotation interface, an element without a default
+     * @param exceptions the binary names of the exceptions its {@code throws} clause declares ({@code Exceptions}), sorted
      * @param owner the binary name of the type that declares it
      */
     public record Method(String name, String descriptor, String signature, Access access, boolean isStatic, boolean isFinal,
-            boolean isAbstract, boolean varargs, String owner) {
+            boolean isAbstract, boolean varargs, List<String> exceptions, String owner) {
         /** {@code name(java.lang.String, int[])}: how the diff names it. */
         public String display() {
             return name + "(" + String.join(", ", parameters(descriptor)) + ")";
@@ -261,7 +262,10 @@ public final class ApiSurface {
             methods.add(new Method(mname, m.methodType().stringValue(),
                     m.findAttribute(Attributes.signature()).map(SignatureAttribute::signature).map(s -> s.stringValue()).orElse(null),
                     Access.of(mf), (mf & ClassFile.ACC_STATIC) != 0, (mf & ClassFile.ACC_FINAL) != 0, isAbstract,
-                    (mf & ClassFile.ACC_VARARGS) != 0, name));
+                    (mf & ClassFile.ACC_VARARGS) != 0,
+                    m.findAttribute(Attributes.exceptions()).map(x -> x.exceptions().stream().map(c -> binary(c.asInternalName()))
+                            .sorted().toList()).orElse(List.of()),
+                    name));
         }
         List<String> components = new ArrayList<>();
         cm.findAttribute(Attributes.record()).ifPresent(r -> {
@@ -417,6 +421,79 @@ public final class ApiSurface {
                 }
                 supertypes(st, out, seen);
             }
+        }
+    }
+
+    // Types from elsewhere ------------------------------------------------------------------------
+
+    /**
+     * The superclasses of {@code name}, nearest first: through these classes, then through the
+     * JDK that runs Ingot. Ends early at a class neither has (a dependency's), whose ancestry is
+     * unknown; the last element is then that class.
+     */
+    List<String> superclasses(String name) {
+        List<String> out = new ArrayList<>();
+        String at = name;
+        Set<String> seen = new HashSet<>();
+        while (at != null && seen.add(at)) {
+            Type t = all.get(at);
+            if (t != null) {
+                at = t.superclass();
+                if (at != null) {
+                    out.add(at);
+                }
+                continue;
+            }
+            Class<?> c = jdk(at).orElse(null);
+            if (c == null) {
+                return out;
+            }
+            for (Class<?> s = c.getSuperclass(); s != null; s = s.getSuperclass()) {
+                out.add(s.getName());
+            }
+            return out;
+        }
+        return out;
+    }
+
+    /** Whether {@code sub} is {@code type} or extends it, as far as these classes and the JDK tell. */
+    boolean extendsClass(String sub, String type) {
+        return sub.equals(type) || superclasses(sub).contains(type);
+    }
+
+    /**
+     * Whether {@code exception} is checked (JLS 11.1.1): not a {@code RuntimeException} or an
+     * {@code Error}. An exception whose ancestry is unknown (from a dependency) counts as checked.
+     */
+    boolean checked(String exception) {
+        List<String> chain = superclasses(exception);
+        return !chain.contains("java.lang.RuntimeException") && !chain.contains("java.lang.Error")
+                && !exception.equals("java.lang.RuntimeException") && !exception.equals("java.lang.Error");
+    }
+
+    /**
+     * The public abstract methods of a supertype that is not one of these classes, by
+     * {@code name + descriptor}, when the JDK that runs Ingot has it; empty when it does not (a
+     * type of a dependency, whose methods are unknown).
+     */
+    Optional<Set<String>> externalAbstractMethods(String type) {
+        return jdk(type).map(c -> {
+            Set<String> out = new TreeSet<>();
+            for (java.lang.reflect.Method m : c.getMethods()) {
+                if (java.lang.reflect.Modifier.isAbstract(m.getModifiers())) {
+                    out.add(m.getName() + java.lang.invoke.MethodType.methodType(m.getReturnType(), m.getParameterTypes()).toMethodDescriptorString());
+                }
+            }
+            return out;
+        });
+    }
+
+    /** {@code name} from the JDK's own modules, never initialized; empty when the JDK has no such class. */
+    private static Optional<Class<?>> jdk(String name) {
+        try {
+            return Optional.of(Class.forName(name, false, ClassLoader.getPlatformClassLoader()));
+        } catch (ClassNotFoundException | LinkageError e) {
+            return Optional.empty();
         }
     }
 

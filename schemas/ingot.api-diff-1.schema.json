@@ -39,9 +39,9 @@
               "type-made-sealed", "supertype-removed", "type-generics-changed", "field-removed", "field-type-changed",
               "constant-value-changed", "method-removed", "method-made-abstract", "method-generics-changed", "varargs-removed",
               "member-visibility-narrowed", "member-made-final", "member-static-changed", "abstract-method-added",
-              "enum-constant-removed", "record-components-changed",
+              "enum-constant-removed", "throws-changed", "record-components-changed",
               "type-added", "type-visibility-widened", "type-modifier-relaxed", "supertype-added", "field-added", "method-added",
-              "default-method-added", "enum-constant-added", "varargs-added", "member-visibility-widened", "member-modifier-relaxed"
+              "default-method-added", "enum-constant-added", "permitted-subclass-added", "varargs-added", "member-visibility-widened", "member-modifier-relaxed"
             ],
             "description": "The rule of docs/release.md#rules that classifies the change."
           },

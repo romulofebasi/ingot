@@ -3,14 +3,13 @@ package br.com.febasi.ingot.build;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.api.ApiSurface;
+import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.source.git.GitRunner;
+import br.com.febasi.ingot.source.git.TreeExport;
 import br.com.febasi.ingot.version.Version;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.PrintStream;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -21,12 +20,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Stream;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 /**
  * The API of a package at a git commit (ING-51, docs/release.md#how-a-version-is-built): the
- * commit's tree is exported with {@code git archive} into a temporary directory and built there
+ * commit's tree is exported with {@link TreeExport} into a temporary directory and built there
  * by the standalone build (ING-16) with its one recipe, git packages coming from the output
  * cache (ING-32) and Maven artifacts from {@code ingot-maven-resolver}; then the package's jar
  * is read by {@link ApiSurface}. Both sides of a diff are built the same way, on the same JDK, so
@@ -135,11 +132,21 @@ final class ApiBuilds {
      * included), or a jar or directory of classes built elsewhere.
      */
     Side side(String arg, Path dir) {
+        Optional<Version> version = arg.contains("/") ? Optional.empty() : Version.tryParse(arg.startsWith("v") ? arg.substring(1) : arg);
+        if (version.isPresent() && !target.subdir().isEmpty()) {
+            // For a package in a subdirectory, a version is its own tag, never the root's tag of that version.
+            String tag = version.get().tag(target.subdir());
+            Optional<String> tagged = commit("refs/tags/" + tag);
+            if (tagged.isEmpty()) {
+                throw new IngotException("no tag " + tag + " for " + target.label() + (commit(arg).isPresent() ? "; \"" + arg
+                        + "\" names another package's tag here, so name it as refs/tags/" + arg + " to compare that commit" : ""));
+            }
+            return new Side(tag, tagged.get(), surface(tagged.get(), tag));
+        }
         Optional<String> commit = commit(arg);
         if (commit.isPresent()) {
             return new Side(arg, commit.get(), surface(commit.get(), arg));
         }
-        Optional<Version> version = Version.tryParse(arg.startsWith("v") ? arg.substring(1) : arg);
         if (version.isPresent()) {
             String tag = version.get().tag(target.subdir());
             Optional<String> tagged = commit("refs/tags/" + tag);
@@ -175,59 +182,60 @@ final class ApiBuilds {
         }
         try {
             progress.println("building " + target.label() + " at " + label + " (" + commit.substring(0, 7) + ")");
-            byte[] zip = git.check(target.top(), List.of("archive", "--format=zip", commit)).stdout();
-            unzip(zip, tmp);
+            String what = target.label() + " at " + label;
+            TreeExport.export(git, target.top(), commit, target.workspace(), tmp, what);
             Path workspace = tmp.resolve(target.workspace()).normalize();
             Path pkg = tmp.resolve(target.subdir()).normalize();
             if (!Files.isRegularFile(pkg.resolve(ManifestParser.FILE_NAME))) {
                 throw new IngotException(label + " has no " + (target.subdir().isEmpty() ? "" : target.subdir() + "/")
                         + ManifestParser.FILE_NAME + ": the package does not exist at that commit");
             }
-            StandaloneBuild build = new StandaloneBuild(workspaces.apply(workspace), home, env, progress, err);
-            StandaloneBuild.Built result = build.build(new StandaloneBuild.Options(false, false, false, offline));
+            if (!Files.isRegularFile(workspace.resolve(Lockfile.FILE_NAME))) {
+                throw new IngotException("cannot build " + what + ": it has no " + Lockfile.FILE_NAME + ". A commit is built with the lock"
+                        + " it holds and never resolved again; commit an up-to-date " + Lockfile.FILE_NAME + " (`ingot lock`)");
+            }
+            StandaloneBuild build = new StandaloneBuild(workspaces.apply(workspace), home, env, progress, err)
+                    .trusted(workspaces.apply(target.top().resolve(target.workspace())));
+            StandaloneBuild.Built result;
+            try {
+                result = build.build(new StandaloneBuild.Options(true, false, false, offline));
+            } catch (IngotException e) {
+                throw new IngotException("cannot build " + what + ": " + e.getMessage(), e);
+            }
             Path jar = result.jars().stream().filter(j -> j.startsWith(pkg.resolve(Unit.BUILD))).findFirst()
-                    .orElseThrow(() -> new IngotException(label + " built no jar for " + target.label()));
+                    .orElseThrow(() -> new IngotException(label + " built no jar for " + target.label() + "; at a workspace root without sources, name the member with --member"));
             ApiSurface surface = ApiSurface.read(jar);
             built.put(commit, surface);
             return surface;
         } finally {
-            delete(tmp);
+            deleteQuietly(tmp, w -> err.println("warning: " + w));
         }
     }
 
     /**
-     * Writes the entries of a {@code git archive --format=zip} into {@code dir}. A symbolic link is
-     * archived as a file holding its target and is written that way (docs/release.md#limits).
+     * Deletes {@code dir} and everything below it, as far as it can: a file that cannot be deleted
+     * is reported once to {@code warn} and never hides the outcome of the command.
      */
-    private static void unzip(byte[] zip, Path dir) {
-        try (InputStream bytes = new ByteArrayInputStream(zip); ZipInputStream in = new ZipInputStream(bytes)) {
-            for (ZipEntry e = in.getNextEntry(); e != null; e = in.getNextEntry()) {
-                Path out = dir.resolve(e.getName()).normalize();
-                if (!out.startsWith(dir)) {
-                    throw new IngotException("git archive wrote an entry outside its directory: " + e.getName());
-                }
-                if (e.isDirectory()) {
-                    Files.createDirectories(out);
-                } else {
-                    Files.createDirectories(out.getParent());
-                    Files.copy(in, out);
-                }
-            }
-        } catch (IOException e) {
-            throw new IngotException("cannot unpack git archive: " + e.getMessage(), e);
-        }
-    }
-
-    private static void delete(Path dir) {
+    static void deleteQuietly(Path dir, java.util.function.Consumer<String> warn) {
         if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
+        IOException first = null;
         try (Stream<Path> walk = Files.walk(dir)) {
             for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
-                Files.deleteIfExists(p);
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException e) {
+                    if (first == null) {
+                        first = e;
+                    }
+                }
             }
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+        } catch (IOException | java.io.UncheckedIOException e) {
+            first = e instanceof IOException io ? io : ((java.io.UncheckedIOException) e).getCause();
+        }
+        if (first != null) {
+            warn.accept("could not delete the temporary directory " + dir + ": " + first);
         }
     }
 }
