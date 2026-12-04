@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -180,12 +181,28 @@ public final class GitRunner {
         }
     }
 
+    private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+
+    /**
+     * The command line for {@code git args}. On Windows git runs with {@code core.longpaths=true}
+     * (ING-65, ADR-0028 decision 5): trees under {@code %USERPROFILE%\.ingot} can pass 260
+     * characters, and without it Git for Windows refuses such paths. The setting is the only one
+     * Ingot passes and carries nothing secret.
+     */
+    static List<String> command(String git, List<String> args, boolean windows) {
+        List<String> command = new ArrayList<>(args.size() + 3);
+        command.add(git);
+        if (windows) {
+            command.add("-c");
+            command.add("core.longpaths=true");
+        }
+        command.addAll(args);
+        return command;
+    }
+
     private static Process start(String git, Path dir, List<String> args, Map<String, String> environment, boolean isolated)
             throws IOException {
-        List<String> command = new ArrayList<>();
-        command.add(git);
-        command.addAll(args);
-        ProcessBuilder pb = new ProcessBuilder(command);
+        ProcessBuilder pb = new ProcessBuilder(command(git, args, WINDOWS));
         if (dir != null) {
             pb.directory(dir.toFile());
         }
