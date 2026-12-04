@@ -359,12 +359,15 @@ class StoreTest {
     }
 
     @Test
-    void autoClonesOnApfsHardLinksOnLinuxFileSystemsAndCopiesElsewhere() {
+    void autoClonesOnApfsHardLinksOnLinuxFileSystemsAndNtfsAndCopiesElsewhere() {
         assertEquals(Store.Link.CLONE, Store.autoLink("apfs"));
         for (String linux : new String[] {"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "overlay", "tmpfs", "EXT4"}) {
             assertEquals(Store.Link.HARDLINK, Store.autoLink(linux), linux);
         }
-        for (String other : new String[] {"NTFS", "msdos", "vfat", "exfat", "hfs", "nfs", "smbfs", "fuse", ""}) {
+        // ING-65 (ADR-0028 decision 7): NTFS, as Windows names it, hard-links; FAT and ReFS copy.
+        assertEquals(Store.Link.HARDLINK, Store.autoLink("NTFS"));
+        for (String other : new String[] {"FAT32", "FAT", "exFAT", "ReFS", "msdos", "vfat", "exfat", "hfs", "nfs", "smbfs", "fuse",
+            ""}) {
             assertEquals(Store.Link.COPY, Store.autoLink(other), other);
         }
     }

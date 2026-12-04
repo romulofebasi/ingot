@@ -73,7 +73,7 @@ public final class Store {
 
     /** The {@value Store#ENVIRONMENT} setting. */
     public enum Mode {
-        /** Clone on APFS, hard-link on Linux file systems, copy elsewhere. */
+        /** Clone on APFS, hard-link on Linux file systems and NTFS, copy elsewhere. */
         AUTO,
         /** Clone, and copy if cloning fails; on a file system that cannot clone the JDK copies. */
         CLONE,
@@ -119,11 +119,14 @@ public final class Store {
     /** File system types on which {@code Files.copy} with {@code COPY_ATTRIBUTES} was measured to clone. */
     private static final Set<String> CLONING = Set.of("apfs");
     /**
-     * Linux file system types that support hard links and on which {@code auto} hard-links (ING-39).
+     * Linux file system types that support hard links and on which {@code auto} hard-links (ING-39),
+     * and NTFS, as Windows names it (ING-65).
      * Writing through a link is the exception there: tree files are read-only and binary mode serves
      * IDEs sources jars, not trees (docs/store.md).
      */
-    private static final Set<String> HARD_LINKING = Set.of("ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "overlay", "tmpfs");
+    private static final Set<String> HARD_LINKING = Set.of("ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "overlay", "tmpfs",
+            // Windows (ING-65, ADR-0028): FAT and exFAT cannot link, and ReFS block cloning is a later optimization.
+            "ntfs");
 
     private final Path root;
     private final Mode mode;
