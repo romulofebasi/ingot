@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Follows Conventional
 Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
 Versions before the baseline predate this changelog.
 
+## [0.9.0] - 2026-12-04
+
+### Features
+- **ING-50** Verify signed tags against a trust policy (#122) ([`ca46d0b`](https://github.com/romulofebasi/ingot/commit/ca46d0b63a22091a4b85d778bf116eccb9d13b29)) [#122](https://github.com/romulofebasi/ingot/issues/122)
+- **ING-51** Verified semantic versioning with ingot release and api-diff (#121) ([`92abb20`](https://github.com/romulofebasi/ingot/commit/92abb20d41697362b514e348ae436f0108ab1e14)) [#121](https://github.com/romulofebasi/ingot/issues/121)
+
+### Documentation
+- **ING-59** User-focused README with install, commands and index guides (#124) ([`9ee37f7`](https://github.com/romulofebasi/ingot/commit/9ee37f7b866b12faa0c05019995fc04ab0bfc4b7)) [#124](https://github.com/romulofebasi/ingot/issues/124)
+- **ING-48** Mark v0.8.0 tagged and v0.9.0 in progress in the roadmap (#120) ([`b04c0bd`](https://github.com/romulofebasi/ingot/commit/b04c0bd8174fd44c00d5473aa2cb1df9e4b91578)) [#120](https://github.com/romulofebasi/ingot/issues/120)
 ## [0.8.0] - 2026-12-04
 
 ### Features
