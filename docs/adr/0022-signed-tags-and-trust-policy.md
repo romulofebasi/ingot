@@ -40,6 +40,8 @@ The lock (ADR-0004) proves that the content of a package is the content that was
 
 - Key loss and rotation. Mitigation: signer changes are explicit lock diffs and the policy supports several signers.
 - A tag signed anew at the same commit is noticed when its host is read (`--refresh`, a change that touches the package), not on the fast path, as for a moved tag (ADR-0004, rule 3).
+- A signature does not bind the repository or the package (added 2026-12-04 after the ING-50 security review): under a prefix rule, whoever controls the host of one package can serve a sibling package's tag of the same name, signed by the same trusted key. Mitigation: exact-path rules or one signer per package for critical packages ([docs/trust.md](../trust.md#threat-model-and-limits)); an opt-in binding that requires the signed tag message to name the package path is [ING-60](https://github.com/romulofebasi/ingot/issues/125).
+- Anyone who can write to `$INGOT_HOME` (mirror objects, alternates, records) is outside what signatures protect, as for tree records.
 
 ## Alternatives Considered
 

@@ -11,10 +11,12 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -92,8 +94,26 @@ final class TagVerifier {
         return new TagObject(object, type, tag, kind);
     }
 
+    /** The programs git runs to check a signature; tests replace them. */
+    record Programs(String gpg, String ssh) {
+        static final Programs DEFAULT = new Programs("gpg", "ssh-keygen");
+    }
+
+    /** How long one check may take before it is killed and the tag is refused. */
+    static final Duration TIMEOUT = Duration.ofSeconds(60);
+
     /** Verifies the tag object {@code oid} of {@code mirror} against {@code allowed}. */
     static TagSignature verify(GitRunner git, Path mirror, String oid, Kind kind, List<TrustPolicy.Signer> allowed) {
+        return verify(git, mirror, oid, kind, allowed, Programs.DEFAULT, TIMEOUT);
+    }
+
+    /**
+     * {@link #verify(GitRunner, Path, String, Kind, List)} with {@code programs}, killed after
+     * {@code timeout}: a verifier that hangs (a gpg waiting for an agent, a stuck ssh-keygen) never
+     * holds up a command, and the tag is refused.
+     */
+    static TagSignature verify(GitRunner git, Path mirror, String oid, Kind kind, List<TrustPolicy.Signer> allowed, Programs programs,
+            Duration timeout) {
         if (!HEX.matcher(oid).matches()) {
             throw new IllegalArgumentException("not an object id: " + oid);
         }
@@ -115,7 +135,7 @@ final class TagVerifier {
             Files.createDirectories(gnupg);
             Files.writeString(repo.resolve("HEAD"), "ref: refs/heads/main\n", StandardCharsets.UTF_8);
             Files.writeString(global, "", StandardCharsets.UTF_8);
-            Files.writeString(repo.resolve("config"), config(oid.length() == 64, signers), StandardCharsets.UTF_8);
+            Files.writeString(repo.resolve("config"), config(oid.length() == 64, signers, programs), StandardCharsets.UTF_8);
             StringBuilder lines = new StringBuilder();
             ByteArrayOutputStream keyring = new ByteArrayOutputStream();
             for (TrustPolicy.Signer s : allowed) {
@@ -138,7 +158,12 @@ final class TagVerifier {
             env.put("GIT_CONFIG_NOSYSTEM", "1");
             env.put("GIT_CONFIG_GLOBAL", global.toString());
             env.put("GNUPGHOME", gnupg.toString());
-            GitRunner.Result r = git.runIsolated(List.of("verify-tag", "--raw", oid), env);
+            Optional<GitRunner.Result> done = git.runIsolated(List.of("verify-tag", "--raw", oid), env, timeout);
+            if (done.isEmpty()) {
+                return TagSignature.of(TagSignature.Status.UNTRUSTED, "", "git verify-tag timed out after " + timeout.toSeconds()
+                        + " s and was stopped");
+            }
+            GitRunner.Result r = done.get();
             String output = r.out() + "\n" + r.stderr();
             return interpret(r.exitCode(), output, kind, allowed);
         } catch (IOException e) {
@@ -149,12 +174,13 @@ final class TagVerifier {
     }
 
     /** The configuration of the temporary repository: the only configuration git reads for the check. */
-    private static String config(boolean sha256, Path signers) {
+    private static String config(boolean sha256, Path signers, Programs programs) {
         return "[core]\n\trepositoryformatversion = " + (sha256 ? 1 : 0) + "\n\tbare = true\n"
                 + (sha256 ? "[extensions]\n\tobjectformat = sha256\n" : "")
-                + "[gpg]\n\tprogram = gpg\n\tminTrustLevel = undefined\n"
-                + "[gpg \"openpgp\"]\n\tprogram = gpg\n"
-                + "[gpg \"ssh\"]\n\tprogram = ssh-keygen\n\tallowedSignersFile = " + quote(signers.toString()) + "\n";
+                + "[gpg]\n\tprogram = " + quote(programs.gpg()) + "\n\tminTrustLevel = undefined\n"
+                + "[gpg \"openpgp\"]\n\tprogram = " + quote(programs.gpg()) + "\n"
+                + "[gpg \"ssh\"]\n\tprogram = " + quote(programs.ssh()) + "\n\tallowedSignersFile = " + quote(signers.toString())
+                + "\n";
     }
 
     private static String quote(String value) {

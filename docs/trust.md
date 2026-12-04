@@ -117,6 +117,8 @@ For each package resolved from a tag:
    `GIT_CONFIG_GLOBAL` pointing at an empty file) and every inherited `GIT_*` variable and
    `GNUPGHOME` is removed, so your keyring, your allowed signers file, an `includeIf`, or
    `GIT_CONFIG_PARAMETERS` cannot widen what is trusted. The directory is deleted afterwards.
+   The check is stopped after 60 seconds, with every process it started, and the tag is then
+   refused: a `gpg` waiting for an agent or a stuck `ssh-keygen` never holds up a build.
 3. The output must say so: for SSH, `Good "git" signature for <signer> with <type> key
    <fingerprint>`, and the fingerprint must be that signer's; for OpenPGP, `GOODSIG` and
    `VALIDSIG`, whose primary key fingerprint must be a signer of the rule. Exit code 0 alone is
@@ -184,8 +186,46 @@ The Gradle plugin and the Maven extension never accept a signer change. A packag
 signer may gain one without an acknowledgment; the new `signer` line shows in the diff.
 
 Deleting the `[[package]]` entry by hand also makes the next `ingot lock` record the new
-signer, as it does for a moved tag; that edit is visible in review too. Switching `mode` to
-`off` drops every signer and is a visible change of `ingot.toml`.
+signer without `--accept-signer`, as deleting the entry accepts a moved tag
+([verification rules](lockfile.md#verification-rules)): the comparison is with the entry the
+lock has, and the deleted entry and the new `signer` line are both in the diff a reviewer sees.
+Switching `mode` to `off`, or removing the trust tables, drops every recorded signer; `ingot lock`
+prints one warning with how many, and the change of `ingot.toml` is visible in review.
+
+Any change of signer needs the acknowledgment, also when both keys are trusted (two maintainers,
+a new release signed by the other one). The rule is deliberately strict: the lock pins one signer
+per package, so a key the policy trusts but the package never used before is a decision, not an
+update.
+
+A tag signed anew at the same commit, by another key, is noticed when the package's host is read
+(`--refresh`, a change that touches the package, a cold cache), not on the fast path, which
+trusts the record of the locked signer. This is the same deferral as for a moved tag
+([the fast path](lockfile.md#what-it-checks-and-what-it-does-not)); a scheduled
+`ingot lock --locked --refresh` reports both.
+
+## Threat model and limits
+
+A trust policy answers "did a key we trust sign this tag name at this commit". It does not
+answer everything:
+
+- **A signature does not name the repository or the package.** git signs the tag object: the
+  commit, the type, the tag name, the tagger and the message. Nothing in it says which repository
+  or package it was made for. Under a prefix rule such as `"github.com/acme" = ["release-bot"]`,
+  someone who controls the host or the account of `github.com/acme/payments` can serve, under
+  `v1.4.0`, the commit and the tag object of a sibling package that `release-bot` really signed
+  as `v1.4.0`. The signature verifies; the content is the sibling's. For critical packages, use
+  exact-path rules with signers that sign only that package, or one signer per package, so a
+  signature made for another package is not trusted for it. An opt-in binding that requires the
+  signed tag message to name the package path is tracked in
+  [ING-60](https://github.com/romulofebasi/ingot/issues/125).
+- **`$INGOT_HOME` is inside the trust boundary.** Anyone who can write to it can change mirror
+  objects, add an `objects/info/alternates` file, or edit the signature records, as they can
+  already edit tree records and trees ([security model](security.md)). Signatures do not protect
+  against them. `--verify` and `--refresh` re-verify from the objects, which only helps while the
+  objects themselves are intact; CI that restores `$INGOT_HOME` from an untrusted cache should
+  start from an empty one for release builds.
+- **The first trusted key is your decision.** The policy is only as good as the keys in it;
+  Ingot never fetches keys from a keyserver or a forge.
 
 ## Adopting it
 

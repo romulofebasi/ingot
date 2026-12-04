@@ -115,9 +115,16 @@ final class TagTrust {
      * Fails when a package of {@code next} has another signer than {@code before} records for it,
      * unless {@code accepted} acknowledges exactly that change and {@code refresh} is set
      * (docs/trust.md#signer-changes). A package that had no signer may gain one. Acknowledgments
-     * that match no change are reported.
+     * that match no change are reported. With the mode off, the signers the lock records are
+     * dropped, and one warning says how many, so turning the policy off is never silent.
      */
     void checkChanges(List<LockEntry> before, List<LockEntry> next, Map<String, String> accepted, boolean refresh) {
+        long recorded = before.stream().filter(e -> !e.signer().isEmpty()).count();
+        if (off() && recorded > 0) {
+            warnings.accept(recorded + (recorded == 1 ? " recorded signer is" : " recorded signers are") + " dropped from "
+                    + Lockfile.FILE_NAME + ": the trust mode is off or the trust tables were removed from ingot.toml"
+                    + " (docs/trust.md#signer-changes)");
+        }
         java.util.Set<String> used = new java.util.HashSet<>();
         for (LockEntry n : off() ? List.<LockEntry>of() : next) {
             for (LockEntry o : before) {

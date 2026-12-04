@@ -210,6 +210,29 @@ class SignedTagsTest {
     }
 
     @Test
+    void turningTheTrustPolicyOffWarnsThatRecordedSignersAreDropped() throws IOException {
+        SigningKeys.SshKey alice = keys.ssh("alice");
+        keys.signTag(money, "v1.0.0", alice);
+        String trust = policy("require", sshSigner("alice", alice), "\"" + MONEY + "\" = [\"alice\"]");
+        writeApp("1.0.0", trust);
+        workspace().lock(false, true);
+
+        writeApp("1.0.0", trust.replace("mode = \"require\"", "mode = \"off\""));
+        workspace().lock(false, true);
+        assertEquals("", locked().signer());
+        assertEquals(1, warnings.stream().filter(w -> w.startsWith("1 recorded signer is dropped from ingot.lock")).count(),
+                warnings.toString());
+
+        // Signed again, then the trust tables removed altogether: the same warning.
+        writeApp("1.0.0", trust);
+        workspace().lock(false, true);
+        warnings.clear();
+        writeApp("1.0.0", "");
+        workspace().lock(false, true);
+        assertEquals(1, warnings.stream().filter(w -> w.startsWith("1 recorded signer is dropped")).count(), warnings.toString());
+    }
+
+    @Test
     void aSignerChangeFailsALockedBuildAsAnOutOfDateLock() throws IOException {
         SigningKeys.SshKey alice = keys.ssh("alice");
         SigningKeys.SshKey bob = keys.ssh("bob");

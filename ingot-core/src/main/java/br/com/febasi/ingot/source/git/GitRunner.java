@@ -7,10 +7,13 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Runs the system {@code git} (ADR-0005). The developer's configuration, SSH agent and
@@ -55,7 +58,7 @@ public final class GitRunner {
 
     /** Runs git with {@code stdin} written from a separate thread, so large inputs cannot deadlock. */
     public Result run(Path dir, List<String> args, byte[] stdin) {
-        return run(dir, args, stdin, null);
+        return run(dir, args, stdin, null, null);
     }
 
     /**
@@ -63,13 +66,16 @@ public final class GitRunner {
      * configuration or repository but the one in {@code environment} (ADR-0022, tag signatures):
      * every variable git reads ({@code GIT_*}) and {@code GNUPGHOME} are removed from the
      * inherited environment before {@code environment} is added, so neither the user's
-     * configuration nor a variable such as {@code GIT_CONFIG_PARAMETERS} reaches it.
+     * configuration nor a variable such as {@code GIT_CONFIG_PARAMETERS} reaches it. Empty when
+     * git has not finished within {@code timeout}: it was killed, with every process it started.
      */
-    Result runIsolated(List<String> args, Map<String, String> environment) {
-        return run(null, args, null, Objects.requireNonNull(environment, "environment"));
+    Optional<Result> runIsolated(List<String> args, Map<String, String> environment, Duration timeout) {
+        return Optional.ofNullable(run(null, args, null, Objects.requireNonNull(environment, "environment"),
+                Objects.requireNonNull(timeout, "timeout")));
     }
 
-    private Result run(Path dir, List<String> args, byte[] stdin, Map<String, String> isolated) {
+    /** Runs git; with {@code timeout}, {@code null} when it did not finish in time and was killed. */
+    private Result run(Path dir, List<String> args, byte[] stdin, Map<String, String> isolated, Duration timeout) {
         Process p = launch(dir, args, isolated);
         Thread writer = Thread.ofVirtual().start(() -> {
             try (OutputStream in = p.getOutputStream()) {
@@ -86,6 +92,13 @@ public final class GitRunner {
         Thread outReader = Thread.ofVirtual().start(() -> drain(p.getInputStream(), out));
         try {
             // Waiting here rather than reading here keeps the caller interruptible.
+            if (timeout != null && !p.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                kill(p);
+                outReader.join();
+                writer.join();
+                errReader.join();
+                return null;
+            }
             int code = p.waitFor();
             outReader.join();
             writer.join();
@@ -94,13 +107,18 @@ public final class GitRunner {
         } catch (InterruptedException e) {
             // Cancelled (a parallel batch was closed): kill git and the helpers it started
             // (remote helpers, ssh), so no process outlives the command.
-            List<ProcessHandle> started = new ArrayList<>(p.descendants().toList());
-            started.add(p.toHandle());
-            started.forEach(ProcessHandle::destroyForcibly);
-            started.forEach(h -> h.onExit().join());
+            kill(p);
             Thread.currentThread().interrupt();
             throw new IngotException("interrupted while running git " + String.join(" ", args), e);
         }
+    }
+
+    /** Kills {@code p} and every process it started, and waits until they are gone. */
+    private static void kill(Process p) {
+        List<ProcessHandle> started = new ArrayList<>(p.descendants().toList());
+        started.add(p.toHandle());
+        started.forEach(ProcessHandle::destroyForcibly);
+        started.forEach(h -> h.onExit().join());
     }
 
     /**
