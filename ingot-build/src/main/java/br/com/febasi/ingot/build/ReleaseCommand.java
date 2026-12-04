@@ -172,6 +172,7 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
     private int release(List<String> args, String member) {
         String override = value(args, "--override");
         String packageOption = value(args, "--package");
+        String prebuilt = value(args, "--prebuilt");
         Set<String> options = options(args, Set.of("--yes", "--tag", "--sign", "--offline"));
         if (args.size() > 1) {
             throw new Usage("release takes at most one level: ingot release [major|minor|patch]");
@@ -193,13 +194,25 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         if (options.contains("--sign") && !create) {
             throw new Usage("--sign signs the tag that --yes creates; a dry run creates none");
         }
-        if (packageOption != null && !options.contains("--sign")) {
+        // A dry run takes --package and --prebuilt to show what --yes --sign would do; a tag needs --sign for them.
+        if (packageOption != null && create && !options.contains("--sign")) {
             throw new Usage("--package names the package in the signed tag message (ingot-package: <path>); it needs --sign");
+        }
+        if (prebuilt != null && create && !options.contains("--sign")) {
+            throw new Usage("--prebuilt <dir> needs --yes and --sign: the statement of the prebuilt jar goes into the signed tag,"
+                    + " and consumers trust it only from a signed tag (docs/prebuilt.md#publishing-a-prebuilt-jar)");
         }
         ApiBuilds.Target target = ApiBuilds.target(git, dir, member(member))
                 .orElseThrow(() -> new IngotException("ingot release tags a commit, and " + dir + " is not in a git repository"));
         requirePackage(member);
-        String packagePath = options.contains("--sign") ? packagePath(target, packageOption) : null;
+        String declaredPath = options.contains("--sign") || !create ? packagePath(target, packageOption) : null;
+        String packagePath = options.contains("--sign") ? declaredPath : null;
+        if (prebuilt != null && declaredPath == null) {
+            // As for bind = "message" (ING-60): the path is declared, never inferred from a remote.
+            throw new Usage("--prebuilt needs the package path: pass --package <path>, or declare [workspace] repository in"
+                    + " ingot.toml (docs/prebuilt.md#publishing-a-prebuilt-jar)");
+        }
+        String prebuiltPath = prebuilt == null ? null : PrebuiltRelease.packagePath(git, target, declaredPath);
         clean(target);
         ApiBuilds builds = builds(target, options.contains("--offline"));
         String head = builds.commit("HEAD").orElseThrow(() -> new IngotException("the repository has no commit to release"));
@@ -262,9 +275,22 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         String text = target.name() + " " + next + "\n\n" + message;
         if (!create) {
             out.println("next version: " + tag + " (" + level.id() + ")");
+            if (declaredPath != null) {
+                out.println("package path: " + declaredPath + (prebuilt == null ? "" : " (the prebuilt jar is stated for exactly this path)"));
+            }
             out.println("dry run: no tag created; run `ingot release" + (asked == null ? "" : " " + asked.id())
-                    + (override == null ? "" : " --override \"...\"") + " --yes` to create " + tag);
+                    + (override == null ? "" : " --override \"...\"") + (prebuilt == null ? "" : " --sign --prebuilt <dir>")
+                    + " --yes` to create " + tag);
             return 0;
+        }
+        List<java.nio.file.Path> assets = List.of();
+        if (prebuilt != null) {
+            String path = prebuiltPath;
+            br.com.febasi.ingot.output.Prebuilt.Published built = PrebuiltRelease.build(git, target, head, path, next.toString(),
+                    workspaces, home, err);
+            assets = PrebuiltRelease.write(built, dir.resolve(prebuilt));
+            text = text + "\n" + built.statement().line() + "\n";
+            out.println("built the prebuilt jar of " + path + " " + next + ": " + built.statement().jar());
         }
         List<String> tagArgs = new ArrayList<>(List.of("tag", options.contains("--sign") ? "-s" : "-a", "--cleanup=verbatim", "-F", "-", tag, head));
         GitRunner.Result r = git.run(target.top(), tagArgs, text.getBytes(StandardCharsets.UTF_8));
@@ -277,6 +303,10 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
                     + " this tag; pass --package <package path> to name it (docs/trust.md#binding-a-signature-to-the-package)");
         }
         out.println("push it with: git push origin " + tag);
+        if (!assets.isEmpty()) {
+            out.println("then attach the prebuilt jars to its GitHub release: gh release create " + tag + " "
+                    + String.join(" ", assets.stream().map(a -> dir.toAbsolutePath().normalize().relativize(a.toAbsolutePath().normalize()).toString()).toList()));
+        }
         return 0;
     }
 

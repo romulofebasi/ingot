@@ -12,6 +12,8 @@ import br.com.febasi.ingot.maven.MavenResolver;
 import br.com.febasi.ingot.maven.MavenScope;
 import br.com.febasi.ingot.output.Output;
 import br.com.febasi.ingot.output.OutputCache;
+import br.com.febasi.ingot.prebuilt.GitHubReleases;
+import br.com.febasi.ingot.prebuilt.ReleaseAssets;
 import br.com.febasi.ingot.processor.Processors;
 import br.com.febasi.ingot.resolve.Classpaths;
 import br.com.febasi.ingot.resolve.Resolution;
@@ -101,6 +103,8 @@ public final class StandaloneBuild {
     private Workspace trusted;
     /** Where build progress goes: {@code out}, except for {@code ingot run}, whose standard output is the program's. */
     private PrintStream progress;
+    /** Where prebuilt jars are downloaded from, when the root opts in (ADR-0027). */
+    private ReleaseAssets assets = new GitHubReleases();
 
     /**
      * @param workspace the project, with the git source the CLI configured ({@code --verify} included)
@@ -128,6 +132,17 @@ public final class StandaloneBuild {
      */
     public StandaloneBuild trusted(Workspace trusted) {
         this.trusted = trusted;
+        return this;
+    }
+
+    /**
+     * Downloads prebuilt jars from {@code assets} instead of GitHub releases (ADR-0027), for a
+     * root that declares {@code [prebuilt] use = "signed"}.
+     *
+     * @return this build
+     */
+    public StandaloneBuild assets(ReleaseAssets assets) {
+        this.assets = assets;
         return this;
     }
 
@@ -225,6 +240,11 @@ public final class StandaloneBuild {
         }
         Lockfile pinned = Lockfile.read(workspace.directory()).orElse(git.lockfile());
         OutputCache cache = new OutputCache(home, w -> err.println("warning: " + w));
+        // ADR-0027: with [prebuilt] use = "signed", a missing output may come from a verified release asset.
+        // The build of another commit (ING-51) compiles everything: its manifest does not decide what to trust.
+        if (trusted == null) {
+            workspace.prebuilts(git.lockfile(), assets, w -> err.println("warning: " + w)).ifPresent(cache::prebuilt);
+        }
         Map<String, Output> plan = cache.plan(git.resolution(), git.sources(), pinned);
         Map<String, Path> jars = new LinkedHashMap<>();
         for (Output output : plan.values()) {

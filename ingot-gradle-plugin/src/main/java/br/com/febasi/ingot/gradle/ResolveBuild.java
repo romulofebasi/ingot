@@ -5,6 +5,7 @@ import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.output.CompileException;
 import br.com.febasi.ingot.output.Output;
 import br.com.febasi.ingot.output.OutputCache;
+import br.com.febasi.ingot.prebuilt.GitHubReleases;
 import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.ManifestParser;
@@ -128,7 +129,7 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                             + String.join(", ", known) + ")");
                 }
             }
-            Binary binary = mode.equals(IngotSettings.BINARY) ? new Binary(home, r, verify) : null;
+            Binary binary = mode.equals(IngotSettings.BINARY) ? new Binary(home, r, verify, workspace) : null;
             List<IngotBuild.Package> packages = new ArrayList<>();
             for (ResolvedPackage p : r.resolution().packages()) {
                 Materialized m = r.sources().get(p.path());
@@ -197,8 +198,11 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
         final Map<String, Output> plan;
         private final boolean verify;
 
-        Binary(Path home, Workspace.LockResult r, boolean verify) {
+        Binary(Path home, Workspace.LockResult r, boolean verify, Workspace workspace) {
             this.cache = new OutputCache(home, w -> LOGGER.warn("ingot: warning: " + w));
+            // ADR-0027: with [prebuilt] use = "signed", a missing output may come from a release asset
+            // that a trusted signed tag vouches for; the core checks it, the plugin only passes it on.
+            workspace.prebuilts(r.lockfile(), new GitHubReleases(), w -> LOGGER.warn("ingot: warning: " + w)).ifPresent(cache::prebuilt);
             this.plan = cache.plan(r.resolution(), r.sources(), r.lockfile());
             this.verify = verify;
         }

@@ -81,7 +81,20 @@
       }
     },
     "trust-signers": { "$ref": "#/$defs/trustSigners" },
-    "trust-packages": { "$ref": "#/$defs/trustPackages" }
+    "trust-packages": { "$ref": "#/$defs/trustPackages" },
+    "prebuilt": {
+      "description": "Prebuilt binaries (ADR-0027): whether binary mode may use the jars packages publish with their signed release tags instead of compiling them. Read from the root manifest only. `signed` needs a trust policy; a package is used prebuilt only when a tag signed by a key the policy trusts states the jar's SHA-256.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["use"],
+      "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/prebuilt.md" } },
+      "properties": {
+        "use": {
+          "description": "`off` (the default): every package is compiled from source. `signed`: a package is downloaded prebuilt when its signed tag vouches for the jar.",
+          "enum": ["off", "signed"]
+        }
+      }
+    }
   },
   "$defs": {
     "trustFile": {

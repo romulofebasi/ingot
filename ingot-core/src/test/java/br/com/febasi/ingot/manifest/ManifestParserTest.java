@@ -154,7 +154,7 @@ class ManifestParserTest {
     @CsvSource(delimiter = '|', quoteCharacter = '~', textBlock = """
             missing package   | [dependencies]                                     | ingot.toml:1:1: missing [package] table
             missing name      | [package]\\njava = "25"                            | ingot.toml:1:1: [package] needs a name, for example name = "money-java"
-            unknown top key   | name = "x"                                         | ingot.toml:1:1: unknown key "name" (expected [package], [dependencies], [dev-dependencies], [workspace], [maven-repositories], [build], [allow-processors], [trust], [trust-signers] or [trust-packages])
+            unknown top key   | name = "x"                                         | ingot.toml:1:1: unknown key "name" (expected [package], [dependencies], [dev-dependencies], [workspace], [maven-repositories], [build], [allow-processors], [trust], [trust-signers], [trust-packages] or [prebuilt])
             unknown pkg key   | [package]\\nname = "x"\\nversoin = "1"          | ingot.toml:3:1: unknown key "versoin" in [package] (expected one of description, java, license, main, module, name, provides, transport)
             bad name          | [package]\\nname = "Money"                         | ingot.toml:2:8: name must be lowercase letters, digits and '-', starting with a letter
             bad java          | [package]\\nname = "x"\\njava = "25.0"             | ingot.toml:3:8: java must be a release number such as "25"

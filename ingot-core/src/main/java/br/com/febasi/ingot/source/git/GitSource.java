@@ -11,6 +11,7 @@ import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
+import br.com.febasi.ingot.source.SignedTag;
 import br.com.febasi.ingot.source.TagSignature;
 import br.com.febasi.ingot.source.TaggedVersion;
 import br.com.febasi.ingot.source.VerifiedTree;
@@ -614,6 +615,42 @@ public final class GitSource implements PackageSource {
             signatures.write(ref.url(), tag, commit, result.signer(), binding);
         }
         return result;
+    }
+
+    /**
+     * The message of {@code tag}, read from the mirror without contacting the host, when its tag
+     * object names {@code commit} and carries {@code tag} as its name, its message contains
+     * {@code marker}, and {@link TagVerifier} verifies its signature against {@code allowed} in this
+     * call (ADR-0027). A signature record is never used: it covers the tag name, the commit and the
+     * signer, not the message.
+     */
+    @Override
+    public Optional<SignedTag> signedTag(PackageRef ref, String tag, String commit, List<TrustPolicy.Signer> allowed, String marker) {
+        if (tag.isEmpty() || tag.startsWith("-") || tag.indexOf('\n') >= 0 || tag.indexOf('\r') >= 0 || allowed.isEmpty()) {
+            return Optional.empty();
+        }
+        Path mirror = mirror(ref);
+        if (!Files.isDirectory(mirror)) {
+            return Optional.empty();
+        }
+        CatFile.GitObject o = readers.read(mirror, r -> r.read("refs/tags/" + tag));
+        if (o == null || !o.type().equals("tag")) {
+            return Optional.empty();
+        }
+        // The one parser that splits a tag object as git does (ING-60): an ambiguous or unsigned tag
+        // has no signed message, and nothing after the signature is ever part of it.
+        TagVerifier.TagObject t = TagVerifier.parse(o.content());
+        if (!t.type().equals("commit") || !t.object().equals(commit) || !t.tag().equals(tag)
+                || t.signature() == TagVerifier.Kind.NONE || t.signature() == TagVerifier.Kind.X509
+                || t.signature() == TagVerifier.Kind.AMBIGUOUS) {
+            return Optional.empty();
+        }
+        String message = t.signedMessage();
+        if (message.lines().noneMatch(l -> l.startsWith(marker))) {
+            return Optional.empty();
+        }
+        TagSignature s = TagVerifier.verify(git, mirror, o.oid(), t.signature(), allowed);
+        return s.status() == TagSignature.Status.VERIFIED ? Optional.of(new SignedTag(s.signer(), message)) : Optional.empty();
     }
 
     /** Fetches the tag object {@code object} of {@code tag} alone into the mirror, holding its lock. */

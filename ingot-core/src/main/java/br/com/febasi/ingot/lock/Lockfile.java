@@ -42,7 +42,7 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
     public static final String FILE_NAME = "ingot.lock";
     public static final int FORMAT = 1;
     private static final Set<String> KEYS = Set.of("path", "version", "source", "subdir", "tag", "commit", "hash", "signer", "binding",
-            "dependencies");
+            "prebuilt", "dependencies");
     /** A recorded signer (ADR-0022): an SSH key fingerprint or a full OpenPGP fingerprint. */
     private static final java.util.regex.Pattern SIGNER = java.util.regex.Pattern.compile(
             "ssh:SHA256:[A-Za-z0-9+/]{43}|openpgp:([0-9A-F]{40}|[0-9A-F]{64})");
@@ -105,6 +105,10 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
         if (root.trust().declared()) {
             // Only with trust declarations (ADR-0022), so the digest of every earlier lock is unchanged.
             sb.append(root.trust().canonical());
+        }
+        if (root.usesSignedPrebuilts()) {
+            // Only with the opt-in (ADR-0027), so the digest of every earlier lock is unchanged.
+            sb.append("prebuilt signed\n");
         }
         sb.append(packages(new Lockfile(entries).entries()));
         try {
@@ -221,6 +225,11 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
             if (!e.binding().isEmpty()) {
                 // Only for a signer verified under bind = "message" (ING-60).
                 field(sb, "binding", e.binding());
+            }
+            if (!e.prebuilt().isEmpty()) {
+                // Written only for a binary a verified tag vouches for (ADR-0027): every other entry is
+                // byte for byte what Ingot 0.9 wrote.
+                field(sb, "prebuilt", e.prebuilt());
             }
             list(sb, "dependencies", e.dependencies());
         }
@@ -354,9 +363,14 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
             throw new TomlException(t.entry("binding").valuePosition(), "binding must be \"" + LockEntry.BOUND
                     + "\", next to a signer; regenerate the file with `ingot lock`");
         }
+        String prebuilt = optional(t, "prebuilt");
+        if (!prebuilt.isEmpty() && (signer.isEmpty() || !LockEntry.PREBUILT.matcher(prebuilt).matches())) {
+            throw new TomlException(t.entry("prebuilt").valuePosition(), "prebuilt must be \"java=<release> recipe=<n>"
+                    + " closure=sha256:<hex> jar=sha256:<hex> sources=sha256:<hex>\", next to a signer; regenerate the file with `ingot lock`");
+        }
         return new LockEntry(required(t, "path", "package"), required(t, "version", "package"), required(t, "source", "package"),
                 subdir, optional(t, "tag"), required(t, "commit", "package"), required(t, "hash", "package"),
-                strings(t, "dependencies"), signer, binding);
+                strings(t, "dependencies"), signer, binding, prebuilt);
     }
 
     private static MavenLockEntry mavenEntry(TomlTable t) {

@@ -327,6 +327,32 @@ organization policy file pinned by hash. `[trust-signers]` names SSH and OpenPGP
 or to `"unsigned"`; the table form `{ signers = [...], bind = "message" }` also requires the signed
 tag message to name the package. Only the root manifest's tables count. [trust.md](trust.md) has every rule.
 
+## Prebuilt binaries: `[prebuilt]`
+
+The root manifest can let binary mode download the jars packages publish with their signed
+release tags instead of compiling them. A jar is used only when a tag signed by a key the trust
+policy accepts for that package states its SHA-256; anything else is compiled from source
+([prebuilt binaries](prebuilt.md), [ADR-0027](adr/0027-prebuilt-binaries-bound-to-signed-tags.md)):
+
+```toml
+[package]
+name = "billing"
+
+[dependencies]
+"github.com/acme/money-java" = "1.4.0"
+
+[trust-signers]
+alice = { ssh = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDFul54dNrhPnaqJywvaAmfnu6tfolqgROJCAj98supF alice@acme.com" }
+
+[trust-packages]
+"github.com/acme" = ["alice"]
+
+[prebuilt]
+use = "signed"
+```
+
+`use` is `off` (the default) or `signed`. Only the root manifest's table counts.
+
 ## `[workspace]`
 
 A repository that holds several packages can build them together. Its root manifest lists

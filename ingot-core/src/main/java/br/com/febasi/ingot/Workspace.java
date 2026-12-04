@@ -9,7 +9,6 @@ import br.com.febasi.ingot.lock.LockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.lock.ProcessorLockEntry;
 import br.com.febasi.ingot.lock.ProcessorPath;
-import br.com.febasi.ingot.processor.Processors;
 import br.com.febasi.ingot.manifest.BuildInfo;
 import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
@@ -17,8 +16,13 @@ import br.com.febasi.ingot.manifest.ManifestEdit;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.manifest.PackageInfo;
 import br.com.febasi.ingot.model.ModelBuilder;
+import br.com.febasi.ingot.output.Output;
+import br.com.febasi.ingot.output.OutputCache;
+import br.com.febasi.ingot.output.Prebuilt;
 import br.com.febasi.ingot.parallel.Batch;
 import br.com.febasi.ingot.parallel.Parallel;
+import br.com.febasi.ingot.prebuilt.ReleaseAssets;
+import br.com.febasi.ingot.processor.Processors;
 import br.com.febasi.ingot.resolve.Explanation;
 import br.com.febasi.ingot.resolve.Resolution;
 import br.com.febasi.ingot.resolve.ResolvedPackage;
@@ -26,8 +30,10 @@ import br.com.febasi.ingot.resolve.Resolver;
 import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
+import br.com.febasi.ingot.source.SignedTag;
 import br.com.febasi.ingot.source.TaggedVersion;
 import br.com.febasi.ingot.source.VerifiedTree;
+import br.com.febasi.ingot.trust.TrustMode;
 import br.com.febasi.ingot.trust.TrustPolicy;
 import br.com.febasi.ingot.version.Requirement;
 import br.com.febasi.ingot.version.Version;
@@ -92,10 +98,13 @@ public final class Workspace {
     private final PackageSource source;
     private final Parallel parallel;
     private final Consumer<String> warnings;
+    /** Information that is neither a warning nor a result, such as a prebuilt jar this build cannot use. */
+    private Consumer<String> notes = n -> {};
     private Manifest manifest;
     private List<Member> members;
     private Manifest combined;
     private TagTrust trust;
+    private TrustPolicy policy;
     /** Signer changes acknowledged with {@code --accept-signer}, by package path (ADR-0022). */
     private Map<String, String> acceptedSigners = Map.of();
 
@@ -158,12 +167,107 @@ public final class Workspace {
         return this;
     }
 
+    /**
+     * Where {@link #lock} reports information once per written lock, such as a prebuilt jar that
+     * does not fit this build (ADR-0027); nowhere by default.
+     *
+     * @return this workspace
+     */
+    public Workspace notes(Consumer<String> notes) {
+        this.notes = notes;
+        return this;
+    }
+
     /** The trust policy of the root manifest, read once ({@link TrustPolicy#load}). */
     private TagTrust trust() {
         if (trust == null) {
-            trust = new TagTrust(TrustPolicy.load(manifest().trust(), dir), m -> Parallel.warn(warnings, m));
+            policy = TrustPolicy.load(manifest().trust(), dir);
+            trust = new TagTrust(policy, m -> Parallel.warn(warnings, m));
         }
         return trust;
+    }
+
+    /**
+     * The prebuilt jars a build of {@code lock} may use instead of compiling (ADR-0027,
+     * docs/prebuilt.md), for {@code OutputCache.prebuilt}; empty unless the root manifest declares
+     * {@code [prebuilt] use = "signed"}. It reads tags from the local git cache only and asks
+     * {@code assets} for the jars; it never resolves.
+     */
+    public Optional<Prebuilts> prebuilts(Lockfile lock, ReleaseAssets assets, Consumer<String> warnings) {
+        if (!manifest().usesSignedPrebuilts()) {
+            return Optional.empty();
+        }
+        trust();
+        TrustPolicy rules = policy;
+        if (rules.mode() == TrustMode.OFF) {
+            warnings.accept("prebuilt: [prebuilt] use = \"signed\" needs a trust policy, and the trust mode is off; every package"
+                    + " is compiled from source (docs/prebuilt.md)");
+            return Optional.empty();
+        }
+        PackageSource local = source.offline().orElse(source);
+        return Optional.of(new Prebuilts(lock, e -> rules.rule(e.path()).filter(r -> !r.unsigned())
+                .flatMap(r -> local.signedTag(e.ref(), e.tag(), e.commit(), r.signers(), Prebuilt.MARKER)),
+                e -> rules.rule(e.path()).filter(r -> !r.unsigned() && r.trusts(e.signer())).isPresent(), assets, warnings));
+    }
+
+    /**
+     * Says once, when a lock is written, which recorded prebuilt jars this build list cannot use
+     * (ADR-0027 rule 3): builds then compile those packages without a word.
+     */
+    private void notePrebuilts(Resolution res, Map<String, Materialized> sources, Lockfile lock) {
+        if (lock.entries().stream().allMatch(e -> e.prebuilt().isEmpty())) {
+            return;
+        }
+        Map<String, Output> plan = new OutputCache(dir, w -> {}).plan(res, sources);
+        for (LockEntry e : lock.entries()) {
+            Output o = plan.get(e.path());
+            if (o == null || e.prebuilt().isEmpty()) {
+                continue;
+            }
+            Prebuilt.ineligible(Prebuilt.Statement.of(e).orElseThrow(), o, plan).ifPresent(why -> notes.accept("prebuilt: "
+                    + e.path() + " " + e.version() + " is compiled from source in this build: its prebuilt jar does not fit (" + why
+                    + ") (docs/prebuilt.md#what-qualifies)"));
+        }
+    }
+
+    /**
+     * The prebuilt statement to record for {@code p} (ADR-0027 rules 1 and 5): with the root's
+     * opt-in, a tag verified as signed by {@code signer} whose message states exactly one prebuilt
+     * jar for this package and version. The tag is verified again here, since a signature record
+     * does not cover the message. Empty otherwise.
+     */
+    private String prebuiltStatement(PackageSource from, ResolvedPackage p, String signer) {
+        if (signer.isEmpty() || p.tag() == null || p.tag().isEmpty() || !manifest().usesSignedPrebuilts() || policy == null) {
+            return "";
+        }
+        Optional<TrustPolicy.Rule> rule = policy.rule(p.path()).filter(r -> !r.unsigned());
+        if (rule.isEmpty()) {
+            return "";
+        }
+        Optional<SignedTag> tag = from.signedTag(p.ref(), p.tag(), p.commit(), rule.get().signers(), Prebuilt.MARKER);
+        if (tag.isEmpty() || !tag.get().signer().equals(signer)) {
+            return "";
+        }
+        List<Prebuilt.Statement> stated;
+        try {
+            stated = Prebuilt.statements(tag.get().message());
+        } catch (IngotException e) {
+            Parallel.warn(warnings, "prebuilt: tag " + p.tag() + " of " + p.path() + " has " + e.getMessage() + "; no prebuilt jar is"
+                    + " recorded for it (docs/prebuilt.md)");
+            return "";
+        }
+        if (stated.isEmpty()) {
+            return "";
+        }
+        List<Prebuilt.Statement> mine = stated.stream().filter(st -> st.path().equals(p.path()) && st.version().equals(p.version()))
+                .toList();
+        if (mine.size() == 1) {
+            return mine.getFirst().lockValue();
+        }
+        Parallel.warn(warnings, "prebuilt: tag " + p.tag() + " of " + p.path() + " states " + (mine.isEmpty() ? "a prebuilt jar for "
+                + stated.getFirst().path() + " " + stated.getFirst().version() : "more than one prebuilt jar") + "; none is recorded"
+                + " for " + p.path() + " " + p.version() + " (docs/prebuilt.md)");
+        return "";
     }
 
     /**
@@ -312,7 +416,7 @@ public final class Workspace {
         sameRevision(deps, dev);
         // The root keeps its [maven-repositories]: the standalone Maven resolution reads them from here.
         return new Manifest(root.source(), root.pkg(), deps, dev, root.workspace(), root.mavenRepositories(), BuildInfo.EMPTY,
-                Map.of(), root.trust());
+                Map.of(), root.trust(), root.prebuilt());
     }
 
     /** The package paths of the members. */
@@ -465,8 +569,9 @@ public final class Workspace {
             // is answered from the cache, where the record of its locked signer spares the check.
             Optional<LockEntry> settled = from == cache && cache != source
                     ? same.filter(e -> e.tag().equals(p.tag() == null ? "" : p.tag())) : Optional.empty();
-            return new Signed(tree, signer(trust, from, source, p, settled.map(LockEntry::signer).orElse(""),
-                    settled.map(LockEntry::bound).orElse(false)));
+            String signer = signer(trust, from, source, p, settled.map(LockEntry::signer).orElse(""),
+                    settled.map(LockEntry::bound).orElse(false));
+            return new Signed(tree, signer, prebuiltStatement(from, p, signer));
         })) {
             for (int i = 0; i < packages.size(); i++) {
                 ResolvedPackage p = packages.get(i);
@@ -480,7 +585,7 @@ public final class Workspace {
                 sources.put(p.path(), m);
                 entries.add(new LockEntry(p.path(), p.version(), p.ref().url(), p.ref().subdir(), p.tag() == null ? "" : p.tag(),
                         p.commit(), m.hash(), p.dependencies(), signed.signer(),
-                        !signed.signer().isEmpty() && trust.bound(p.path()) ? LockEntry.BOUND : ""));
+                        !signed.signer().isEmpty() && trust.bound(p.path()) ? LockEntry.BOUND : "", signed.prebuilt()));
             }
         }
         if (!locked) {
@@ -516,6 +621,7 @@ public final class Workspace {
         boolean changed = existing.map(l -> !l.equals(next)).orElse(true);
         if (write && changed) {
             writeLock(next);
+            notePrebuilts(res, sources, next);
         }
         return new LockResult(res, next, sources, changed, false);
     }
@@ -1133,10 +1239,11 @@ public final class Workspace {
         members = null;
         combined = null;
         trust = null;
+        policy = null;
     }
 
     /** A tree materialized for the lock and the signer to record for its tag. */
-    private record Signed(Materialized tree, String signer) {}
+    private record Signed(Materialized tree, String signer, String prebuilt) {}
 
     /**
      * The signer to record for {@code p}, checked through {@code from}. A settled package is
@@ -1235,6 +1342,9 @@ public final class Workspace {
             } else if (!old.get().equals(e) && old.get().equals(e.withSigner(old.get().signer()))) {
                 notes.add("changes the signer of " + e.path() + " from " + (old.get().signer().isEmpty() ? "none" : old.get().signer())
                         + " to " + (e.signer().isEmpty() ? "none" : e.signer()));
+            } else if (!old.get().equals(e) && old.get().equals(e.withPrebuilt(old.get().prebuilt()))) {
+                notes.add("changes the prebuilt jar of " + e.path() + " " + e.version() + (old.get().prebuilt().isEmpty() ? " (adds one)"
+                        : e.prebuilt().isEmpty() ? " (removes it)" : ""));
             } else if (!old.get().equals(e)) {
                 notes.add("changes " + e.path() + " " + old.get().version() + " to " + e.version());
             }
