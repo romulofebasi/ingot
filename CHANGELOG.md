@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Follows Conventional
 Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
 Versions before the baseline predate this changelog.
 
+## [0.10.0] - 2026-12-04
+
+### Features
+- **ING-19** Prebuilt binary release assets bound to signed tags (#132) ([`c50aaf0`](https://github.com/romulofebasi/ingot/commit/c50aaf0916fd35ea60e9c5db5db11a0ff062de2b)) [#132](https://github.com/romulofebasi/ingot/issues/132)
+- **ING-20** Add the IntelliJ plugin (#142) ([`44e5184`](https://github.com/romulofebasi/ingot/commit/44e5184a563f52e7d179d4fa18e03d0a01f0befc)) [#142](https://github.com/romulofebasi/ingot/issues/142)
+- **ING-60** Bind tag signatures to the package with bind = "message" (#129) ([`896bdff`](https://github.com/romulofebasi/ingot/commit/896bdff1ce1ae26a36ab7f35542fdb3ca6f543e2)) [#129](https://github.com/romulofebasi/ingot/issues/129)
+
+### Bug Fixes
+- **ING-71** Refuse git URLs that git can read as options or unsafe transports (#150) ([`bb0da49`](https://github.com/romulofebasi/ingot/commit/bb0da49a46ff480e9644f79392e34d0957d1a43a)) [#150](https://github.com/romulofebasi/ingot/issues/150)
+
+### Documentation
+- **ING-70** Make clear that Gradle and Maven need nothing installed (#145) ([`f253c41`](https://github.com/romulofebasi/ingot/commit/f253c41b1782dc5469fa32453b32718fec478e42)) [#145](https://github.com/romulofebasi/ingot/issues/145)
+- **ING-65** Plan Windows support and guided adoption (ADR-0028, ADR-0029) (#141) ([`a940513`](https://github.com/romulofebasi/ingot/commit/a940513b637f23485a02adc7266beb316d704af0)) [#141](https://github.com/romulofebasi/ingot/issues/141)
+- **ING-46** The bridges are on Maven Central, the plugin awaits the Portal review (#134) ([`40d0916`](https://github.com/romulofebasi/ingot/commit/40d09160a110a93f95d3b51479f389ff3a6568ad)) [#134](https://github.com/romulofebasi/ingot/issues/134)
 ## [0.9.1] - 2026-12-04
 
 ### Bug Fixes
