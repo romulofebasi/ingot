@@ -162,8 +162,9 @@ signer. A lock that lacks a signer the policy now verifies is out of date (`requ
 (`report`).
 
 Bundles carry no tags. When a vendored or imported tree serves a package and the cache has no
-mirror of it, the signer the lock records stands, after checking that the rule still trusts it;
-it was verified when the lock was written, and `--refresh` verifies it again from git.
+mirror of it, the signer the lock records stands, after checking that the rule still trusts it
+and, for a rule with `bind`, that the entry was verified with the binding; it was verified when
+the lock was written, and `--refresh` verifies it again from git.
 
 ## Signer changes
 
@@ -222,7 +223,14 @@ ingot-package: github.com/acme/money-java
 
 - The line is the prefix `ingot-package:`, one space and the package path exactly as the lock
   records it, on a line of its own: nothing before it, case-sensitive, and only spaces, tabs or a
-  carriage return after it. Text after the signature is not signed and never counts.
+  carriage return after it.
+- Only the signed message counts, and Ingot finds where the signature starts exactly as git does:
+  at the last line of the tag object that starts with an armor header (`-----BEGIN SSH
+  SIGNATURE-----` and the like), as written, never trimmed. A tag whose signature block could be
+  read two ways is refused under every rule, bound or not: an armor line that is indented, padded
+  or carries more than its header, more than one signature block, a block without its `-----END`
+  line, or anything after that line but a final newline. Otherwise text appended after a valid
+  signature, which git ignores when it verifies, could inject a line Ingot would read as signed.
 - A package in a repository subdirectory names its own path: the tag `ledger/v0.3.0` of
   `github.com/acme/mono/ledger` says `ingot-package: github.com/acme/mono/ledger`, not the
   repository path.
@@ -240,14 +248,26 @@ Writing the line: `ingot release --sign` adds it when it knows the package path,
 $ git tag -s v1.5.0 -m "money-java 1.5.0" -m "ingot-package: github.com/acme/money-java"
 ```
 
+What is recorded: a signer verified under a bound rule is written with `binding = "message"`
+next to it in `ingot.lock` ([lockfile](lockfile.md#fields)). Where Ingot cannot read the tag (a
+vendored or imported bundle without a mirror), it accepts the lock's signer for a bound rule only
+from an entry with that line; an entry locked before the rule had `bind` is refused, with a
+request to run `ingot lock --refresh` where the git host is reachable.
+
 Upgrading: adding `bind` to a rule changes the trust declarations, so the next `ingot lock`
 resolves and verifies the tags of the packages under it again; a record of a check made without
-the binding never stands for one with it. When the tags name their packages, the lock changes
-only in its `inputs` digest: the signer is the same, so there is nothing to acknowledge. When a
-tag does not name its package, `require` mode fails, and in `report` mode the package would lose
-its signer, which is a [signer change](#signer-changes) and needs `--accept-signer <path>=none`.
-Rules without `bind`, and the array form, are read as before, and their locks keep their digest
-and their fast path.
+the binding never stands for one with it. When the tags name their packages, each entry gains
+`binding = "message"` and the `inputs` digest changes; the signer is the same, so there is
+nothing to acknowledge. When a tag does not name its package, `require` mode fails, and in
+`report` mode the package would lose its signer, which is a [signer change](#signer-changes) and
+needs `--accept-signer <path>=none`. Rules without `bind`, and the array form, are read as
+before, and their locks keep their digest and their fast path.
+
+An organization cannot enforce `bind` through its policy file alone: a rule of `ingot.toml` with
+the same key replaces the policy file's rule, binding included, and the most specific key wins,
+so a project can declare an unbound rule for a package or a narrower prefix. The policy file is
+pinned by the project's hash and the manifest is reviewed, so such an override is a visible
+change, but it is the project's decision.
 
 ## Threat model and limits
 

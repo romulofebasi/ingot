@@ -38,7 +38,12 @@ import java.util.stream.Stream;
 final class TagVerifier {
     /** The kind of signature a tag object carries, from its armor line. */
     enum Kind {
-        NONE, OPENPGP, SSH, X509
+        NONE, OPENPGP, SSH, X509,
+        /**
+         * Where the signature starts is not certain: Ingot and git could read different signed
+         * messages, so the tag is refused (review of #129). {@link TagObject#problem()} says why.
+         */
+        AMBIGUOUS
     }
 
     /**
@@ -46,7 +51,7 @@ final class TagVerifier {
      * signed part only, from after the headers up to the signature, so text after the signature
      * never counts (ING-60).
      */
-    record TagObject(String object, String type, String tag, Kind signature, String message) {
+    record TagObject(String object, String type, String tag, Kind signature, String message, String problem) {
         /**
          * Whether the message names {@code path} (ING-60, docs/trust.md#binding-a-signature-to-the-package):
          * a line that is exactly {@code ingot-package: <path>}, with nothing before it, one space
@@ -81,6 +86,21 @@ final class TagVerifier {
         ARMOR.put("-----BEGIN SIGNED MESSAGE-----", Kind.X509);
     }
 
+    /** The kind of the armor header {@code line} starts with, as git matches it (a prefix), or {@code null}. */
+    private static Kind armor(String line) {
+        for (Map.Entry<String, Kind> e : ARMOR.entrySet()) {
+            if (line.startsWith(e.getKey())) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static String printable(String line) {
+        String s = line.replace("\r", "\\r").replace("\t", "\\t");
+        return "\"" + (s.length() > 80 ? s.substring(0, 80) + "..." : s) + "\"";
+    }
+
     private static final Pattern HEX = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
     private static final Pattern SSH_GOOD = Pattern.compile("Good \"git\" signature for (\\S+) with \\S+ key (SHA256:[A-Za-z0-9+/]{43})");
     private static final Pattern SSH_KEY = Pattern.compile("key (SHA256:[A-Za-z0-9+/]{43})");
@@ -113,18 +133,51 @@ final class TagVerifier {
         if (object == null || type == null || tag == null) {
             throw new IngotException("a tag object is malformed: it lacks its object, type or tag header");
         }
+        // The signature starts where git says it does (parse_signed_buffer): at the last line of the
+        // whole object that starts with an armor header, as it is, never stripped. Anything that could
+        // make Ingot and git disagree is refused (review of #129).
+        int bodyStart = end < 0 ? text.length() : end + 2;
+        int start = -1;
+        int begins = 0;
         Kind kind = Kind.NONE;
-        int signature = body.length();
+        String problem = null;
         int at = 0;
-        for (String line : body.split("\n", -1)) {
-            Kind k = ARMOR.get(line.strip());
-            if (k != null) {
-                kind = k;
-                signature = at;
+        for (String line : text.split("\n", -1)) {
+            Kind raw = armor(line);
+            if (raw != null) {
+                begins++;
+                start = at;
+                kind = raw;
+                if (!ARMOR.containsKey(line)) {
+                    problem = "an armor line carries more than its header: " + printable(line);
+                }
+            } else if (armor(line.strip()) != null) {
+                problem = "an armor line is indented or padded, which git does not read as a signature: " + printable(line);
             }
             at += line.length() + 1;
         }
-        return new TagObject(object, type, tag, kind, body.substring(0, Math.min(signature, body.length())));
+        if (problem == null && begins > 1) {
+            problem = "it holds " + begins + " signature blocks";
+        }
+        if (problem == null && start >= 0 && start < bodyStart) {
+            problem = "a signature block starts in the headers";
+        }
+        if (problem == null && start >= 0) {
+            String begin = text.substring(start, text.indexOf('\n', start) < 0 ? text.length() : text.indexOf('\n', start));
+            String endLine = "-----END " + begin.substring("-----BEGIN ".length());
+            int endAt = text.indexOf("\n" + endLine, start);
+            String rest = endAt < 0 ? null : text.substring(endAt + 1 + endLine.length());
+            if (rest == null) {
+                problem = "the signature block has no " + endLine + " line";
+            } else if (!rest.isEmpty() && !rest.equals("\n")) {
+                problem = "text follows the end of the signature block";
+            }
+        }
+        if (problem != null) {
+            return new TagObject(object, type, tag, Kind.AMBIGUOUS, "", problem);
+        }
+        String message = text.substring(Math.min(bodyStart, text.length()), start < 0 ? text.length() : Math.max(start, bodyStart));
+        return new TagObject(object, type, tag, kind, message, "");
     }
 
     /** The programs git runs to check a signature; tests replace them. */

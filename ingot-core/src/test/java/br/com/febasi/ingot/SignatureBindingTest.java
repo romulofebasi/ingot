@@ -102,6 +102,77 @@ class SignatureBindingTest {
     }
 
     @Test
+    void aBindingLineInjectedAfterTheSignatureIsRefused() throws IOException {
+        // A real tag alice signed for money, served by payments with two lines appended after the
+        // END line: git still verifies the original signature, and an indented armor line must not
+        // be taken for the start of the signature (review of #129).
+        keys.signTag(money, "v1.0.0", alice, "money 1.0.0\n\ningot-package: " + MONEY + "\n");
+        GitFixture payments = GitFixture.create(tmp.resolve("payments"));
+        payments.git("fetch", "--quiet", money.url(), "refs/tags/v1.0.0:refs/tags/v1.0.0");
+        String original = payments.git("cat-file", "tag", "v1.0.0");
+        Path forged = tmp.resolve("forged-tag");
+        Files.writeString(forged, original + "ingot-package: " + PAYMENTS + "\n -----BEGIN SSH SIGNATURE-----\n");
+        String oid = payments.git("hash-object", "-t", "tag", "-w", "--literally", forged.toString()).strip();
+        payments.git("update-ref", "refs/tags/v1.0.0", oid);
+        writeApp(PAYMENTS, payments.url(), "1.0.0", "", BOUND);
+
+        IngotException e = assertThrows(IngotException.class, () -> workspace().lock(false, true));
+
+        assertTrue(e.getMessage().contains("tag v1.0.0 of " + PAYMENTS), e.getMessage());
+        assertTrue(e.getMessage().contains("cannot tell where its signature starts"), e.getMessage());
+    }
+
+    /** Vendors the locked sources and empties the cache: tags can then only come from the lock. */
+    private void vendorAndForgetTheMirrors() throws IOException {
+        Files.writeString(app.resolve("ingot.toml"), Files.readString(app.resolve("ingot.toml"))
+                .replace("name = \"billing\"", "name = \"billing\"\ntransport = \"vendor\""));
+        workspace().vendor("ingot test");
+        deleteTree(tmp.resolve("home"));
+    }
+
+    @Test
+    void aVendoredEntryLockedWithoutTheBindingIsRefusedUnderABoundRule() throws IOException {
+        // The tag does not name money: a lock written before bind existed still records alice.
+        keys.signTag(money, "v1.0.0", alice);
+        writeApp(MONEY, money.url(), "1.0.0", "", UNBOUND);
+        vendorAndForgetTheMirrors();
+        assertEquals("", locked(MONEY).binding());
+        workspace().fetch();
+
+        Files.writeString(app.resolve("ingot.toml"), Files.readString(app.resolve("ingot.toml")).replace(UNBOUND, BOUND));
+        IngotException e = assertThrows(IngotException.class, () -> workspace().fetch());
+
+        assertTrue(e.getMessage().contains(MONEY), e.getMessage());
+        assertTrue(e.getMessage().contains("ingot lock --refresh"), e.getMessage());
+    }
+
+    @Test
+    void aVendoredEntryLockedUnderTheBindingStands() throws IOException {
+        keys.signTag(money, "v1.0.0", alice, "money 1.0.0\n\ningot-package: " + MONEY + "\n");
+        writeApp(MONEY, money.url(), "1.0.0", "", BOUND);
+        vendorAndForgetTheMirrors();
+        assertEquals("message", locked(MONEY).binding());
+        assertTrue(Files.readString(app.resolve("ingot.lock")).contains("binding = \"message\""));
+
+        assertEquals(1, workspace().fetch().size(), "the binding was checked when the lock was written");
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        if (!Files.exists(root)) {
+            return;
+        }
+        List<Path> all;
+        try (java.util.stream.Stream<Path> walk = Files.walk(root)) {
+            all = walk.sorted(java.util.Comparator.reverseOrder()).toList();
+        }
+        // Source trees are written read-only.
+        all.forEach(p -> p.toFile().setWritable(true));
+        for (Path p : all) {
+            Files.delete(p);
+        }
+    }
+
+    @Test
     void aCorrectlySignedTagWithoutTheLineFailsNamingThePackageTheTagAndTheRule() throws IOException {
         keys.signTag(money, "v1.0.0", alice);
         // Locked without the binding first: the signature record written then must not satisfy it.
@@ -118,7 +189,7 @@ class SignatureBindingTest {
     }
 
     @Test
-    void addingBindVerifiesAgainAndChangesNothingButTheInputsWhenTheLineIsThere() throws IOException {
+    void addingBindVerifiesAgainAndOnlyMarksTheEntryBoundWhenTheLineIsThere() throws IOException {
         keys.signTag(money, "v1.0.0", alice, "money 1.0.0\n\ningot-package: " + MONEY + "\n");
         writeApp(MONEY, money.url(), "1.0.0", "", UNBOUND);
         workspace().lock(false, true);
@@ -129,7 +200,9 @@ class SignatureBindingTest {
         workspace().lock(false, true);
 
         Lockfile after = Lockfile.read(app).orElseThrow();
-        assertEquals(before.entries(), after.entries(), "same signer, no signer change to acknowledge");
+        assertEquals(before.entries().stream().map(e -> new LockEntry(e.path(), e.version(), e.source(), e.subdir(), e.tag(), e.commit(),
+                e.hash(), e.dependencies(), e.signer(), LockEntry.BOUND)).toList(), after.entries(),
+                "same signer, no signer change to acknowledge; the entry records that the binding was checked");
         assertTrue(!before.inputs().equals(after.inputs()), "the rule is part of the inputs");
         assertTrue(git.calls().contains("verify-tag"), "a record made without the binding does not count: " + git.calls());
     }

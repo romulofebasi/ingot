@@ -13,7 +13,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 class TagMessageBindingTest {
     private static final String PATH = "example.com/acme/money";
     private static final String HEADERS = "object " + "a".repeat(40) + "\ntype commit\ntag v1.0.0\ntagger T <t@example.invalid> 0 +0000\n\n";
-    private static final String SIGNATURE = "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n";
+    private static final String SIGNATURE_TEXT = "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n";
+    private static final String SIGNATURE = SIGNATURE_TEXT;
 
     private static TagVerifier.TagObject tag(String message) {
         return TagVerifier.parse((HEADERS + message + SIGNATURE).getBytes(StandardCharsets.UTF_8));
@@ -49,10 +50,29 @@ class TagMessageBindingTest {
     }
 
     @Test
-    void textAfterTheSignatureIsNotSignedAndNeverCounts() {
-        byte[] raw = (HEADERS + "release\n" + SIGNATURE + "ingot-package: " + PATH + "\n").getBytes(StandardCharsets.UTF_8);
-        TagVerifier.TagObject t = TagVerifier.parse(raw);
+    void aCleanSignatureBlockIsReadAsGitReadsIt() {
+        TagVerifier.TagObject t = tag("money 1.0.0\n\ningot-package: " + PATH + "\n");
         assertEquals(TagVerifier.Kind.SSH, t.signature());
+        assertEquals("money 1.0.0\n\ningot-package: " + PATH + "\n", t.message());
+    }
+
+    /** Anything that could make Ingot and git disagree on where the signature starts is refused (review of #129). */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        // The bypass: text after the END line, ending with an indented armor line git ignores.
+        "release\n" + SIGNATURE_TEXT + "ingot-package: " + PATH + "\n -----BEGIN SSH SIGNATURE-----\n",
+        "release\n" + SIGNATURE_TEXT + "ingot-package: " + PATH + "\n",
+        "release\n" + SIGNATURE_TEXT + "\n",
+        "release\n -----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n",
+        "release\n-----BEGIN SSH SIGNATURE-----\r\nU1NIU0lH\n-----END SSH SIGNATURE-----\n",
+        "release\n-----BEGIN SSH SIGNATURE----- x\nU1NIU0lH\n-----END SSH SIGNATURE-----\n",
+        "release\n" + SIGNATURE_TEXT + SIGNATURE_TEXT,
+        "release\n-----BEGIN PGP SIGNATURE-----\nabc\n-----END SSH SIGNATURE-----\n",
+        "release\n-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n",
+    })
+    void anAmbiguousSignatureBlockIsRefused(String raw) {
+        TagVerifier.TagObject t = TagVerifier.parse((HEADERS + raw).getBytes(StandardCharsets.UTF_8));
+        assertEquals(TagVerifier.Kind.AMBIGUOUS, t.signature(), t.problem());
         assertFalse(t.names(PATH));
     }
 }

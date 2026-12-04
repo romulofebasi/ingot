@@ -36,6 +36,11 @@ final class TagTrust {
         return policy.mode() == TrustMode.OFF;
     }
 
+    /** Whether the rule for {@code path} binds signatures to the package (ING-60). */
+    boolean bound(String path) {
+        return policy.rule(path).map(r -> r.bound() && !r.unsigned()).orElse(false);
+    }
+
     /**
      * The signer to record for {@code tag} of {@code ref} at {@code commit}, or empty when none is
      * recorded (mode off, an exempt package, or a failure reported in report mode).
@@ -46,7 +51,7 @@ final class TagTrust {
      * @throws IngotException in require mode, when the tag does not pass
      */
     String check(PackageSource source, PackageSource fallback, PackageRef ref, String version, String tag, String commit,
-            String recorded) {
+            String recorded, boolean recordedBound) {
         if (off()) {
             return "";
         }
@@ -73,9 +78,15 @@ final class TagTrust {
         return switch (s.status()) {
             case VERIFIED -> s.signer();
             case UNAVAILABLE -> {
-                // A bundle or an imported tree without a mirror: the lock's signer, verified when it was written, stands.
-                if (!recorded.isEmpty() && rule.trusts(recorded)) {
+                // A bundle or an imported tree without a mirror: the lock's signer, verified when it was written,
+                // stands; under a binding rule only when it was verified with the binding (review of #129).
+                if (!recorded.isEmpty() && rule.trusts(recorded) && (!rule.bound() || recordedBound)) {
                     yield recorded;
+                }
+                if (!recorded.isEmpty() && rule.trusts(recorded)) {
+                    yield refuse(Lockfile.FILE_NAME + " records the signer of " + on + " from a check without the binding that "
+                            + rule.describe() + " requires, and this source cannot read the tag to check it (" + s.detail()
+                            + "). Run `ingot lock --refresh` where the git host is reachable and commit the result");
                 }
                 yield refuse("cannot check the signature of " + on + ": " + s.detail());
             }
@@ -103,11 +114,15 @@ final class TagTrust {
         if (off()) {
             return;
         }
-        String found = check(source, null, e.ref(), e.version(), e.tag(), e.commit(), e.signer());
+        String found = check(source, null, e.ref(), e.version(), e.tag(), e.commit(), e.signer(), e.bound());
         if (!e.signer().isEmpty() && !found.equals(e.signer())) {
             throw new IngotException(Lockfile.FILE_NAME + " records the signer " + e.signer() + " for " + e.path() + " " + e.version()
                     + ", but its tag " + e.tag() + (found.isEmpty() ? " is not verified as signed by it" : " is signed by " + found)
                     + ". A change of signer is never accepted silently (docs/trust.md#signer-changes).");
+        }
+        if (!found.isEmpty() && bound(e.path()) && !e.bound()) {
+            refuse(Lockfile.FILE_NAME + " records the signer of " + e.path() + " " + e.version() + " without the binding its trust"
+                    + " rule now requires; run `ingot lock` and commit the result");
         }
         if (e.signer().isEmpty() && !found.isEmpty()) {
             refuse(Lockfile.FILE_NAME + " records no signer for " + e.path() + " " + e.version() + ", which the trust policy verifies as "

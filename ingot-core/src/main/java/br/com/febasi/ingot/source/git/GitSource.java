@@ -601,6 +601,8 @@ public final class GitSource implements PackageSource {
                     + ": a signature made for one tag name is never accepted for another");
         }
         TagSignature result = switch (t.signature()) {
+            case AMBIGUOUS -> TagSignature.of(TagSignature.Status.UNTRUSTED, "", "Ingot cannot tell where its signature starts ("
+                    + t.problem() + "), so it is refused");
             case NONE -> TagSignature.of(TagSignature.Status.UNSIGNED, "", "an annotated tag without a signature");
             case X509 -> TagSignature.of(TagSignature.Status.UNSUPPORTED, "", "an X.509 signature (such as gitsign), which"
                     + " Ingot does not verify yet");

@@ -41,7 +41,7 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
         List<ProcessorPath> processorPaths) {
     public static final String FILE_NAME = "ingot.lock";
     public static final int FORMAT = 1;
-    private static final Set<String> KEYS = Set.of("path", "version", "source", "subdir", "tag", "commit", "hash", "signer",
+    private static final Set<String> KEYS = Set.of("path", "version", "source", "subdir", "tag", "commit", "hash", "signer", "binding",
             "dependencies");
     /** A recorded signer (ADR-0022): an SSH key fingerprint or a full OpenPGP fingerprint. */
     private static final java.util.regex.Pattern SIGNER = java.util.regex.Pattern.compile(
@@ -218,6 +218,10 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
                 // byte for byte what Ingot 0.8 wrote.
                 field(sb, "signer", e.signer());
             }
+            if (!e.binding().isEmpty()) {
+                // Only for a signer verified under bind = "message" (ING-60).
+                field(sb, "binding", e.binding());
+            }
             list(sb, "dependencies", e.dependencies());
         }
         return sb.toString();
@@ -345,9 +349,14 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
             throw new TomlException(t.entry("signer").valuePosition(),
                     "signer must be ssh:SHA256:<fingerprint> or openpgp:<full fingerprint>; regenerate the file with `ingot lock`");
         }
+        String binding = optional(t, "binding");
+        if (!binding.isEmpty() && (!binding.equals(LockEntry.BOUND) || signer.isEmpty())) {
+            throw new TomlException(t.entry("binding").valuePosition(), "binding must be \"" + LockEntry.BOUND
+                    + "\", next to a signer; regenerate the file with `ingot lock`");
+        }
         return new LockEntry(required(t, "path", "package"), required(t, "version", "package"), required(t, "source", "package"),
                 subdir, optional(t, "tag"), required(t, "commit", "package"), required(t, "hash", "package"),
-                strings(t, "dependencies"), signer);
+                strings(t, "dependencies"), signer, binding);
     }
 
     private static MavenLockEntry mavenEntry(TomlTable t) {
