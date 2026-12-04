@@ -57,6 +57,25 @@ template; the febasi.com.br endpoint renders the same template, so change both t
 | `pinned` | The build verifies an `ingot.lock` |
 | `git-native` | The project uses Ingot |
 
+Add one to your README:
+
+```markdown
+[![ingot: package](https://febasi.com.br/badges/ingot/package.svg)](https://febasi.com.br/products/ingot)
+[![ingot: pinned](https://febasi.com.br/badges/ingot/pinned.svg)](https://febasi.com.br/products/ingot)
+[![ingot: git-native](https://febasi.com.br/badges/ingot/git-native.svg)](https://febasi.com.br/products/ingot)
+```
+
+<p>
+  <img src="assets/badges/ingot-package.svg" alt="ingot: package">&nbsp;
+  <img src="assets/badges/ingot-pinned.svg" alt="ingot: pinned">&nbsp;
+  <img src="assets/badges/ingot-git-native.svg" alt="ingot: git-native">&nbsp;&nbsp;
+  <img src="assets/badges/ingot-package-hallmark-dark.svg" alt="Ingot package hallmark">
+</p>
+
+The same SVGs live in [`assets/badges/`](assets/badges) for projects that prefer to vendor
+them, and `.json` instead of `.svg` gives a [shields.io endpoint](https://shields.io/badges/endpoint-badge)
+to restyle them ([hosted endpoint](#hosted-endpoint)).
+
 Styles: `flat` (20 px, for badge rows) and `hallmark` (28 px plaque, dark and light).
 Regenerate with `python3 scripts/brand/badges.py`, which also prints shields.io URLs
 that embed the mark as a logo.

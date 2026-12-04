@@ -32,6 +32,21 @@ hash = "sha256:41d7...9b3c"
 dependencies = ["github.com/acme/decimal-java"]
 ```
 
+## The hallmark
+
+Real ingots are stamped with what makes them trustworthy: purity, weight, serial. Every
+package in `ingot.lock` carries the same kind of stamp.
+
+<p align="center">
+  <img src="assets/brand/hallmark-copper.svg" width="440" alt="Ingot hallmark: tag 1.4.2, commit a91f3c0, sha256 41d79b">
+</p>
+
+| Stamp | Lock field | What it protects against |
+| :-- | :-- | :-- |
+| Tag | `version`, `tag` | Ambiguity: the version is the tag a maintainer published |
+| Commit | `commit` | A moved tag: resolution fails and names both commits |
+| SHA-256 | `hash` | A rewritten history or a tampered cache: the content itself is checked |
+
 ## Fields
 
 | Field | Meaning |

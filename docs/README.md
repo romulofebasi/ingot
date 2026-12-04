@@ -1,0 +1,66 @@
+# Ingot documentation
+
+Start with the [README](../README.md) for the five-minute tour. The guides below go deeper,
+grouped by what you are doing.
+
+## Get started
+
+| Guide | For |
+| :-- | :-- |
+| [Install](install.md) | The native binary, the Gradle plugin, the Maven extension, checking signatures, building from source |
+| [Commands](commands.md) | Every `ingot` command, the shared options and the environment variables |
+| [Manifest reference](manifest.md) | Every key of `ingot.toml`, packages in repository subdirectories and workspaces |
+
+## Use it with your build
+
+| Guide | For |
+| :-- | :-- |
+| [Gradle settings plugin](gradle-plugin.md) | Setup, `ingot(...)`, binary and source modes, locked mode, IDE check |
+| [Maven core extension](maven-extension.md) | Setup, coordinates, locked mode, IDE check |
+| [Standalone mode](standalone.md) | `ingot build`, `test`, `run` and `package` without Gradle or Maven |
+| [Maven artifacts in standalone mode](maven-artifacts.md) | `ingot-maven-resolver`, mediation, `provides`, repositories, credentials, the `[[maven]]` lock section |
+| [Build customization](build-customization.md) | Where scopes, exclusions, shading, ProGuard, signing and other build steps live in each mode |
+| [IDE integration](ide-integration.md) | IntelliJ, Eclipse, VS Code and others: bridges, `ingot ide sync`, `ingot lsp` |
+
+## Lock, verify and trust
+
+| Guide | For |
+| :-- | :-- |
+| [Lockfile](lockfile.md) | The `ingot.lock` format, the hallmark and the verification rules |
+| [Security model](security.md) | What Ingot protects against, what it does not, and the git binary it runs |
+| [Freshness](freshness.md) | `ingot outdated`, `ingot update` and update hints |
+| [Why](why.md) | `ingot why` and `why-not`: the requirement chain behind each version |
+| [SBOM and licenses](sbom.md) | `ingot sbom` (CycloneDX, SPDX), `ingot licenses` and license policies |
+
+## CI and teams
+
+| Guide | For |
+| :-- | :-- |
+| [CI recipes](ci.md) | Locked builds, the moved-tag watch and update pull requests |
+| [Cache directories](cache.md) | `ingot store export` and `import` for CI and team caches, with a GitHub Actions example |
+| [Vendoring](vendor.md) | `ingot vendor`, builds without credentials |
+| [Trusted export](trusted-export.md) | Private packages in credentialless pull-request CI, with a GitHub Actions example |
+| [Bundles and `ingot.provenance`](bundle.md) | The bundle format and its verification |
+| [The store](store.md) | The content-addressed store, link modes and `ingot store prune` |
+
+## How it works
+
+| Guide | For |
+| :-- | :-- |
+| [Architecture](architecture.md) | Components, resolution, caches, trust boundaries |
+| [`ingot.model/1`](model.md) | The contract every integration consumes |
+| [Native image](native-image.md) | Building the native CLI and its reachability metadata |
+| [Benchmarks](benchmarks.md) | Method, budgets, results and the comparison with Maven and Gradle |
+| [Comparison with existing tools](comparison.md) | Maven, Gradle source dependencies, JitPack, Bazel, Go modules, SwiftPM, Cargo and others |
+| [Architecture decision records](adr/index.md) | Every design decision, with its context and status |
+
+## Project
+
+| Document | For |
+| :-- | :-- |
+| [Roadmap](../ROADMAP.md) | Releases, issue by issue; [ideas and reasoning](roadmap-ideas.md) behind the later ones |
+| [Changelog](../CHANGELOG.md) | What changed in each release |
+| [Contributing](../CONTRIBUTING.md) | Setup, workflow, tests, DCO and using a local build |
+| [Releasing](../RELEASING.md) | How a release is cut, published and verified |
+| [Brand and badges](brand.md) | The marks, colors and the badges for your repository |
+| [Governance](../GOVERNANCE.md), [Support](../SUPPORT.md), [Security policy](../SECURITY.md) | How the project is run, where to ask, how to report a vulnerability |

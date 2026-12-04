@@ -168,7 +168,7 @@ URL; the `PackageRef` the resolver passes to the source carries the subdirectory
 members are added to the root requirements and never resolved from git.
 
 MVS never picks "the latest tag". It picks the highest version **someone asked for**.
-Upgrading is an explicit act (`ingot update`, planned) that edits a manifest, so a
+Upgrading is an explicit act ([`ingot update`](freshness.md)) that edits a manifest, so a
 new upstream release can never change a build by itself.
 
 ### Parallel resolution
@@ -452,6 +452,10 @@ not mixed with new behavior.
 | Bridge | Gradle or Maven, git packages as source projects | Existing projects |
 | Hybrid | Gradle or Maven, consuming jars Ingot compiled once per machine | Speed without migrating |
 | Standalone (opt-in) | `ingot build`, `test`, `run`, `package` | Projects without custom build logic |
+
+The Maven extension uses bridge mode; the Gradle plugin defaults to hybrid (binary mode) and
+builds a package from source with `ingot { source("<path>") }` or all of them with
+`ingot { mode = "source" }` ([Gradle plugin](gradle-plugin.md)).
 
 ## Performance
 

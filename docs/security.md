@@ -52,7 +52,7 @@ flowchart LR
   change what you build until `ingot fetch --verify` hashes every tree again. CI that
   restores the cache should run it ([verify once](lockfile.md#verify-once)).
 - **Authenticity of the first resolution.** The first `ingot lock` trusts whatever the
-  host serves. Signed tags and release signatures are planned for v1.0.0.
+  host serves. Signed tags and a trust policy are planned for v0.9.0 ([ADR-0022](adr/0022-signed-tags-and-trust-policy.md)).
 
 ## The git binary
 
