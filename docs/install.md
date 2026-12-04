@@ -157,9 +157,14 @@ doctor: 6 ok, 1 warning, 1 failure
 | `trust` | With a [trust policy](trust.md): `ssh-keygen` or `gpg` on `PATH` for the signature kinds its signers use |
 
 Each line is `ok`, `warn` or `fail`; the command exits with 1 when any check fails. `--json`
-prints the same as `ingot.doctor/1` for tools. `--online` adds one `git ls-remote` per distinct
-host of the manifests, with the git credentials you already use, to show that they reach every
-host; it prints the host, never the URL, and removes user information from git's messages.
+prints the same as `ingot.doctor/1` for tools
+([`schemas/ingot.doctor-1.schema.json`](../schemas/ingot.doctor-1.schema.json)). `--online` adds
+one `git ls-remote` per distinct host of the manifests, with the git credentials you already
+use, to show that they reach every host; it prints the host, never the URL, and removes user
+information from git's messages. git runs without a terminal prompt, and SSH in batch mode
+unless you set an SSH command yourself (`GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`,
+which are left as they are). A host that has not answered after 15 seconds is a warning, and
+git is stopped with every process it started.
 
 ## Checking what you install
 

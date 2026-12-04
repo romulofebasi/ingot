@@ -20,6 +20,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -61,9 +62,13 @@ public final class Doctor {
     /** The user information of a URL ({@code https://user:token@host}), which is never printed. */
     private static final Pattern USERINFO = Pattern.compile("(?i)\\b([a-z][a-z0-9+.-]*://)[^/\\s@'\"]*@");
 
+    /** How long {@code --online} waits for one host before it reports it as not answering. */
+    public static final Duration HOST_TIMEOUT = Duration.ofSeconds(15);
+
     private final Path home;
     private final GitRunner git;
     private final Machine machine;
+    private final Duration hostTimeout;
 
     /**
      * @param home {@code INGOT_HOME}
@@ -71,9 +76,15 @@ public final class Doctor {
      * @param machine the machine to read
      */
     public Doctor(Path home, GitRunner git, Machine machine) {
+        this(home, git, machine, HOST_TIMEOUT);
+    }
+
+    /** With {@code hostTimeout} in place of {@link #HOST_TIMEOUT}; tests shorten it. */
+    public Doctor(Path home, GitRunner git, Machine machine, Duration hostTimeout) {
         this.home = home;
         this.git = git;
         this.machine = machine;
+        this.hostTimeout = hostTimeout;
     }
 
     /** Every check for the project in {@code dir}; with {@code online}, one {@code git ls-remote} per host too. */
@@ -433,14 +444,23 @@ public final class Doctor {
             checks.add(Check.ok("hosts", "no git dependencies to reach"));
             return checks;
         }
+        Map<String, String> environment = batchEnvironment();
+        long seconds = hostTimeout.toSeconds();
         first.forEach((host, url) -> {
-            GitRunner.Result r;
+            Optional<GitRunner.Result> answer;
             try {
-                r = git.run(null, List.of("ls-remote", url, "HEAD"));
+                answer = git.run(null, List.of("ls-remote", url, "HEAD"), environment, hostTimeout);
             } catch (IngotException e) {
                 checks.add(Check.fail("host", host + ": git cannot be started", "see the git check above"));
                 return;
             }
+            if (answer.isEmpty()) {
+                checks.add(Check.warn("host", host + " did not answer in " + (seconds > 0 ? seconds + " s" : hostTimeout.toMillis() + " ms"),
+                        "check the network, and that git reaches " + host + " without asking anything (an SSH host key to"
+                                + " accept, a credential helper that prompts): run `git ls-remote` with the URL of a package on it"));
+                return;
+            }
+            GitRunner.Result r = answer.get();
             if (r.exitCode() == 0) {
                 checks.add(Check.ok("host", host + ": reachable with your git credentials"));
             } else {
@@ -451,6 +471,30 @@ public final class Doctor {
             }
         });
         return checks;
+    }
+
+    /**
+     * The environment of {@code git ls-remote}: no terminal prompt, and SSH in batch mode so a
+     * host key or passphrase question fails instead of waiting. SSH is only put in batch mode when
+     * the user has not chosen an SSH command ({@code GIT_SSH_COMMAND}, {@code GIT_SSH} or
+     * {@code core.sshCommand}), which is left exactly as it is.
+     */
+    private Map<String, String> batchEnvironment() {
+        Map<String, String> environment = new LinkedHashMap<>();
+        environment.put("GIT_TERMINAL_PROMPT", "0");
+        if (machine.env().containsKey("GIT_SSH_COMMAND") || machine.env().containsKey("GIT_SSH")) {
+            return environment;
+        }
+        try {
+            GitRunner.Result r = git.run(null, List.of("config", "--get", "core.sshCommand"));
+            if (r.exitCode() == 0 && !r.out().isBlank()) {
+                return environment;
+            }
+        } catch (IngotException e) {
+            return environment;
+        }
+        environment.put("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+        return environment;
     }
 
     /** The host of a git URL, without user information: {@code github.com}, {@code git.acme.com:8443}, or {@code local}. */

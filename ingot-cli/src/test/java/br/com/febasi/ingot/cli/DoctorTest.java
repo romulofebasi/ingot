@@ -11,6 +11,8 @@ import br.com.febasi.ingot.cli.adopt.Machine;
 import br.com.febasi.ingot.json.Json;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.testing.GitFixture;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.PrintStream;
@@ -26,6 +28,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * {@code ingot doctor} (ING-68): every check is made to fail, or to warn where a warning is the
@@ -334,6 +338,60 @@ class DoctorTest {
     }
 
     @Test
+    void sshRunsInBatchModeUnlessTheUserChoseAnSshCommand() throws Exception {
+        Path configured = tmp.resolve("core-ssh-command");
+        // A git that reports the SSH command it would use, and has core.sshCommand set when the file exists.
+        git = new GitRunner(executable(tmp.resolve("ssh/git"), """
+                [ "$1" = --version ] && { echo 'git version 2.47.0'; exit 0; }
+                [ "$1" = config ] && { [ -f "%s" ] && { echo 'ssh -i ~/.ssh/work'; exit 0; }; exit 1; }
+                echo "ssh command: [$GIT_SSH_COMMAND] prompt: [$GIT_TERMINAL_PROMPT]" >&2
+                exit 128
+                """.formatted(configured)).toString());
+        Files.writeString(project.resolve("ingot.toml"), """
+                [package]
+                name = "app"
+
+                [dependencies]
+                "example.com/acme/lib" = { version = "1.0.0", git = "git@git.example.com:acme/lib.git" }
+                """);
+        java.util.function.Supplier<String> summary = () -> checks(true).stream().filter(c -> c.id().equals("host")).findFirst()
+                .orElseThrow().summary();
+        assertEquals("git.example.com: ssh command: [ssh -o BatchMode=yes] prompt: [0]", summary.get());
+        Files.writeString(configured, "");
+        assertEquals("git.example.com: ssh command: [] prompt: [0]", summary.get(), "core.sshCommand is left alone");
+        Files.delete(configured);
+        env.put("GIT_SSH_COMMAND", "ssh -F ~/.ssh/work.conf");
+        assertEquals("git.example.com: ssh command: [] prompt: [0]", summary.get(), "GIT_SSH_COMMAND is left alone");
+    }
+
+    @Test
+    void aHostThatDoesNotAnswerIsAWarningAndGitIsKilled() throws Exception {
+        Path pid = tmp.resolve("ls-remote.pid");
+        // A git whose ls-remote hangs, as one waiting for an SSH host key would; its child records its pid.
+        git = new GitRunner(executable(tmp.resolve("hanging/git"), """
+                [ "$1" = --version ] && { echo 'git version 2.47.0'; exit 0; }
+                [ "$1" = config ] && exit 1
+                sh -c 'echo $$ > "%s"; exec sleep 60'
+                """.formatted(pid)).toString());
+        Files.writeString(project.resolve("ingot.toml"), """
+                [package]
+                name = "app"
+
+                [dependencies]
+                "example.com/acme/slow" = { version = "1.0.0", git = "https://git.example.com/acme/slow.git" }
+                """);
+        Machine machine = new Machine(os, Map.copyOf(env), p -> fileSystem, p -> free);
+        long start = System.nanoTime();
+        Check host = new Doctor(home, git, machine, java.time.Duration.ofMillis(800)).checks(project, true).stream()
+                .filter(c -> c.id().equals("host")).findFirst().orElseThrow();
+        assertTrue(System.nanoTime() - start < 20_000_000_000L, "the doctor does not wait for the host");
+        warns(host, "git ls-remote");
+        assertEquals("git.example.com did not answer in 800 ms", host.summary());
+        long child = Long.parseLong(Files.readString(pid).strip());
+        assertFalse(ProcessHandle.of(child).map(ProcessHandle::isAlive).orElse(false), "the processes git started are killed");
+    }
+
+    @Test
     void theCommandPrintsJsonAndExitsWithOneOnAFailure() throws Exception {
         Files.writeString(tmp.resolve("a-file"), "");
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -342,8 +400,13 @@ class DoctorTest {
                 .run(new String[] {"doctor", "--json"});
         assertEquals(1, code, out.toString(StandardCharsets.UTF_8));
         String json = out.toString(StandardCharsets.UTF_8);
-        assertTrue(json.contains("\"schema\": \"ingot.doctor/1\""), json);
-        assertTrue(json.contains("\"failed\": true"), json);
+        Path schema = Path.of(System.getProperty("ingot.schemas"), "ingot.doctor-1.schema.json");
+        JsonNode doc = new ObjectMapper().readTree(json);
+        assertEquals(List.of(), SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12).getSchema(Files.readString(schema))
+                .validate(doc), json);
+        assertEquals("ingot.doctor/1", doc.get("schema").asString());
+        assertTrue(doc.get("failed").asBoolean(), json);
+        assertEquals("fail", doc.get("checks").get(2).get("status").asString(), json);
         assertEquals(2, new Main(o, o, Map.of(), project).run(new String[] {"doctor", "--fix"}), "an unknown option is a usage error");
     }
 }
