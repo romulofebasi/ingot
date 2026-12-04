@@ -38,7 +38,7 @@ verifies it against `SHA256SUMS`, and installs `ingot` to `~/.local/bin` (or
 otherwise.
 
 ```console
-$ sh scripts/install.sh 0.8.0
+$ sh scripts/install.sh 0.9.0
 ```
 
 ### By hand
@@ -47,7 +47,7 @@ While the repository is private, download with an authenticated
 [GitHub CLI](https://cli.github.com) and check the archive before installing it:
 
 ```console
-$ v=0.8.0; a=ingot-$v-macos-arm64.tar.gz
+$ v=0.9.0; a=ingot-$v-macos-arm64.tar.gz
 $ gh release download v$v -R romulofebasi/ingot -p "$a" -p SHA256SUMS
 $ grep " $a\$" SHA256SUMS | shasum -a 256 -c -
 $ tar -xzf "$a" && install -m 0755 "ingot-$v-macos-arm64/ingot" ~/.local/bin/ingot
@@ -67,7 +67,7 @@ A settings plugin, `br.com.febasi.ingot`, next to `ingot.toml`:
 
 ```kotlin
 // settings.gradle.kts
-plugins { id("br.com.febasi.ingot") version "0.8.0" }
+plugins { id("br.com.febasi.ingot") version "0.9.0" }
 ```
 
 The release pipeline publishes it to the Gradle Plugin Portal and Maven Central. Publication
@@ -85,7 +85,7 @@ A core extension for Maven 3.9 or newer, next to `ingot.toml`:
   <extension>
     <groupId>br.com.febasi.ingot</groupId>
     <artifactId>ingot-maven-extension</artifactId>
-    <version>0.8.0</version>
+    <version>0.9.0</version>
   </extension>
 </extensions>
 ```
