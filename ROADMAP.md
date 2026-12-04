@@ -16,8 +16,8 @@ Last updated: 2026-11-30
 | **v0.5.0** | Maven bridge, vendoring and trusted export | Tagged |
 | **v0.6.0** | Private libraries in CI and freshness | Tagged |
 | **v0.7.0** | Standalone build and native distribution | Tagged (GitHub only; Maven Central and the Plugin Portal on going public) |
-| **v0.8.0** | Explain and account: `ingot why`, SBOM and licenses | Planned |
-| **v0.9.0** | Supply chain trust: signed tags, trust policy, verified semver | Planned |
+| **v0.8.0** | Explain and account: `ingot why`, SBOM and licenses | Tagged (GitHub only) |
+| **v0.9.0** | Supply chain trust: signed tags, trust policy, verified semver | In progress |
 | **v1.0.0** | Stable contracts and public organization | Planned |
 | **v1.1.0** | Agents and everyday fixes: `ingot mcp`, local patches | Planned |
 | **v1.2.0** | Organization scale: dependency index, verified binaries | Planned |
