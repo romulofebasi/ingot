@@ -84,6 +84,14 @@ class JvmDelegateTest {
     }
 
     @Test
+    void theClassPathWildcardIsAStringNeverAPath() {
+        // Path.of("*") throws on Windows; the launcher expands the wildcard itself.
+        assertEquals("C:\\Program Files\\ingot\\lib\\*", JvmDelegate.wildcardClassPath("C:\\Program Files\\ingot\\lib", '\\'));
+        assertEquals("C:\\ingot\\lib\\*", JvmDelegate.wildcardClassPath("C:\\ingot\\lib\\", '\\'));
+        assertEquals("/opt/ingot/lib/*", JvmDelegate.wildcardClassPath("/opt/ingot/lib", '/'));
+    }
+
+    @Test
     void variableNamesIgnoreCaseOnlyOnWindows() {
         assertEquals("x", JvmDelegate.variable(Map.of("Path", "x"), "PATH", true));
         assertNull(JvmDelegate.variable(Map.of("Path", "x"), "PATH", false));

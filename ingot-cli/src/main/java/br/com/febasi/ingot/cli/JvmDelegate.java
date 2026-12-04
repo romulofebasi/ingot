@@ -68,7 +68,8 @@ final class JvmDelegate {
         } catch (IOException e) {
             throw new IngotException("cannot write the arguments of the JVM: " + e.getMessage(), e);
         }
-        ProcessBuilder pb = new ProcessBuilder(java.toString(), "-cp", lib.resolve("*").toString(), Main.class.getName()).inheritIO();
+        ProcessBuilder pb = new ProcessBuilder(java.toString(), "-cp", wildcardClassPath(lib.toString(), java.io.File.separatorChar),
+                Main.class.getName()).inheritIO();
         pb.environment().put(Main.DELEGATED, "1");
         pb.environment().put(ARGS, argsFile.toString());
         try {
@@ -97,6 +98,15 @@ final class JvmDelegate {
                 // A temporary file; the system cleans it up.
             }
         }
+    }
+
+    /**
+     * The class path {@code <lib>/*}, which the {@code java} launcher expands to every jar in
+     * {@code lib}. Built as a string: {@code *} is not a file name on Windows, so it never goes
+     * through {@link Path}, which refuses it there.
+     */
+    static String wildcardClassPath(String lib, char separator) {
+        return lib.endsWith(String.valueOf(separator)) ? lib + "*" : lib + separator + "*";
     }
 
     /** How long a stopped JVM gets to run its own shutdown hooks before it is killed. */
