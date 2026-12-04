@@ -162,8 +162,9 @@ signer. A lock that lacks a signer the policy now verifies is out of date (`requ
 (`report`).
 
 Bundles carry no tags. When a vendored or imported tree serves a package and the cache has no
-mirror of it, the signer the lock records stands, after checking that the rule still trusts it;
-it was verified when the lock was written, and `--refresh` verifies it again from git.
+mirror of it, the signer the lock records stands, after checking that the rule still trusts it
+and, for a rule with `bind`, that the entry was verified with the binding; it was verified when
+the lock was written, and `--refresh` verifies it again from git.
 
 ## Signer changes
 
@@ -203,21 +204,85 @@ trusts the record of the locked signer. This is the same deferral as for a moved
 ([the fast path](lockfile.md#what-it-checks-and-what-it-does-not)); a scheduled
 `ingot lock --locked --refresh` reports both.
 
+## Binding a signature to the package
+
+A rule in table form can require the signed tag message to name the package (ING-60):
+
+```toml
+[trust-packages]
+"github.com/acme" = { signers = ["release-bot"], bind = "message" }
+"github.com/acme/legacy-java" = ["release-bot"]   # the array form: no binding
+```
+
+`{ signers = [...] }` without `bind` is the array form. `bind` takes one value, `"message"`. Under
+such a rule, a tag counts only when its signed message holds this line:
+
+```text
+ingot-package: github.com/acme/money-java
+```
+
+- The line is the prefix `ingot-package:`, one space and the package path exactly as the lock
+  records it, on a line of its own: nothing before it, case-sensitive, and only spaces, tabs or a
+  carriage return after it.
+- Only the signed message counts, and Ingot finds where the signature starts exactly as git does:
+  at the last line of the tag object that starts with an armor header (`-----BEGIN SSH
+  SIGNATURE-----` and the like), as written, never trimmed. A tag whose signature block could be
+  read two ways is refused under every rule, bound or not: an armor line that is indented, padded
+  or carries more than its header, more than one signature block, a block without its `-----END`
+  line, or anything after that line but a final newline. Otherwise text appended after a valid
+  signature, which git ignores when it verifies, could inject a line Ingot would read as signed.
+- A package in a repository subdirectory names its own path: the tag `ledger/v0.3.0` of
+  `github.com/acme/mono/ledger` says `ingot-package: github.com/acme/mono/ledger`, not the
+  repository path.
+- A message may hold several such lines; the tag then counts for each package it names. Name only
+  the packages the tag is a release of.
+- A tag that is signed by a trusted key but does not name the package fails in `require` mode
+  (and is reported in `report` mode), naming the package, the tag, the rule and the line it
+  needs. The signature is not checked further.
+
+Writing the line: `ingot release --sign` adds it when it knows the package path, from
+`[workspace] repository` for a workspace, or from `--package <path>`
+([releases](release.md)). By hand, put it in the message:
+
+```console
+$ git tag -s v1.5.0 -m "money-java 1.5.0" -m "ingot-package: github.com/acme/money-java"
+```
+
+What is recorded: a signer verified under a bound rule is written with `binding = "message"`
+next to it in `ingot.lock` ([lockfile](lockfile.md#fields)). Where Ingot cannot read the tag (a
+vendored or imported bundle without a mirror), it accepts the lock's signer for a bound rule only
+from an entry with that line; an entry locked before the rule had `bind` is refused, with a
+request to run `ingot lock --refresh` where the git host is reachable.
+
+Upgrading: adding `bind` to a rule changes the trust declarations, so the next `ingot lock`
+resolves and verifies the tags of the packages under it again; a record of a check made without
+the binding never stands for one with it. When the tags name their packages, each entry gains
+`binding = "message"` and the `inputs` digest changes; the signer is the same, so there is
+nothing to acknowledge. When a tag does not name its package, `require` mode fails, and in
+`report` mode the package would lose its signer, which is a [signer change](#signer-changes) and
+needs `--accept-signer <path>=none`. Rules without `bind`, and the array form, are read as
+before, and their locks keep their digest and their fast path.
+
+An organization cannot enforce `bind` through its policy file alone: a rule of `ingot.toml` with
+the same key replaces the policy file's rule, binding included, and the most specific key wins,
+so a project can declare an unbound rule for a package or a narrower prefix. The policy file is
+pinned by the project's hash and the manifest is reviewed, so such an override is a visible
+change, but it is the project's decision.
+
 ## Threat model and limits
 
 A trust policy answers "did a key we trust sign this tag name at this commit". It does not
 answer everything:
 
-- **A signature does not name the repository or the package.** git signs the tag object: the
-  commit, the type, the tag name, the tagger and the message. Nothing in it says which repository
-  or package it was made for. Under a prefix rule such as `"github.com/acme" = ["release-bot"]`,
-  someone who controls the host or the account of `github.com/acme/payments` can serve, under
-  `v1.4.0`, the commit and the tag object of a sibling package that `release-bot` really signed
-  as `v1.4.0`. The signature verifies; the content is the sibling's. For critical packages, use
-  exact-path rules with signers that sign only that package, or one signer per package, so a
-  signature made for another package is not trusted for it. An opt-in binding that requires the
-  signed tag message to name the package path is tracked in
-  [ING-60](https://github.com/romulofebasi/ingot/issues/125).
+- **Without a binding, a signature does not name the repository or the package.** git signs the
+  tag object: the commit, the type, the tag name, the tagger and the message. Nothing in it says
+  which repository or package it was made for. Under a prefix rule such as
+  `"github.com/acme" = ["release-bot"]`, someone who controls the host or the account of
+  `github.com/acme/payments` can serve, under `v1.4.0`, the commit and the tag object of a sibling
+  package that `release-bot` really signed as `v1.4.0`. The signature verifies; the content is the
+  sibling's. A rule with `bind = "message"` closes this
+  ([binding a signature to the package](#binding-a-signature-to-the-package)). Without it, use
+  exact-path rules with signers that sign only that package, or one signer per package.
 - **`$INGOT_HOME` is inside the trust boundary.** Anyone who can write to it can change mirror
   objects, add an `objects/info/alternates` file, or edit the signature records, as they can
   already edit tree records and trees ([security model](security.md)). Signatures do not protect

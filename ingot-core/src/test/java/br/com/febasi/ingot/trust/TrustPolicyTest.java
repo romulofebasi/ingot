@@ -49,6 +49,23 @@ class TrustPolicyTest {
     }
 
     @Test
+    void aRuleInTableFormMayBindSignaturesToThePackage() {
+        String signers = "[trust-signers]\nalice = { ssh = \"" + KEY + "\" }\n\n[trust-packages]\n";
+        TrustPolicy p = load(signers + "\"github.com/acme\" = { signers = [\"alice\"], bind = \"message\" }\n\"*\" = { signers = [\"alice\"] }\n");
+        assertTrue(p.rule("github.com/acme/money").orElseThrow().bound());
+        assertFalse(p.rule("gitlab.com/a/b").orElseThrow().bound());
+        assertEquals("alice", p.rule("gitlab.com/a/b").orElseThrow().signers().get(0).name());
+        // The table form without bind is the array form: same canonical text, same inputs digest.
+        assertEquals(manifest(signers + "\"*\" = [\"alice\"]\n").trust().canonical(),
+                manifest(signers + "\"*\" = { signers = [\"alice\"] }\n").trust().canonical());
+        assertFalse(manifest(signers + "\"*\" = [\"alice\"]\n").trust().canonical()
+                .equals(manifest(signers + "\"*\" = { signers = [\"alice\"], bind = \"message\" }\n").trust().canonical()));
+        // An unbound rule reads as Ingot 0.9 wrote it into the inputs digest, so those locks keep their fast path.
+        assertTrue(manifest(signers + "\"*\" = { signers = [\"alice\"] }\n").trust().canonical()
+                .contains("trust rule \"*\" \"alice\"\n"));
+    }
+
+    @Test
     void theMostSpecificRuleApplies() {
         TrustPolicy p = load("""
                 [trust]
@@ -145,6 +162,12 @@ class TrustPolicyTest {
         "[trust-packages]\n\"github.com/acme\" = []\n",
         "[trust-packages]\n\"github.com/acme\" = \"any\"\n",
         "[trust-packages]\n\"github.com/acme\" = [\"alice\", \"alice\"]\n",
+        "[trust-packages]\n\"github.com/acme\" = { bind = \"message\" }\n",
+        "[trust-packages]\n\"github.com/acme\" = { signers = [], bind = \"message\" }\n",
+        "[trust-packages]\n\"github.com/acme\" = { signers = [\"alice\"], bind = \"repository\" }\n",
+        "[trust-packages]\n\"github.com/acme\" = { signers = [\"alice\"], bind = true }\n",
+        "[trust-packages]\n\"github.com/acme\" = { signers = [\"alice\"], strict = true }\n",
+        "[trust-packages]\n\"github.com/acme\" = { signers = \"unsigned\" }\n",
     })
     void malformedDeclarationsFail(String trust) {
         assertThrows(TomlException.class, () -> manifest(trust));

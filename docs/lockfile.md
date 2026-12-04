@@ -61,6 +61,7 @@ package in `ingot.lock` carries the same kind of stamp.
 | `commit` | The full commit id the tag pointed at. |
 | `hash` | `sha256:` content hash of the tree at that commit. |
 | `signer` | The key that signed the tag, `ssh:SHA256:...` or `openpgp:<fingerprint>`, when a [trust policy](trust.md) verified it. Written only then; absent otherwise. |
+| `binding` | `"message"` when that signer was verified under a rule with `bind = "message"`, so the signed tag message named the package ([binding](trust.md#binding-a-signature-to-the-package)). Written only then, next to `signer`; absent otherwise. |
 | `dependencies` | Package paths this version requires, sorted. Maven coordinates are not listed. |
 | `maven-inputs`, `[[maven]]` | Maven artifacts resolved for standalone mode; see [Maven artifacts](#maven-artifacts). Absent in other modes. |
 | `[[processor]]` | Annotation processor jars of packages that declare processors; see [Annotation processors](#annotation-processors). Absent without them. |

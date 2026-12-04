@@ -324,7 +324,8 @@ alice = { ssh = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDFul54dNrhPnaqJywvaAmfnu6t
 `[trust]` takes `mode` (`off`, `report` or `require`, default `require`) and `policy`, an
 organization policy file pinned by hash. `[trust-signers]` names SSH and OpenPGP keys;
 `[trust-packages]` maps a package path, a path prefix or `*` to the signers that may sign it,
-or to `"unsigned"`. Only the root manifest's tables count. [trust.md](trust.md) has every rule.
+or to `"unsigned"`; the table form `{ signers = [...], bind = "message" }` also requires the signed
+tag message to name the package. Only the root manifest's tables count. [trust.md](trust.md) has every rule.
 
 ## `[workspace]`
 

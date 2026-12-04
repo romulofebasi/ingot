@@ -44,9 +44,10 @@ public final class TrustPolicy {
 
     /**
      * The rule for some packages: the signers one of which must have signed the tag, or
-     * {@code unsigned} when the packages are exempt.
+     * {@code unsigned} when the packages are exempt. With {@code bound}, the signed tag message
+     * must name the package too (ING-60).
      */
-    public record Rule(String match, List<Signer> signers, boolean unsigned, String origin) {
+    public record Rule(String match, List<Signer> signers, boolean unsigned, String origin, boolean bound) {
         public Rule {
             signers = List.copyOf(signers);
         }
@@ -154,7 +155,7 @@ public final class TrustPolicy {
             }
             out.add(s);
         }
-        return new Rule(r.match(), out, r.unsigned(), origin);
+        return new Rule(r.match(), out, r.unsigned(), origin, r.bound());
     }
 
     private static Signer signer(TrustInfo.Signer s, Path root, Path base, String origin) {

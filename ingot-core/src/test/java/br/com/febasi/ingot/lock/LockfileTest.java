@@ -210,4 +210,23 @@ class LockfileTest {
         TomlException e = assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", text.replace("version = \"3.1\"\n", "")));
         assertTrue(e.getMessage().contains("[[processor]] is missing version"), e.getMessage());
     }
+
+    @Test
+    void aBoundSignerIsWrittenOnlyWhenThereIsOneAndReadBack() {
+        String signer = "ssh:SHA256:" + "A".repeat(43);
+        LockEntry plain = new LockEntry("example.com/acme/money", "1.0.0", "https://example.com/acme/money.git", "", "v1.0.0",
+                "a".repeat(40), "sha256:" + "0".repeat(64), List.of(), signer);
+        LockEntry bound = new LockEntry("example.com/acme/money", "1.0.0", "https://example.com/acme/money.git", "", "v1.0.0",
+                "a".repeat(40), "sha256:" + "0".repeat(64), List.of(), signer, LockEntry.BOUND);
+        String withoutBinding = new Lockfile(List.of(plain)).render();
+        String withBinding = new Lockfile(List.of(bound)).render();
+        assertTrue(!withoutBinding.contains("binding"), withoutBinding);
+        assertTrue(withBinding.contains("signer = \"" + signer + "\"\nbinding = \"message\"\n"), withBinding);
+        assertEquals(List.of(bound), Lockfile.parse("ingot.lock", withBinding).entries());
+        assertEquals(List.of(plain), Lockfile.parse("ingot.lock", withoutBinding).entries(), "a lock before ING-60 reads unchanged");
+        assertNotEquals(new Lockfile(List.of(plain)).digest(), new Lockfile(List.of(bound)).digest());
+
+        assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", withBinding.replace("binding = \"message\"", "binding = \"repo\"")));
+        assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", withBinding.replace("signer = \"" + signer + "\"\n", "")));
+    }
 }

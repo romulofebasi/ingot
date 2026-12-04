@@ -17,6 +17,11 @@ public record TagSignature(Status status, String signer, String key, String deta
         UNSIGNED,
         /** Signed, but not by an allowed signer, or the signature is not valid. */
         UNTRUSTED,
+        /**
+         * Signed, but the signed tag message does not name the package, which a binding rule
+         * requires (ING-60). The signature is not checked further.
+         */
+        UNBOUND,
         /** Signed with a kind of signature Ingot does not verify (X.509, such as gitsign). */
         UNSUPPORTED,
         /** The cache holds the commit but not the tag, so it cannot be checked offline. */

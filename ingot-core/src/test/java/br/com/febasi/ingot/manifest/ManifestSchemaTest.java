@@ -114,7 +114,31 @@ class ManifestSchemaTest {
                         [allow-processors]
                         "github.com/acme/money-java" = ["maven:org.projectlombok:lombok"]
                         "github.com/acme/mono/lib" = []
+                        """),
+                Arguments.of("trust rules in every form (ING-60)", """
+                        [package]
+                        name = "billing"
+
+                        [trust]
+                        mode = "report"
+
+                        [trust-signers]
+                        alice = { ssh = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDFul54dNrhPnaqJywvaAmfnu6tfolqgROJCAj98supF alice@example" }
+
+                        [trust-packages]
+                        "github.com/acme" = { signers = ["alice"], bind = "message" }
+                        "github.com/acme/legacy" = { signers = ["alice"] }
+                        "gitlab.com/x" = ["alice"]
+                        "*" = "unsigned"
                         """));
+    }
+
+    @Test
+    void theSchemaRejectsAMalformedBoundRule() {
+        String base = "[package]\nname = \"billing\"\n\n[trust-packages]\n";
+        assertFalse(ManifestSchema.validate(base + "\"github.com/acme\" = { signers = [\"alice\"], bind = \"repository\" }\n").isEmpty());
+        assertFalse(ManifestSchema.validate(base + "\"github.com/acme\" = { bind = \"message\" }\n").isEmpty());
+        assertFalse(ManifestSchema.validate(base + "\"github.com/acme\" = { signers = [\"alice\"], strict = true }\n").isEmpty());
     }
 
     @ParameterizedTest(name = "{0}")

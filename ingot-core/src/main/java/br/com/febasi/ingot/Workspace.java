@@ -463,9 +463,10 @@ public final class Workspace {
                     .orElseGet(() -> from.materialize(p.ref(), p.version(), p.commit()));
             // A package read from its host is verified again: its tag may have been signed anew. A settled one
             // is answered from the cache, where the record of its locked signer spares the check.
-            String recorded = from == cache && cache != source ? same.filter(e -> e.tag().equals(p.tag() == null ? "" : p.tag()))
-                    .map(LockEntry::signer).orElse("") : "";
-            return new Signed(tree, signer(trust, from, source, p, recorded));
+            Optional<LockEntry> settled = from == cache && cache != source
+                    ? same.filter(e -> e.tag().equals(p.tag() == null ? "" : p.tag())) : Optional.empty();
+            return new Signed(tree, signer(trust, from, source, p, settled.map(LockEntry::signer).orElse(""),
+                    settled.map(LockEntry::bound).orElse(false)));
         })) {
             for (int i = 0; i < packages.size(); i++) {
                 ResolvedPackage p = packages.get(i);
@@ -478,7 +479,8 @@ public final class Workspace {
                 });
                 sources.put(p.path(), m);
                 entries.add(new LockEntry(p.path(), p.version(), p.ref().url(), p.ref().subdir(), p.tag() == null ? "" : p.tag(),
-                        p.commit(), m.hash(), p.dependencies(), signed.signer()));
+                        p.commit(), m.hash(), p.dependencies(), signed.signer(),
+                        !signed.signer().isEmpty() && trust.bound(p.path()) ? LockEntry.BOUND : ""));
             }
         }
         if (!locked) {
@@ -1141,9 +1143,10 @@ public final class Workspace {
      * checked from the cache; when the cache lacks its tag object (a mirror written before
      * ING-50), the host is asked for it.
      */
-    private static String signer(TagTrust trust, PackageSource from, PackageSource online, ResolvedPackage p, String recorded) {
+    private static String signer(TagTrust trust, PackageSource from, PackageSource online, ResolvedPackage p, String recorded,
+            boolean recordedBound) {
         return trust.check(from, from == online ? null : online, p.ref(), p.version(), p.tag() == null ? "" : p.tag(), p.commit(),
-                recorded);
+                recorded, recordedBound);
     }
 
     private static boolean declares(Manifest m, String path) {
