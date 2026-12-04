@@ -98,7 +98,8 @@ public final class Main {
               release [major|minor|patch]
                          Compare the API of HEAD with the last release tag of the
                          package, check or compute the version and show the tag; a dry
-                         run unless --yes (--override "<reason>", --sign, never pushes)
+                         run unless --yes (--override "<reason>", --sign, --package
+                         <path> names the package in a signed tag, never pushes)
               api-diff <from> <to>
                          The API changes between two versions (tags, versions, commits
                          or jars), classified major, minor or patch; --json

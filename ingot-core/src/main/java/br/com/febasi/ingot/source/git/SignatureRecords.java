@@ -27,9 +27,13 @@ final class SignatureRecords {
         this.dir = home.resolve("signatures");
     }
 
-    /** Whether the tag {@code tag} of {@code url} at {@code commit} was verified as signed by {@code signer}. */
-    boolean has(String url, String tag, String commit, String signer) {
-        String body = body(url, tag, commit, signer);
+    /**
+     * Whether the tag {@code tag} of {@code url} at {@code commit} was verified as signed by
+     * {@code signer}, with its message naming {@code binding} when that is not empty (ING-60). A
+     * record written without a binding never answers for a check with one.
+     */
+    boolean has(String url, String tag, String commit, String signer, String binding) {
+        String body = body(url, tag, commit, signer, binding);
         try {
             String text = Files.readString(file(body), StandardCharsets.UTF_8);
             return text.equals(body + "check " + sha256(body) + "\n");
@@ -39,8 +43,8 @@ final class SignatureRecords {
     }
 
     /** Records a verified signature; a failure to write only costs a verification later. */
-    void write(String url, String tag, String commit, String signer) {
-        String body = body(url, tag, commit, signer);
+    void write(String url, String tag, String commit, String signer, String binding) {
+        String body = body(url, tag, commit, signer, binding);
         Path target = file(body);
         Path tmp = null;
         try {
@@ -62,8 +66,10 @@ final class SignatureRecords {
         }
     }
 
-    private static String body(String url, String tag, String commit, String signer) {
-        return FORMAT + "\nurl " + escape(url) + "\ntag " + escape(tag) + "\ncommit " + commit + "\nsigner " + signer + "\n";
+    private static String body(String url, String tag, String commit, String signer, String binding) {
+        // The binding line only for a bound check, so every record written before ING-60 keeps its key.
+        return FORMAT + "\nurl " + escape(url) + "\ntag " + escape(tag) + "\ncommit " + commit + "\nsigner " + signer + "\n"
+                + (binding.isEmpty() ? "" : "bind " + escape(binding) + "\n");
     }
 
     private Path file(String body) {

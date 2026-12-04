@@ -85,6 +85,12 @@ public final class SigningKeys implements AutoCloseable {
         repo.git("-c", "gpg.format=ssh", "-c", "user.signingkey=" + key.privateKey(), "tag", "-s", name, "-m", "release " + name);
     }
 
+    /** Creates the tag {@code name} at HEAD of {@code repo}, signed with {@code key}, with {@code message} kept verbatim. */
+    public void signTag(GitFixture repo, String name, SshKey key, String message) {
+        repo.git("-c", "gpg.format=ssh", "-c", "user.signingkey=" + key.privateKey(), "tag", "-s", "--cleanup=verbatim", name, "-m",
+                message);
+    }
+
     /** Creates the tag {@code name} at HEAD of {@code repo}, signed with {@code key}. */
     public void signTag(GitFixture repo, String name, GpgKey key) {
         repo.git("-c", "gpg.format=openpgp", "-c", "gpg.program=" + gpgWrapper(), "-c", "user.signingkey=" + key.fingerprint(), "tag",

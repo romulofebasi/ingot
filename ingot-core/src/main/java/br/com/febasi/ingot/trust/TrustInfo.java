@@ -45,13 +45,27 @@ public record TrustInfo(TrustMode mode, PolicyFile policy, Map<String, Signer> s
 
     /**
      * A rule: the signers a package, or every package under a path prefix, must be signed by;
-     * or {@code unsigned}, which exempts them from the check.
+     * or {@code unsigned}, which exempts them from the check. With {@code bound}
+     * ({@code bind = "message"}, ING-60), the signed tag message must also name the package
+     * ({@link #PACKAGE_LINE}).
      */
-    public record Rule(String match, List<String> signers, boolean unsigned) {
+    public record Rule(String match, List<String> signers, boolean unsigned, boolean bound) {
         public Rule {
             signers = List.copyOf(signers);
         }
+
+        /** A rule without a binding. */
+        public Rule(String match, List<String> signers, boolean unsigned) {
+            this(match, signers, unsigned, false);
+        }
     }
+
+    /**
+     * The line a signed tag message holds to name its package under a binding rule (ING-60,
+     * docs/trust.md#binding-a-signature-to-the-package): this prefix and the package path, on a
+     * line of its own.
+     */
+    public static final String PACKAGE_LINE = "ingot-package: ";
 
     /** Whether anything about trust is written; without it the mode is {@link TrustMode#OFF}. */
     public boolean declared() {
@@ -78,7 +92,9 @@ public record TrustInfo(TrustMode mode, PolicyFile policy, Map<String, Signer> s
                 + (s.ssh() != null ? "ssh " + quote(SshKeys.parse(s.ssh()).line()) : "openpgp " + quote(s.openpgp()) + " "
                         + quote(s.fingerprint())) + "\n"));
         packages.values().forEach(r -> lines.add("trust rule " + quote(r.match()) + " "
-                + (r.unsigned() ? "unsigned" : String.join(" ", r.signers().stream().map(TrustInfo::quote).toList())) + "\n"));
+                + (r.unsigned() ? "unsigned" : String.join(" ", r.signers().stream().map(TrustInfo::quote).toList()))
+                // Only a bound rule says so, so the inputs digest of every lock written before ING-60 is unchanged.
+                + (r.bound() ? " bind message" : "") + "\n"));
         lines.sort(null);
         return String.join("", lines);
     }

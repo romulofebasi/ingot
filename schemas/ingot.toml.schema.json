@@ -120,8 +120,15 @@
       },
       "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/trust.md#declaring-whom-you-trust" } }
     },
+    "trustSignerNames": {
+      "description": "Signer names of `[trust-signers]`, each once.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" }
+    },
     "trustPackages": {
-      "description": "For a package path, a path prefix (whole segments, starting with a host) or `*`: the signers one of which must have signed the tag, or `unsigned` to exempt it. The most specific key applies.",
+      "description": "For a package path, a path prefix (whole segments, starting with a host) or `*`: the signers one of which must have signed the tag, or `unsigned` to exempt it. The table form `{ signers = [...], bind = \"message\" }` also requires the signed tag message to hold the line `ingot-package: <package path>` (ING-60). The most specific key applies.",
       "type": "object",
       "propertyNames": {
         "pattern": "^(\\*|[A-Za-z0-9._~-]*\\.[A-Za-z0-9._~-]*(/[A-Za-z0-9._~-]+)*)$",
@@ -130,11 +137,18 @@
       "additionalProperties": {
         "oneOf": [
           { "const": "unsigned" },
+          { "$ref": "#/$defs/trustSignerNames" },
           {
-            "type": "array",
-            "minItems": 1,
-            "uniqueItems": true,
-            "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" }
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["signers"],
+            "properties": {
+              "signers": { "$ref": "#/$defs/trustSignerNames" },
+              "bind": {
+                "description": "`message`: the signed tag message must hold the line `ingot-package: <package path>`, so a signature made for another package is never trusted for this one.",
+                "const": "message"
+              }
+            }
           }
         ]
       },

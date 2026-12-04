@@ -3,6 +3,7 @@ package br.com.febasi.ingot.source.git;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.source.TagSignature;
 import br.com.febasi.ingot.trust.OpenPgpKeys;
+import br.com.febasi.ingot.trust.TrustInfo;
 import br.com.febasi.ingot.trust.TrustPolicy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -40,8 +41,36 @@ final class TagVerifier {
         NONE, OPENPGP, SSH, X509
     }
 
-    /** The fields of a tag object Ingot checks, and the kind of its signature. */
-    record TagObject(String object, String type, String tag, Kind signature) {}
+    /**
+     * The fields of a tag object Ingot checks, the kind of its signature, and its message: the
+     * signed part only, from after the headers up to the signature, so text after the signature
+     * never counts (ING-60).
+     */
+    record TagObject(String object, String type, String tag, Kind signature, String message) {
+        /**
+         * Whether the message names {@code path} (ING-60, docs/trust.md#binding-a-signature-to-the-package):
+         * a line that is exactly {@code ingot-package: <path>}, with nothing before it, one space
+         * after the colon, the path as the lock records it (case-sensitive), and only spaces, tabs or
+         * a carriage return after it. Other {@code ingot-package:} lines may name other packages.
+         */
+        boolean names(String path) {
+            String expected = TrustInfo.PACKAGE_LINE + path;
+            for (String line : message.split("\n", -1)) {
+                if (stripTrailing(line).equals(expected)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static String stripTrailing(String line) {
+            int end = line.length();
+            while (end > 0 && (line.charAt(end - 1) == ' ' || line.charAt(end - 1) == '\t' || line.charAt(end - 1) == '\r')) {
+                end--;
+            }
+            return line.substring(0, end);
+        }
+    }
 
     private static final Map<String, Kind> ARMOR = new LinkedHashMap<>();
 
@@ -85,13 +114,17 @@ final class TagVerifier {
             throw new IngotException("a tag object is malformed: it lacks its object, type or tag header");
         }
         Kind kind = Kind.NONE;
+        int signature = body.length();
+        int at = 0;
         for (String line : body.split("\n", -1)) {
             Kind k = ARMOR.get(line.strip());
             if (k != null) {
                 kind = k;
+                signature = at;
             }
+            at += line.length() + 1;
         }
-        return new TagObject(object, type, tag, kind);
+        return new TagObject(object, type, tag, kind, body.substring(0, Math.min(signature, body.length())));
     }
 
     /** The programs git runs to check a signature; tests replace them. */

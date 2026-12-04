@@ -555,7 +555,10 @@ public final class GitSource implements PackageSource {
      * trusted ({@link #verifying()}).
      */
     @Override
-    public TagSignature tagSignature(PackageRef ref, String tag, String commit, List<TrustPolicy.Signer> allowed, String recorded) {
+    public TagSignature tagSignature(PackageRef ref, String tag, String commit, List<TrustPolicy.Signer> allowed, String recorded,
+            boolean bound) {
+        // The package a binding rule requires the message to name, or empty: part of the record key.
+        String binding = bound ? ref.path() : "";
         if (tag.isEmpty() || tag.startsWith("-") || tag.indexOf('\n') >= 0 || tag.indexOf('\r') >= 0) {
             throw new IngotException("not a tag name: " + tag);
         }
@@ -564,7 +567,7 @@ public final class GitSource implements PackageSource {
             return TagSignature.of(TagSignature.Status.UNAVAILABLE, "", "there is no mirror of " + ref.url() + " in " + home);
         }
         if (trustRecords && recorded != null && !recorded.isEmpty() && allowed.stream().anyMatch(s -> s.id().equals(recorded))
-                && signatures.has(ref.url(), tag, commit, recorded)) {
+                && signatures.has(ref.url(), tag, commit, recorded, binding)) {
             return TagSignature.verified(recorded, recorded);
         }
         CatFile.GitObject o = readers.read(mirror, r -> r.read("refs/tags/" + tag));
@@ -601,10 +604,12 @@ public final class GitSource implements PackageSource {
             case NONE -> TagSignature.of(TagSignature.Status.UNSIGNED, "", "an annotated tag without a signature");
             case X509 -> TagSignature.of(TagSignature.Status.UNSUPPORTED, "", "an X.509 signature (such as gitsign), which"
                     + " Ingot does not verify yet");
-            default -> TagVerifier.verify(git, mirror, o.oid(), t.signature(), allowed);
+            // Checked before the signature: a message that does not name the package fails either way (ING-60).
+            default -> bound && !t.names(ref.path()) ? TagSignature.of(TagSignature.Status.UNBOUND, "", "")
+                    : TagVerifier.verify(git, mirror, o.oid(), t.signature(), allowed);
         };
         if (result.status() == TagSignature.Status.VERIFIED) {
-            signatures.write(ref.url(), tag, commit, result.signer());
+            signatures.write(ref.url(), tag, commit, result.signer(), binding);
         }
         return result;
     }

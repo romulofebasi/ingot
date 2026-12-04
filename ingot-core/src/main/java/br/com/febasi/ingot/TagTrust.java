@@ -5,6 +5,7 @@ import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
 import br.com.febasi.ingot.source.TagSignature;
+import br.com.febasi.ingot.trust.TrustInfo;
 import br.com.febasi.ingot.trust.TrustMode;
 import br.com.febasi.ingot.trust.TrustPolicy;
 import java.util.List;
@@ -63,10 +64,10 @@ final class TagTrust {
             return refuse(what + " is pinned by rev, which has no tag to verify, and " + rule.describe()
                     + " requires a signed tag. Require a version, or exempt the package with \"unsigned\"");
         }
-        TagSignature s = source.tagSignature(ref, tag, commit, rule.signers(), recorded);
+        TagSignature s = source.tagSignature(ref, tag, commit, rule.signers(), recorded, rule.bound());
         if (s.status() == TagSignature.Status.MISSING && fallback != null) {
             // The cache lacks the tag object (a mirror written before ING-50): the host has it.
-            s = fallback.tagSignature(ref, tag, commit, rule.signers(), recorded);
+            s = fallback.tagSignature(ref, tag, commit, rule.signers(), recorded, rule.bound());
         }
         String on = "tag " + tag + " of " + ref.path();
         return switch (s.status()) {
@@ -84,6 +85,9 @@ final class TagTrust {
                     + " requires a signature by one of: " + rule.signerList());
             case UNTRUSTED -> refuse(on + " is signed by " + (s.key().isEmpty() ? "a key Ingot cannot name" : s.key())
                     + ", which " + rule.describe() + " does not trust (" + s.detail() + "). Trusted signers: " + rule.signerList());
+            case UNBOUND -> refuse(on + " is signed, but its signed message does not name the package, and " + rule.describe()
+                    + " binds signatures to the package (bind = \"message\"): the message must hold the line \""
+                    + TrustInfo.PACKAGE_LINE + ref.path() + "\" (docs/trust.md#binding-a-signature-to-the-package)");
             case UNSUPPORTED -> refuse(on + " carries " + s.detail() + "; " + rule.describe() + " requires one of: "
                     + rule.signerList());
         };

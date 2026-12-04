@@ -6,6 +6,10 @@ import br.com.febasi.ingot.api.ApiChange;
 import br.com.febasi.ingot.api.ApiDiff;
 import br.com.febasi.ingot.api.Bump;
 import br.com.febasi.ingot.json.Json;
+import br.com.febasi.ingot.manifest.ManifestParser;
+import br.com.febasi.ingot.manifest.PackagePath;
+import br.com.febasi.ingot.manifest.WorkspaceInfo;
+import br.com.febasi.ingot.trust.TrustInfo;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.version.Version;
 import java.io.PrintStream;
@@ -167,6 +171,7 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
 
     private int release(List<String> args, String member) {
         String override = value(args, "--override");
+        String packageOption = value(args, "--package");
         Set<String> options = options(args, Set.of("--yes", "--tag", "--sign", "--offline"));
         if (args.size() > 1) {
             throw new Usage("release takes at most one level: ingot release [major|minor|patch]");
@@ -188,9 +193,13 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         if (options.contains("--sign") && !create) {
             throw new Usage("--sign signs the tag that --yes creates; a dry run creates none");
         }
+        if (packageOption != null && !options.contains("--sign")) {
+            throw new Usage("--package names the package in the signed tag message (ingot-package: <path>); it needs --sign");
+        }
         ApiBuilds.Target target = ApiBuilds.target(git, dir, member(member))
                 .orElseThrow(() -> new IngotException("ingot release tags a commit, and " + dir + " is not in a git repository"));
         requirePackage(member);
+        String packagePath = options.contains("--sign") ? packagePath(target, packageOption) : null;
         clean(target);
         ApiBuilds builds = builds(target, options.contains("--offline"));
         String head = builds.commit("HEAD").orElseThrow(() -> new IngotException("the repository has no commit to release"));
@@ -246,6 +255,10 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
         if (builds.commit("refs/tags/" + tag).isPresent()) {
             throw new IngotException("the tag " + tag + " exists already but is not reachable from HEAD; release from a branch that contains it, or pick another level");
         }
+        if (packagePath != null) {
+            // Signed with the rest of the message, so bind = "message" rules accept the tag (ING-60).
+            message.append('\n').append(TrustInfo.PACKAGE_LINE).append(packagePath).append('\n');
+        }
         String text = target.name() + " " + next + "\n\n" + message;
         if (!create) {
             out.println("next version: " + tag + " (" + level.id() + ")");
@@ -259,6 +272,10 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
             throw new IngotException("git tag " + tag + " failed: " + r.stderr());
         }
         out.println("created " + (options.contains("--sign") ? "signed" : "annotated") + " tag " + tag + " at " + head.substring(0, 7));
+        if (options.contains("--sign") && packagePath == null) {
+            err.println("note: the tag message does not name the package, so consumers whose trust rule has bind = \"message\" refuse"
+                    + " this tag; pass --package <package path> to name it (docs/trust.md#binding-a-signature-to-the-package)");
+        }
         out.println("push it with: git push origin " + tag);
         return 0;
     }
@@ -319,6 +336,41 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
             }
         }
         throw new IngotException("the workspace has no member \"" + member + "\"");
+    }
+
+    /**
+     * The package path the signed tag message names (ING-60): for a workspace (its
+     * {@code [workspace] repository}), the root package's repository path or a member's
+     * {@code <repository>/<member>}; otherwise {@code given}, which must be a package path that
+     * ends with the package's subdirectory. {@code null} when neither says it.
+     */
+    private String packagePath(ApiBuilds.Target target, String given) {
+        Path root = target.top().resolve(target.workspace());
+        String known = null;
+        if (java.nio.file.Files.isRegularFile(root.resolve(ManifestParser.FILE_NAME))) {
+            Optional<WorkspaceInfo> ws = ManifestParser.read(root).workspaceInfo();
+            if (ws.isPresent()) {
+                String rel = target.workspace().isEmpty() ? target.subdir()
+                        : target.subdir().equals(target.workspace()) ? "" : target.subdir().substring(target.workspace().length() + 1);
+                known = rel.isEmpty() ? ws.get().repository() : ws.get().repository() + "/" + rel;
+            }
+        }
+        if (given == null) {
+            return known;
+        }
+        if (known != null && !known.equals(given)) {
+            throw new Usage("--package " + given + " does not match the workspace, which names this package " + known
+                    + "; drop --package");
+        }
+        String problem = PackagePath.problem(given);
+        if (problem != null) {
+            throw new Usage("--package " + given + ": " + problem);
+        }
+        if (!target.subdir().isEmpty() && !given.endsWith("/" + target.subdir())) {
+            throw new Usage("--package " + given + ": the package in " + target.subdir() + " has a path that ends with /"
+                    + target.subdir() + " (ADR-0016)");
+        }
+        return given;
     }
 
     /** Removes the flags in {@code allowed} from {@code args} and returns them; any other option is a usage error. */

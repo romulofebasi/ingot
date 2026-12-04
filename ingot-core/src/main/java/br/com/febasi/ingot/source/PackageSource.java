@@ -123,10 +123,13 @@ public interface PackageSource {
      * one of {@code allowed}. A tag that points elsewhere fails as a moved tag does. When
      * {@code recorded} names a signer of {@code allowed} and the source recorded an earlier
      * check of this tag, commit and signer, it may answer from that record without verifying
-     * again. A source without a local git cache answers {@link TagSignature.Status#UNAVAILABLE}.
+     * again. With {@code bound} (ING-60) the signed tag message must also name the package
+     * ({@code ingot-package: <ref.path()>}), and a record of a check made without that binding
+     * does not count. A source without a local git cache answers
+     * {@link TagSignature.Status#UNAVAILABLE}.
      */
     default TagSignature tagSignature(PackageRef ref, String tag, String commit, java.util.List<TrustPolicy.Signer> allowed,
-            String recorded) {
+            String recorded, boolean bound) {
         return TagSignature.of(TagSignature.Status.UNAVAILABLE, "", "this source has no git tags");
     }
 

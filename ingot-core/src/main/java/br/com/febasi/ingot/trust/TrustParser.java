@@ -24,6 +24,9 @@ public final class TrustParser {
     public static final String PACKAGES = "trust-packages";
     /** The value of a rule that exempts its packages from the check. */
     public static final String UNSIGNED = "unsigned";
+    /** The value of {@code bind} that requires the signed tag message to name the package (ING-60). */
+    public static final String BIND_MESSAGE = "message";
+    private static final Set<String> RULE_KEYS = Set.of("signers", "bind");
     /** The format version a policy file declares in {@code trust-version}. */
     public static final long POLICY_VERSION = 1;
 
@@ -183,19 +186,47 @@ public final class TrustParser {
                 out.put(match, new TrustInfo.Rule(match, List.of(), true));
                 continue;
             }
-            if (!(e.value() instanceof List<?> list) || list.isEmpty()) {
-                throw new TomlException(e.valuePosition(), "[" + PACKAGES + "] \"" + match
-                        + "\" must be a non-empty array of signer names, or \"" + UNSIGNED + "\" to exempt it");
+            Object signers = e.value();
+            Position at = e.valuePosition();
+            boolean bound = false;
+            if (e.value() instanceof TomlTable table) {
+                // The table form (ING-60): { signers = [...], bind = "message" }.
+                for (String key : table.keys()) {
+                    if (!RULE_KEYS.contains(key)) {
+                        throw new TomlException(table.entry(key).keyPosition(), "unknown key \"" + key + "\" in [" + PACKAGES + "] \"" + match
+                                + "\" (expected signers and bind)");
+                    }
+                }
+                TomlTable.Entry s = table.entry("signers");
+                if (s == null) {
+                    throw new TomlException(e.valuePosition(), "[" + PACKAGES + "] \"" + match
+                            + "\" needs signers = [...]; to exempt it, write \"" + UNSIGNED + "\" instead of a table");
+                }
+                signers = s.value();
+                at = s.valuePosition();
+                TomlTable.Entry b = table.entry("bind");
+                if (b != null) {
+                    if (!(b.value() instanceof String v) || !v.equals(BIND_MESSAGE)) {
+                        throw new TomlException(b.valuePosition(), "[" + PACKAGES + "] \"" + match + "\": bind must be \"" + BIND_MESSAGE
+                                + "\", the only binding there is (docs/trust.md#binding-a-signature-to-the-package)");
+                    }
+                    bound = true;
+                }
+            }
+            if (!(signers instanceof List<?> list) || list.isEmpty()) {
+                throw new TomlException(at, "[" + PACKAGES + "] \"" + match
+                        + "\" must be a non-empty array of signer names, a table { signers = [...], bind = \"" + BIND_MESSAGE
+                        + "\" }, or \"" + UNSIGNED + "\" to exempt it");
             }
             List<String> names = new ArrayList<>();
             for (Object o : list) {
                 if (!(o instanceof String n) || !NAME.matcher(n).matches() || names.contains(n)) {
-                    throw new TomlException(e.valuePosition(), "[" + PACKAGES + "] \"" + match
+                    throw new TomlException(at, "[" + PACKAGES + "] \"" + match
                             + "\" must list signer names, each once, found " + o);
                 }
                 names.add(n);
             }
-            out.put(match, new TrustInfo.Rule(match, names, false));
+            out.put(match, new TrustInfo.Rule(match, names, false, bound));
         }
         return out;
     }

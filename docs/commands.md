@@ -43,7 +43,7 @@ in CI), and `--json` prints machine output for tools.
 
 | Command | What it does |
 | :-- | :-- |
-| `ingot release [major\|minor\|patch]` | Compare the API of `HEAD` with the last release tag, refuse a version that does not match it, and create the tag with `--yes`; never pushes ([releases](release.md)) |
+| `ingot release [major\|minor\|patch]` | Compare the API of `HEAD` with the last release tag, refuse a version that does not match it, and create the tag with `--yes`; never pushes. `--sign --package <path>` names the package in the signed tag message for [bound trust rules](trust.md#binding-a-signature-to-the-package) ([releases](release.md)) |
 | `ingot api-diff <from> <to>` | List the API changes between two versions (tags, versions, commits or jars), each classified major or minor; `--json` for tools |
 
 ## Build without Gradle or Maven
