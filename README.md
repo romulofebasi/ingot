@@ -54,7 +54,7 @@ billing
 ```
 
 > [!NOTE]
-> Pre-release, private. v0.8.0 is the latest release, on GitHub only. The Gradle plugin and
+> Pre-release, private. v0.9.0 is the latest release, on GitHub only. The Gradle plugin and
 > the Maven extension are published to the Plugin Portal and Maven Central when the repository
 > goes public; until then, use them from a [local build](CONTRIBUTING.md#using-a-local-build).
 
@@ -93,7 +93,7 @@ Maven library becomes an Ingot package by adding an `ingot.toml` at its root: th
 
 ```kotlin
 // settings.gradle.kts: next to ingot.toml
-plugins { id("br.com.febasi.ingot") version "0.8.0" }
+plugins { id("br.com.febasi.ingot") version "0.9.0" }
 ```
 
 ```kotlin
@@ -123,7 +123,7 @@ instead. Gradle daemon on JDK 25. [Gradle plugin](docs/gradle-plugin.md).
   <extension>
     <groupId>br.com.febasi.ingot</groupId>
     <artifactId>ingot-maven-extension</artifactId>
-    <version>0.8.0</version>
+    <version>0.9.0</version>
   </extension>
 </extensions>
 ```
@@ -233,9 +233,8 @@ timeline
 
 | Version | Theme | Status |
 | :-- | :-- | :-- |
-| v0.8.0 | Explain and account: `ingot why`, SBOM and licenses | Released (GitHub only) |
-| v0.9.0 | Supply chain trust: signed tags, trust policy, verified semver | In progress |
-| v1.0.0 | Stable contracts, public organization, Maven Central and the Plugin Portal | Planned |
+| v0.9.0 | Supply chain trust: signed tags, trust policy, verified semver | Released (GitHub only) |
+| v1.0.0 | Stable contracts, public organization, Maven Central and the Plugin Portal | Next |
 | v1.1.0 | Agents and everyday fixes: `ingot mcp`, local patches | Planned |
 | v1.2.0 | Organization scale: dependency index, verified binaries | Planned |
 

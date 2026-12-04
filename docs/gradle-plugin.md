@@ -43,7 +43,7 @@ until then, use a [local build](../CONTRIBUTING.md#using-a-local-build).
 ```kotlin
 // settings.gradle.kts
 plugins {
-    id("br.com.febasi.ingot") version "0.8.0"
+    id("br.com.febasi.ingot") version "0.9.0"
 }
 ```
 

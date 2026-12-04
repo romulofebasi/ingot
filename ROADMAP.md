@@ -3,7 +3,7 @@
 > Forward-looking plan by version. Each GitHub milestone is a version with a
 > theme; each issue carries an `ING-<n>` task id and links its scoping ADR.
 
-Last updated: 2026-11-30
+Last updated: 2026-12-04
 
 ## Versions
 
@@ -17,8 +17,8 @@ Last updated: 2026-11-30
 | **v0.6.0** | Private libraries in CI and freshness | Tagged |
 | **v0.7.0** | Standalone build and native distribution | Tagged (GitHub only; Maven Central and the Plugin Portal on going public) |
 | **v0.8.0** | Explain and account: `ingot why`, SBOM and licenses | Tagged (GitHub only) |
-| **v0.9.0** | Supply chain trust: signed tags, trust policy, verified semver | In progress |
-| **v1.0.0** | Stable contracts and public organization | Planned |
+| **v0.9.0** | Supply chain trust: signed tags, trust policy, verified semver | Tagged (GitHub only) |
+| **v1.0.0** | Stable contracts and public organization | Next |
 | **v1.1.0** | Agents and everyday fixes: `ingot mcp`, local patches | Planned |
 | **v1.2.0** | Organization scale: dependency index, verified binaries | Planned |
 
@@ -113,6 +113,7 @@ From "the same code" to "code from the people you trust, with the compatibility 
 
 - `ING-50` Signed tags and a trust policy ([ADR-0022](docs/adr/0022-signed-tags-and-trust-policy.md)).
 - `ING-51` `ingot release`: verified semantic versioning ([ADR-0021](docs/adr/0021-verified-semantic-versioning.md)).
+- `ING-59` A README for people who use Ingot, with install, commands and index guides.
 
 ### v1.0.0 - Stable contracts and public organization
 
@@ -120,6 +121,8 @@ From "the same code" to "code from the people you trust, with the compatibility 
 - `ING-19` Prebuilt binary release assets.
 - `ING-20` IntelliJ plugin.
 - `ING-45` Workspace and tree follow-ups.
+- `ING-60` Bind tag signatures to the package ([ADR-0022](docs/adr/0022-signed-tags-and-trust-policy.md)).
+- `ING-61` A visual first-use guide for the three usage modes.
 
 ### v1.1.0 - Agents and everyday fixes
 
