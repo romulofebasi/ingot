@@ -51,9 +51,15 @@ status=0
 "$bin" no-such-command 2>/dev/null || status=$?
 [ "$status" = 2 ] || fail "an unknown command exited with $status, expected 2"
 
-step "init"
+step "init (dry run on a Gradle build, then --yes on an empty directory)"
+mkdir -p "$tmp/gradle-app"
+printf 'rootProject.name = "gradle-app"\n' > "$tmp/gradle-app/settings.gradle.kts"
+out=$("$bin" -C "$tmp/gradle-app" init)
+expect "$out" "+    id(\"br.com.febasi.ingot\") version \"" "init dry run"
+expect "$out" "dry run: 2 files would change" "init dry run"
+[ ! -f "$tmp/gradle-app/ingot.toml" ] || fail "init without --yes wrote ingot.toml"
 mkdir -p "$tmp/app"
-expect "$("$bin" -C "$tmp/app" init)" "wrote ingot.toml" "init"
+expect "$("$bin" -C "$tmp/app" init --yes)" "wrote ingot.toml" "init --yes"
 [ -f "$tmp/app/ingot.toml" ] || fail "init wrote no ingot.toml"
 printf '\n"example.com/smoke/lib" = { version = "1.0.0", git = "file://%s/repos/lib" }\n' "$tmp" >> "$tmp/app/ingot.toml"
 

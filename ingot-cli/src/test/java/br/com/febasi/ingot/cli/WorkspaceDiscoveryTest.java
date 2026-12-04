@@ -125,9 +125,9 @@ class WorkspaceDiscoveryTest {
         assertFalse(r.err().contains("note:"), r.err());
 
         Run init = run(lib, "init");
-        assertEquals(1, init.code(), init.err());
-        assertEquals("error: " + lib.resolve("ingot.toml") + " already exists\n", init.err(),
-                "init works where it is run, even in a member");
+        assertEquals(0, init.code(), init.err());
+        assertTrue(init.out().startsWith("nothing to change: " + lib + " has an ingot.toml\n"), init.out());
+        assertFalse(init.err().contains("note:"), "init works where it is run, even in a member: " + init.err());
     }
 
     @Test

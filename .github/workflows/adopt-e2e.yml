@@ -1,0 +1,55 @@
+name: Adopt e2e
+
+# The acceptance test of `ingot init` (ING-67, ADR-0029) against real builds:
+# scripts/adopt-e2e.sh sets up a Gradle Kotlin DSL project and a Maven project with
+# `ingot init --yes`, builds both with the plugin and the extension of this checkout, and
+# checks that the first build writes ingot.lock. It runs when the adoption code, a bridge or
+# the script changes. Not a required check. Uses no secrets.
+
+on:
+  pull_request:
+    paths:
+      - "ingot-cli/src/main/java/br/com/febasi/ingot/cli/adopt/**"
+      - "ingot-gradle-plugin/**"
+      - "ingot-maven-extension/**"
+      - "scripts/adopt-e2e.sh"
+      - ".github/workflows/adopt-e2e.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ingot-cli/src/main/java/br/com/febasi/ingot/cli/adopt/**"
+      - "ingot-gradle-plugin/**"
+      - "ingot-maven-extension/**"
+      - "scripts/adopt-e2e.sh"
+      - ".github/workflows/adopt-e2e.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: adopt-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Adopt e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: gradle
+
+      - name: Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: ingot init, then the first Gradle and Maven builds
+        run: sh scripts/adopt-e2e.sh

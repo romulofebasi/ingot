@@ -1306,7 +1306,7 @@ hand" only counts `edit` steps. The steps, per tool:
   not follow `lib-a`'s dependency to a checkout; each one has to be cloned and included by
   hand), two `includeBuild` lines, the dependency (3). Releasing is a tag and a push.
   Consumers pick versions by what they check out; nothing records or verifies them.
-- **Ingot CLI**: `ingot init` (writes `ingot.toml` and `.gitignore` entries, 18 lines), one
+- **Ingot CLI**: `ingot init --yes` (writes `ingot.toml` and `.gitignore` entries, 18 lines), one
   dependency line, `ingot lock` (writes the 19-line `ingot.lock`, to commit).
 - **Ingot Gradle plugin**: a `pluginManagement` repository (5 lines, only until the plugin
   is on the Plugin Portal), the plugin (3), `ingot.toml` (4), `implementation(ingot(...))`
@@ -1315,7 +1315,7 @@ hand" only counts `edit` steps. The steps, per tool:
 - **Ingot Maven extension**: install the extension into `~/.m2` (a command, only until it is
   on Maven Central), `.mvn/extensions.xml` (7), `ingot.toml` (4), the `<dependency>` (7),
   `.ingot/` in `.gitignore` (1). The first build writes `ingot.lock`.
-- **Ingot release**: `ingot init`, commit, tag, push. A package has no version field and
+- **Ingot release**: `ingot init --yes`, commit, tag, push. A package has no version field and
   needs no registry; consumers read the tag.
 
 Read the counts with care:

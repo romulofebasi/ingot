@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -33,20 +34,19 @@ public final class GitIgnore {
     }
 
     /**
-     * Appends the lines {@code dir/.gitignore} lacks, creating the file when needed.
-     *
-     * @return whether the file changed
+     * {@code dir/.gitignore} with the lines it lacks appended, or empty when it has them all.
+     * {@code ingot init} shows it as a diff and writes it with {@code --yes}.
      */
-    public static boolean add(Path dir) {
+    public static Optional<String> proposed(Path dir) {
         Path file = dir.resolve(FILE);
         List<String> missing = missing(dir, all());
         if (missing.isEmpty()) {
-            return false;
+            return Optional.empty();
+        }
+        if (Files.isSymbolicLink(file)) {
+            throw new IngotException(file + " is a symbolic link; Ingot does not write through links");
         }
         try {
-            if (Files.isSymbolicLink(file)) {
-                throw new IngotException(file + " is a symbolic link; Ingot does not write through links");
-            }
             String existing = Files.isRegularFile(file) ? Files.readString(file, StandardCharsets.UTF_8) : "";
             StringBuilder sb = new StringBuilder(existing);
             if (!existing.isEmpty()) {
@@ -54,10 +54,9 @@ public final class GitIgnore {
             }
             sb.append(COMMENT).append('\n');
             missing.forEach(l -> sb.append(l).append('\n'));
-            Files.writeString(file, sb.toString(), StandardCharsets.UTF_8);
-            return true;
+            return Optional.of(sb.toString());
         } catch (IOException e) {
-            throw new IngotException("cannot write " + file + ": " + e.getMessage(), e);
+            throw new IngotException("cannot read " + file + ": " + e.getMessage(), e);
         }
     }
 

@@ -67,6 +67,11 @@ logos follow [TRADEMARKS.md](TRADEMARKS.md).
   It is not part of `check`; the Native workflow runs it on every push to `main` and on pull
   requests that touch the native build.
 
+A change to `ingot init` (`ingot-cli/.../cli/adopt`), the Gradle plugin or the Maven extension
+also runs the `Adopt e2e` workflow: `sh scripts/adopt-e2e.sh` sets up a Gradle and a Maven
+project with `ingot init --yes` and builds them with this checkout's plugin and extension. It
+needs Maven 3.9 on `PATH` and is not part of `check`.
+
 ## Using a local build
 
 To try a change of the Gradle plugin or the Maven extension in another project before it is
