@@ -4,6 +4,23 @@ All notable changes to this project are documented here. Follows Conventional
 Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
 Versions before the baseline predate this changelog.
 
+## [0.11.0] - 2026-12-04
+
+### Features
+- **ING-67** Ingot init detects the build and sets the project up (#147) ([`5312f9d`](https://github.com/romulofebasi/ingot/commit/5312f9deb13beab1780c7fc969afd880f2544ed8)) [#147](https://github.com/romulofebasi/ingot/issues/147)
+- **ING-66** Windows CLI distribution: ingot.exe, install.ps1 and Scoop (#149) ([`2f8bf21`](https://github.com/romulofebasi/ingot/commit/2f8bf2194f244d6557a68098c558dbc406264186)) [#149](https://github.com/romulofebasi/ingot/issues/149)
+- **ING-68** Ingot doctor checks the machine and the project (#146) ([`422482e`](https://github.com/romulofebasi/ingot/commit/422482e9f44fb31b942a0d1dfa3df56997aabbef)) [#146](https://github.com/romulofebasi/ingot/issues/146)
+
+### Bug Fixes
+- **ING-75** Write Automatic-Module-Name from [package] module (#164) ([`d60fd53`](https://github.com/romulofebasi/ingot/commit/d60fd538a0308bfc948f4b1cff147ca0364571be)) [#164](https://github.com/romulofebasi/ingot/issues/164)
+- **ING-73** Refuse credentials in git URLs and redact them; refuse encoded ssh hosts (ING-72) (#165) ([`234e9aa`](https://github.com/romulofebasi/ingot/commit/234e9aa90a62a33442b0543cad306509121e159d)) [#165](https://github.com/romulofebasi/ingot/issues/165)
+
+### Testing
+- **ING-68** Doctor tests for credentials after ING-73 refuses them in manifests (#170) ([`b5195ee`](https://github.com/romulofebasi/ingot/commit/b5195eef202b9c74aa991505a2adaf539ccfd164)) [#170](https://github.com/romulofebasi/ingot/issues/170)
+- **ING-80** Wait for the helper's own pid in TagVerifierTimeoutTest (#166) ([`e8bad48`](https://github.com/romulofebasi/ingot/commit/e8bad48da2962f7b38068c04f0b14072b97d3628)) [#166](https://github.com/romulofebasi/ingot/issues/166)
+
+### Continuous Integration
+- **ING-84** Publish to the Plugin Portal first and leave Central once it is publishing (#167) ([`8e96c2e`](https://github.com/romulofebasi/ingot/commit/8e96c2e2649c96a993748664ab6285ee1c48af0f)) [#167](https://github.com/romulofebasi/ingot/issues/167)
 ## [0.10.0] - 2026-12-04
 
 ### Features
