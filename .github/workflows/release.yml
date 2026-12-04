@@ -12,8 +12,10 @@ name: Release
 #
 # Then the publish job (ING-46, RELEASING.md "Maven Central and the Gradle Plugin Portal")
 # stages the JVM artifacts, checks and signs them, proves the build reproducible, and
-# publishes them: Maven Central first, the Gradle Plugin Portal second. It is the only job
-# that runs in the `release` environment and the only one that sees its secrets. A
+# publishes them: the Gradle Plugin Portal first (seconds), then Maven Central, which the job
+# leaves once Central is publishing; confirm-central watches for the artifacts off the critical
+# path (ING-84). It is the only job that runs in the `release` environment and the only one
+# that sees its secrets. A
 # pre-release tag (`-rc.N` and the like) only validates: Central checks the bundle and the
 # deployment is dropped, and the Plugin Portal runs `publishPlugins --validate-only`. A final
 # tag publishes only when the repository variable INGOT_PUBLISH is `true`; until then (while
@@ -176,17 +178,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Maven Central
-        env:
-          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-        run: |
-          if [ "$VALIDATE_ONLY" = true ]; then
-            sh scripts/publish-central.sh build/staging/repository "$VERSION" --validate-only
-          else
-            sh scripts/publish-central.sh build/staging/repository "$VERSION"
-          fi
-
       # The same build directory as the staged bundle, so the jars are the ones just compared.
       - name: Gradle Plugin Portal
         env:
@@ -206,6 +197,18 @@ jobs:
             ./gradlew --no-configuration-cache :ingot-gradle-plugin:publishPlugins
           fi
 
+
+      - name: Maven Central
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          if [ "$VALIDATE_ONLY" = true ]; then
+            sh scripts/publish-central.sh build/staging/repository "$VERSION" --validate-only
+          else
+            sh scripts/publish-central.sh build/staging/repository "$VERSION"
+          fi
+
       - name: Summary
         run: |
           {
@@ -214,8 +217,31 @@ jobs:
             elif [ "$VALIDATE_ONLY" = true ]; then
               echo "$VERSION_TAG: INGOT_PUBLISH is not true, so Central validated the bundle and it was dropped, and the Plugin Portal validated the plugin. Nothing was published; the release is on GitHub only."
             else
-              echo "Published $VERSION to Maven Central and the Gradle Plugin Portal."
+              echo "Published $VERSION to the Gradle Plugin Portal; Maven Central accepted it and is publishing it."
               echo
-              echo "Run the Publish smoke workflow with version $VERSION once the Plugin Portal shows the plugin (RELEASING.md)."
+              echo "The Confirm on Maven Central job reports when the artifacts are visible. Run the Publish smoke workflow with version $VERSION once they are (RELEASING.md)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Off the critical path (ING-84): Central's own publication can take minutes or hours after
+  # it accepted the deployment. Nothing depends on this job; it needs no secrets.
+  confirm-central:
+    name: Confirm on Maven Central
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') && vars.INGOT_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions: {}
+    steps:
+      - name: Wait for the artifacts on repo1.maven.org
+        env:
+          VERSION_TAG: ${{ github.ref_name }}
+        run: |
+          version=${VERSION_TAG#v}
+          base=https://repo1.maven.org/maven2/br/com/febasi/ingot
+          for artifact in ingot-maven-extension ingot-gradle-plugin; do
+            url="$base/$artifact/$version/$artifact-$version.pom"
+            until curl -fsS -o /dev/null --head "$url"; do sleep 60; done
+            echo "$artifact $version is on Maven Central"
+          done
+          echo "Maven Central has $VERSION_TAG. Run the Publish smoke workflow with version $version." >> "$GITHUB_STEP_SUMMARY"
