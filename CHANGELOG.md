@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Follows Conventional
 Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
 Versions before the baseline predate this changelog.
 
+## [0.9.1] - 2026-12-04
+
+### Bug Fixes
+- **ING-46** Check the Plugin Portal by its plugin page, not the m2 marker (#133) ([`cc7e80c`](https://github.com/romulofebasi/ingot/commit/cc7e80c14dc28bd89145143e79329167b3925251)) [#133](https://github.com/romulofebasi/ingot/issues/133)
+
+### Documentation
+- **ING-61** Add a visual first-use guide for the three usage modes (#127) ([`8f105c5`](https://github.com/romulofebasi/ingot/commit/8f105c59a5fb378f881d6475857a77b4d9724340)) [#127](https://github.com/romulofebasi/ingot/issues/127)
+- **ING-59** Mark v0.9.0 tagged, v1.0.0 next, and examples at 0.9.0 (#128) ([`d541fe0`](https://github.com/romulofebasi/ingot/commit/d541fe040fa167c9802298fcbabadf98ccc36ea9)) [#128](https://github.com/romulofebasi/ingot/issues/128)
 ## [0.9.0] - 2026-12-04
 
 ### Features
