@@ -6,7 +6,11 @@
 # (ING-46, RELEASING.md). Only the release workflow runs it.
 #
 # - Default: publishingType=AUTOMATIC. Central validates the bundle and publishes it; the
-#   script waits until the deployment is PUBLISHED. Central releases are immutable.
+#   script returns as soon as the deployment is PUBLISHING (or PUBLISHED): from then on the
+#   publication is Central's own work and cannot be undone, and waiting for it can take from
+#   minutes to hours. The release workflow's "Confirm on Maven Central" job watches for the
+#   artifacts off the critical path (ING-84). Set PUBLISH_CENTRAL_WAIT=published to wait
+#   here instead. Central releases are immutable.
 # - --validate-only: publishingType=USER_MANAGED. Central validates the bundle (signatures
 #   against the public keyservers, POM rules, checksums), the script waits for VALIDATED and
 #   then drops the deployment, so nothing is published. Used for pre-release tags.
@@ -80,6 +84,11 @@ while :; do
             if [ "$type" = USER_MANAGED ]; then
                 curl -fsS -X DELETE -H @"$tmp/auth" "$api/deployment/$id" || fail "could not drop deployment $id; drop it in the portal"
                 say "validated by Central and dropped: nothing was published"
+                exit 0
+            fi ;;
+        PUBLISHING)
+            if [ "${PUBLISH_CENTRAL_WAIT:-publishing}" != published ]; then
+                say "validated; Central is publishing $version (deployment $id), which needs no further action"
                 exit 0
             fi ;;
         PUBLISHED)

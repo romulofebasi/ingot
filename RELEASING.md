@@ -172,13 +172,18 @@ public), and its secrets are set only on the steps that use them. Pull requests 
    cache: every jar, POM and module file must be byte-identical. Gradle 9 archives are
    reproducible by default (no file timestamps, a fixed entry order), and javadoc carries no
    timestamp. The bundle is kept as the `maven-bundle` workflow artifact for 30 days.
-3. `scripts/publish-central.sh` uploads the bundle with `publishingType=AUTOMATIC` and waits
-   until Central reports `PUBLISHED`.
-4. `./gradlew :ingot-gradle-plugin:publishPlugins` publishes the plugin to the Plugin Portal
-   from the same build directory.
+3. `./gradlew :ingot-gradle-plugin:publishPlugins` publishes the plugin to the Plugin Portal
+   from the same build directory. It takes seconds, so it runs before Central.
+4. `scripts/publish-central.sh` uploads the bundle with `publishingType=AUTOMATIC`, waits for
+   Central's validation, and returns once the deployment is `PUBLISHING`: from then on the
+   publication is Central's own work, cannot be undone, and has taken from ten minutes to over
+   an hour (ING-84). The separate `confirm-central` job, which nothing depends on and which
+   needs no secrets, waits for the POMs on `repo1.maven.org` and reports when they are there.
+   `PUBLISH_CENTRAL_WAIT=published` makes the script wait for `PUBLISHED` itself.
 
 Steps 3 and 4 skip a version that is already published, so "Re-run failed jobs" after a
-failure in step 4 is safe. Central releases are immutable: a bad release is fixed with a new
+failure in step 4 is safe. A re-run while Central is still publishing a version would upload
+it again and be refused by Central; wait for `confirm-central` instead. Central releases are immutable: a bad release is fixed with a new
 patch version, never by deleting or moving the tag.
 
 Pre-release tags (`-alpha.N`, `-beta.N`, `-rc.N`) publish nothing: Maven's `RELEASE` metadata
