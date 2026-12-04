@@ -1,15 +1,29 @@
 # Install
 
-Ingot is one command-line tool, `ingot`, plus two optional bridges that bring git packages
-into Gradle and Maven builds. This guide covers each of them and how to check what you
-download.
+Ingot is two bridges that bring git packages into Gradle and Maven builds, plus one optional
+command-line tool, `ingot`. For Gradle and Maven there is nothing to install: the plugin and
+the extension come from Maven Central like any build dependency, with the Ingot core inside,
+and the first build writes `ingot.lock`. This guide covers each of them and how to check what
+you download.
 
 | You want | Install |
 | :-- | :-- |
-| The `ingot` command (lock, tree, outdated, why, sbom, build, ...) | [The native binary](#the-native-binary) |
-| Git packages in a Gradle build | [The Gradle plugin](#the-gradle-plugin), plus the binary for the CLI commands |
-| Git packages in a Maven build | [The Maven extension](#the-maven-extension), plus the binary for the CLI commands |
+| Git packages in a Gradle build | Nothing: [the Gradle plugin](#the-gradle-plugin) comes from Maven Central |
+| Git packages in a Maven build | Nothing: [the Maven extension](#the-maven-extension) comes from Maven Central |
+| A build without Gradle or Maven, or the tools outside a build | [The native binary](#the-native-binary) |
 | A change that is not released yet | [From source](#from-source) |
+
+## Do I need the `ingot` CLI?
+
+Not for a Gradle or Maven build: the bridges need git and the JDK 25 your build already runs
+on, and lock during the build. Install the CLI for:
+
+- standalone builds: `ingot build`, `test`, `run` and `package` ([standalone mode](standalone.md));
+- the tools outside a build: `ingot init`, `outdated` and `update`, `why`, `sbom` and
+  `licenses`, `release` and `api-diff`, `vendor`, `store`, `lsp` and `ide sync`
+  ([commands](commands.md)).
+
+It is a native binary for macOS and Linux ([the native binary](#the-native-binary)).
 
 Every mode needs `git` 2.30 or newer on `PATH`, with the credentials you already use for
 git (SSH agent, `gh auth`, a credential helper). Ingot never asks for a token of its own.

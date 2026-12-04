@@ -3,6 +3,9 @@
 Every `ingot` command, grouped by what you are doing. `ingot --help` and
 `ingot <command> --help` print the same list and each command's options.
 
+The CLI is optional for Gradle and Maven builds, which lock during the build; it is required
+for the standalone commands ([do I need the CLI?](install.md#do-i-need-the-ingot-cli)).
+
 Two options apply across the board: `--locked` fails instead of changing `ingot.lock` (use it
 in CI), and `--json` prints machine output for tools.
 

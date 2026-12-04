@@ -2,11 +2,12 @@
 
 Adopt Ingot in a project you already have. Every project starts the same way, then takes
 the lane of the build it already uses: Maven, Gradle, or no build tool at all
-([ADR-0009](adr/0009-usage-modes.md) defines the three modes).
+([ADR-0009](adr/0009-usage-modes.md) defines the three modes). On Maven and Gradle there is
+nothing to install; only the standalone lane needs the `ingot` CLI.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/first-use/first-use-dark.svg">
-  <img src="assets/first-use/first-use-light.svg" width="880" alt="First pour. Every lane starts with ingot init, ingot lock and committing both files. Already on Maven: bridge mode; add .mvn/extensions.xml and a dependency in pom.xml, run mvn verify, and each git package becomes a reactor module built from source. Already on Gradle: hybrid mode; add the plugin to settings.gradle.kts and implementation(ingot(...)) to build.gradle.kts, run ./gradlew build, and each git package is compiled once per machine into a jar with sources. Fresh, or no custom build logic: standalone mode; keep src/main/java, no build scripts, run ingot build for a reproducible jar in build/libs.">
+  <img src="assets/first-use/first-use-light.svg" width="880" alt="First pour. Every lane starts the same: write ingot.toml by hand or with ingot init, the first build writes ingot.lock, and you commit both. Already on Maven: bridge mode, nothing to install; add .mvn/extensions.xml and a dependency in pom.xml, run mvn verify, and each git package becomes a reactor module built from source. Already on Gradle: hybrid mode, nothing to install; add the plugin to settings.gradle.kts and implementation(ingot(...)) to build.gradle.kts, run ./gradlew build, and each git package is compiled once per machine into a jar with sources. Fresh, or no custom build logic: standalone mode, which needs the ingot CLI; keep src/main/java, no build scripts, run ingot build for a reproducible jar in build/libs.">
 </picture>
 
 | Your project | Lane | First command | You get |
@@ -20,10 +21,9 @@ build files, not dependencies.
 
 ## Every lane starts the same
 
-1. **Install `ingot`** and check that `git` 2.30 or newer is on `PATH`, with the git
-   credentials you already use ([install](install.md)).
-2. **Declare.** `ingot init` writes an `ingot.toml` for the current directory, at the root of
-   the build, next to `settings.gradle.kts` or `.mvn`. Add your git dependencies:
+1. **Write `ingot.toml`** at the root of the build, next to `settings.gradle.kts` or `.mvn`:
+   by hand, or with `ingot init` (which writes it for the current directory) if you have the
+   CLI. Add your git dependencies:
 
    ```toml
    # ingot.toml
@@ -35,11 +35,24 @@ build files, not dependencies.
    "github.com/acme/money-java" = "1.4.0"
    ```
 
-3. **Lock.** `ingot lock` resolves and writes `ingot.lock`. Commit both files.
+2. **Add Ingot to your build**, in the lane below that matches it.
+3. **Build.** The first `./gradlew build`, `mvn verify` or `ingot build` resolves and writes
+   `ingot.lock`. Commit it with `ingot.toml`. With the CLI, `ingot lock` does the same without
+   building.
 
-The Gradle plugin and the Maven extension also write `ingot.lock` when the resolution
-changes, so step 3 can be your first build. Every key of the manifest is in the
-[manifest reference](manifest.md).
+Every key of the manifest is in the [manifest reference](manifest.md).
+
+### What you install
+
+| Lane | Install | Already on the machine |
+| :-- | :-- | :-- |
+| Bridge (Maven) | Nothing: the extension comes from Maven Central, with the Ingot core inside | git 2.30 or newer, Maven 3.9 or newer, JDK 25 |
+| Hybrid (Gradle) | Nothing: the plugin comes from Maven Central, with the Ingot core inside ([until the Plugin Portal lists it](install.md#the-gradle-plugin)) | git 2.30 or newer, Gradle 9.0 or newer, JDK 25 |
+| Standalone | The [`ingot` CLI](install.md#the-native-binary), a native binary for macOS and Linux | git 2.30 or newer, JDK 25 to compile |
+
+git uses the credentials you already have (SSH agent, `gh auth`, a credential helper). In the
+bridge and hybrid lanes the CLI is optional: install it for the tools outside a build listed
+in [install](install.md#do-i-need-the-ingot-cli).
 
 ## Bridge: Maven
 
