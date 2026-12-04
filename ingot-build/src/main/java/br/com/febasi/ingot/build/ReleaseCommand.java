@@ -292,7 +292,7 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
             text = text + "\n" + built.statement().line() + "\n";
             out.println("built the prebuilt jar of " + path + " " + next + ": " + built.statement().jar());
         }
-        List<String> tagArgs = new ArrayList<>(List.of("tag", options.contains("--sign") ? "-s" : "-a", "--cleanup=verbatim", "-F", "-", tag, head));
+        List<String> tagArgs = new ArrayList<>(List.of("tag", options.contains("--sign") ? "-s" : "-a", "--cleanup=verbatim", "-F", "-", "--end-of-options", tag, head));
         GitRunner.Result r = git.run(target.top(), tagArgs, text.getBytes(StandardCharsets.UTF_8));
         if (r.exitCode() != 0) {
             throw new IngotException("git tag " + tag + " failed: " + r.stderr());
@@ -323,7 +323,7 @@ public final class ReleaseCommand implements ToIntFunction<List<String>> {
 
     /** The highest release (no pre-release) of the package among the tags reachable from HEAD. */
     private Optional<Version> lastRelease(ApiBuilds.Target target) {
-        String tags = git.check(target.top(), List.of("tag", "--list", "--merged", "HEAD", target.prefix() + "v*")).out();
+        String tags = git.check(target.top(), List.of("tag", "--list", "--merged", "HEAD", "--end-of-options", target.prefix() + "v*")).out();
         return tags.lines().map(String::strip).map(t -> Version.fromTag(t, target.subdir())).flatMap(Optional::stream)
                 .filter(v -> !v.isPreRelease()).max(Version::compareTo);
     }

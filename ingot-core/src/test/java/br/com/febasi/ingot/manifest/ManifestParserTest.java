@@ -49,6 +49,20 @@ class ManifestParserTest {
     }
 
     @Test
+    void aGitValueGitWouldReadAsAnOptionOrAHelperIsRefused() {
+        for (String git : List.of("--upload-pack=x", "ext::sh", "fd::7", "-oProxyCommand=x@h:a", "git@-h:a", "a b", "")) {
+            TomlException e = assertThrows(TomlException.class, () -> ManifestParser.parse("ingot.toml",
+                    "[package]\nname = \"x\"\n[dependencies]\n\"github.com/a/b\" = { version = \"1.0.0\", git = \"" + git + "\" }\n"), git);
+            org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().startsWith("ingot.toml:4:"), e.getMessage());
+            org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("git must be an https://, ssh://, git:// or file:// URL"),
+                    e.getMessage());
+        }
+        Manifest ok = ManifestParser.parse("ingot.toml",
+                "[package]\nname = \"x\"\n[dependencies]\n\"github.com/a/b\" = { version = \"1.0.0\", git = \"git@github.com:a/b.git\" }\n");
+        assertEquals("git@github.com:a/b.git", ((GitDependency) ok.dependencies().getFirst()).git());
+    }
+
+    @Test
     void mainIsAQualifiedClassName() {
         assertNull(ManifestParser.parse("ingot.toml", MINIMAL_MANIFEST).pkg().main());
         TomlException e = assertThrows(TomlException.class,

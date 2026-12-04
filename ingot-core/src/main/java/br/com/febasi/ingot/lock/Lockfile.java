@@ -4,6 +4,7 @@ import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.PackagePath;
+import br.com.febasi.ingot.source.GitUrl;
 import br.com.febasi.ingot.toml.Position;
 import br.com.febasi.ingot.toml.TomlException;
 import br.com.febasi.ingot.toml.TomlParser;
@@ -353,6 +354,12 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
                 throw new TomlException(t.entry("subdir").valuePosition(), "subdir: " + problem);
             }
         }
+        String source = required(t, "source", "package");
+        String bad = GitUrl.problem(source);
+        if (bad != null) {
+            // A tampered lock must not hand git an option either (ING-71).
+            throw new TomlException(t.entry("source").valuePosition(), "source must be " + GitUrl.FORMS + ": " + bad);
+        }
         String signer = optional(t, "signer");
         if (!signer.isEmpty() && !SIGNER.matcher(signer).matches()) {
             throw new TomlException(t.entry("signer").valuePosition(),
@@ -368,7 +375,7 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
             throw new TomlException(t.entry("prebuilt").valuePosition(), "prebuilt must be \"java=<release> recipe=<n>"
                     + " closure=sha256:<hex> jar=sha256:<hex> sources=sha256:<hex>\", next to a signer; regenerate the file with `ingot lock`");
         }
-        return new LockEntry(required(t, "path", "package"), required(t, "version", "package"), required(t, "source", "package"),
+        return new LockEntry(required(t, "path", "package"), required(t, "version", "package"), source,
                 subdir, optional(t, "tag"), required(t, "commit", "package"), required(t, "hash", "package"),
                 strings(t, "dependencies"), signer, binding, prebuilt);
     }
