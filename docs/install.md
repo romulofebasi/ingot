@@ -66,8 +66,7 @@ Two scripts do the same job: they pick the archive for the machine, verify it ag
 | `PATH` | Prints a hint if the directory is not on it | Adds the directory to the user `PATH` (`HKCU\Environment`), keeping every other entry |
 | Downloads with | `gh` when authenticated, otherwise `curl` | `gh` when authenticated, otherwise `Invoke-WebRequest` |
 
-Once the repository is public ([ING-18](https://github.com/romulofebasi/ingot/issues/18)),
-anonymous downloads work and these one-liners install the latest release:
+The release assets download anonymously, so these one-liners install the latest release:
 
 ```console
 $ curl -fsSL https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/install.sh | sh
@@ -77,22 +76,13 @@ $ curl -fsSL https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/i
 PS> irm https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/install.ps1 | iex
 ```
 
-A specific version: `curl -fsSL .../install.sh | INGOT_VERSION=0.9.1 sh` on macOS and Linux,
-`$env:INGOT_VERSION = '1.0.0'` before the one-liner on Windows.
+A specific version: `curl -fsSL .../install.sh | INGOT_VERSION=0.10.0 sh` on macOS and Linux,
+`$env:INGOT_VERSION = '1.0.0'` before the one-liner on Windows. The script looks the latest
+release up through the GitHub API, which limits anonymous requests per address; if that lookup
+fails, set `INGOT_VERSION`, or authenticate the [GitHub CLI](https://cli.github.com) and the
+script downloads with `gh`.
 
-Until then the repository is private: neither the script nor the release assets can be
-downloaded anonymously, so authenticate the [GitHub CLI](https://cli.github.com) (`gh auth
-login`) and fetch the script through it; the script then downloads with `gh` too:
-
-```console
-$ gh api repos/romulofebasi/ingot/contents/scripts/install.sh -H "Accept: application/vnd.github.raw" | sh
-```
-
-```powershell
-PS> gh api repos/romulofebasi/ingot/contents/scripts/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String | iex
-```
-
-From a checkout: `sh scripts/install.sh 0.9.1`, or
+From a checkout: `sh scripts/install.sh 0.10.0`, or
 `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` on Windows.
 
 `install.ps1` marks its directory with a `.ingot-install` file and refuses a directory that
@@ -102,12 +92,13 @@ except on `127.0.0.1` or `localhost`.
 
 ### By hand
 
-While the repository is private, download with an authenticated
-[GitHub CLI](https://cli.github.com) and check the archive before installing it:
+Download the archive and `SHA256SUMS` from the
+[release page](https://github.com/romulofebasi/ingot/releases) (or with
+`gh release download`) and check the archive before installing it:
 
 ```console
-$ v=0.9.1; a=ingot-$v-macos-arm64.tar.gz
-$ gh release download v$v -R romulofebasi/ingot -p "$a" -p SHA256SUMS
+$ v=0.10.0; a=ingot-$v-macos-arm64.tar.gz; u=https://github.com/romulofebasi/ingot/releases/download/v$v
+$ curl -fsSLO "$u/$a" -O "$u/SHA256SUMS"
 $ grep " $a\$" SHA256SUMS | shasum -a 256 -c -
 $ tar -xzf "$a" && install -m 0755 "ingot-$v-macos-arm64/ingot" ~/.local/bin/ingot
 $ ingot --version
@@ -117,7 +108,8 @@ On Windows, keep `ingot.exe` and `lib\` together, as the archive has them:
 
 ```powershell
 PS> $v = '1.0.0'; $a = "ingot-$v-windows-x64.zip"
-PS> gh release download "v$v" -R romulofebasi/ingot -p $a -p SHA256SUMS
+PS> $u = "https://github.com/romulofebasi/ingot/releases/download/v$v"
+PS> Invoke-WebRequest "$u/$a" -OutFile $a; Invoke-WebRequest "$u/SHA256SUMS" -OutFile SHA256SUMS
 PS> (Get-FileHash $a -Algorithm SHA256).Hash.ToLower()   # must match the line for $a in SHA256SUMS
 PS> Expand-Archive $a -DestinationPath .
 PS> .\ingot-$v-windows-x64\ingot.exe --version
@@ -126,17 +118,16 @@ PS> .\ingot-$v-windows-x64\ingot.exe --version
 ### Homebrew
 
 A Homebrew formula is rendered for every release (`ingot.rb` among the assets). The
-`brew install` tap is created when the repository is public
-([ING-18](https://github.com/romulofebasi/ingot/issues/18)), because Homebrew cannot download
-private release assets. How the tap is fed: [RELEASING.md](../RELEASING.md#homebrew-tap).
+`brew install` tap is not created yet: it is set up with the move to the public organization
+([ING-18](https://github.com/romulofebasi/ingot/issues/18)). Until then, use the install script
+or install by hand. How the tap is fed: [RELEASING.md](../RELEASING.md#homebrew-tap).
 
 ### Scoop
 
 From v1.0.0 a [Scoop](https://scoop.sh) manifest is rendered for every release (`ingot.json`
 among the assets), with the Windows archive, its SHA-256, and `checkver` and `autoupdate`
-entries that follow GitHub releases. Like the Homebrew tap, the bucket is created when the
-repository is public (ING-18), because Scoop downloads release assets anonymously; this guide
-will then give its `scoop bucket add` line. How the bucket is fed: [RELEASING.md](../RELEASING.md#scoop-bucket).
+entries that follow GitHub releases. Like the Homebrew tap, the bucket is set up with the
+move to the public organization (ING-18); this guide will then give its `scoop bucket add` line. How the bucket is fed: [RELEASING.md](../RELEASING.md#scoop-bucket).
 
 ## The Gradle plugin
 
