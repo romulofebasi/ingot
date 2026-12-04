@@ -26,6 +26,10 @@ needed to start it) as `ingot-<version>-<os>-<arch>.tar.gz`, with a `SHA256SUMS`
 | Linux x64 | `ingot-<version>-linux-x64.tar.gz` |
 | Linux arm64 | `ingot-<version>-linux-arm64.tar.gz` |
 
+Windows has no native binary yet; it is planned for v1.0.0 ([ADR-0028](adr/0028-windows-support.md)).
+The Gradle plugin and the Maven extension do not need the binary: on any system they need git
+and a JDK 25 only, and lock during the build.
+
 The commands that compile (`build`, `test`, `run`, `package`) hand the work to a JDK 25 they
 find on the machine; everything else runs in the binary alone
 ([native image](native-image.md)).

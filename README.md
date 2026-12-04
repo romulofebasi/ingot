@@ -161,7 +161,7 @@ timeline
     v0.7 : Standalone build : Native CLI
     v0.8 : ingot why : SBOM and licenses
     v0.9 : Signed tags : Verified semver
-    v1.0 : Public organization : IntelliJ plugin
+    v1.0 : Public organization : Windows : IntelliJ plugin : Guided setup
     v1.1 : ingot mcp : ingot patch
     v1.2 : Organization index : Verified binaries
 ```
@@ -169,7 +169,7 @@ timeline
 | Version | Theme | Status |
 | :-- | :-- | :-- |
 | v0.9.x | Supply chain trust: signed tags, trust policy, verified semver | Released |
-| v1.0.0 | Stable contracts, public organization, Maven Central and the Plugin Portal | Next |
+| v1.0.0 | Stable contracts, public organization, Windows, `ingot init` that sets up your build | Next |
 | v1.1.0 | Agents and everyday fixes: `ingot mcp`, local patches | Planned |
 | v1.2.0 | Organization scale: dependency index, verified binaries | Planned |
 

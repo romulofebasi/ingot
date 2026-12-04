@@ -1,0 +1,132 @@
+# ADR 0028: Windows support
+
+## Status
+
+Proposed
+
+## Date
+
+2026-12-04
+
+## Context
+
+Release archives are built for macOS (arm64, x64) and Linux (x64, arm64) only
+([native-image.md](../native-image.md#platforms)), and every CI job runs on Ubuntu. Windows was never
+excluded by a decision; it was simply not built or tested.
+
+Leaving it out has become a real gap:
+
+- **The bridges already reach Windows.** Since v0.9.0 the Gradle plugin and the Maven extension are on
+  Maven Central. Each one carries `ingot-core` inside it, so a Windows developer who adds the plugin
+  runs resolution, locking, the store and the output cache on Windows today, in code that no test
+  has exercised there.
+- **Windows is a large share of Java developers**, and most of them use Gradle or Maven from
+  IntelliJ. A 1.0 that silently works only on POSIX systems would break the "drop-in" promise.
+- **The core has Windows branches nobody runs.** The core already has code for Windows:
+  - a git executable must be a `.exe` ([security.md](../security.md#the-git-binary));
+  - names that fold into one are refused;
+  - permission checks are skipped where the `posix` attribute view is absent.
+
+  None of it runs in CI.
+
+What a user needs depends on the mode ([ADR-0009](0009-usage-modes.md)):
+
+| Mode | Needs on the machine | Needs the `ingot` CLI |
+| :-- | :-- | :-- |
+| Gradle (hybrid) | git 2.30+, a JDK 25 for the Gradle daemon | No: the plugin locks during the build |
+| Maven (bridge) | git 2.30+, Maven 3.9+ on JDK 25 | No: the extension locks during the build |
+| Standalone | git 2.30+, a JDK 25 to compile | Yes |
+
+The CLI adds everything outside a build: `init`, `outdated`, `update`, `why`, `sbom`, `licenses`,
+`release`, `api-diff`, `vendor`, `store`, `lsp` and `ide sync`.
+
+So Windows support has two layers:
+1. the core and the bridges must be correct on Windows, which matters most and is needed first;
+2. a Windows CLI distribution, which is convenient and comes second.
+
+Windows-specific hazards for this codebase:
+
+| Area | Hazard |
+| :-- | :-- |
+| Permissions | No POSIX modes. Owner-only temporary directories (verify-tag isolation, exports) need an ACL that grants only the current user. |
+| Names | `CON`, `NUL`, `AUX`, `COM1`-`COM9`, `LPT1`-`LPT9` with any extension, trailing dots and spaces, `:` (alternate data streams), 8.3 short names, and case folding all make a tree path ambiguous or unwritable. |
+| Path length | Store and cache paths under `%USERPROFILE%\.ingot` can pass 260 characters. |
+| Links | Hard links work on NTFS, not on FAT or exFAT; symbolic links need a privilege; ReFS supports block cloning. |
+| Locks | Antivirus scanners and open jars (the Gradle daemon, the IDE) make deletes and renames fail transiently, which affects atomic moves and `store prune`. |
+| Line endings | `core.autocrlf` must never change hashed content. Trees come from git objects, so this has to be shown by a test, not assumed. |
+| Processes | Git for Windows, its bundled `gpg` and the Windows OpenSSH `ssh-keygen`; killing a process tree on timeout; finding `java.exe` for the JVM hand-off. |
+| Native image | GraalVM needs the MSVC toolchain; Windows arm64 is not a GraalVM native image target. |
+
+## Decision
+
+1. **Windows x64 is a supported platform for 1.0.** Support means three things:
+   - the core, the Gradle plugin and the Maven extension pass their tests on Windows;
+   - a native `ingot.exe` ships with every release;
+   - the docs state what is supported and what is not.
+2. **Test first, then ship.** A Windows CI job runs the core, `ingot-build`, the Gradle plugin and
+   the Maven extension tests on `windows-latest`. It runs on every pull request that touches those
+   modules, and nightly. It becomes a required check once it is green.
+3. **Make tree paths safe on Windows.** `SafeTree` refuses, on every operating system, any name that
+   Windows cannot represent faithfully. The refusal is the same everywhere: a package must not
+   resolve on one system and fail on another, and a lock must mean the same thing on all of them.
+   Those names are reserved device names, trailing dots or spaces, `:`, and the characters NTFS
+   forbids.
+4. **Make private directories private on Windows.** Where the `posix` view is absent, owner-only
+   directories get an ACL that grants only the current user. The checks that today skip a
+   non-POSIX file system verify the owner through `AclFileAttributeView` instead.
+5. **Long paths.** The store keeps its relative paths short. On Windows git runs with
+   `core.longpaths=true` through `GitRunner`. Ingot documents `HKLM\...\LongPathsEnabled` and
+   checks for it.
+6. **Transient file locks.** Deletes and renames under `INGOT_HOME` retry with a short backoff and
+   then fail with a message that names the file and the likely holder. Ingot never fails silently,
+   and never leaves a half-written entry visible.
+7. **Store link mode on Windows.** The default is `hardlink` on NTFS and `copy` elsewhere, with
+   `INGOT_STORE_LINK` honoured. Block cloning on ReFS is a later optimization.
+8. **Distribution.**
+   - Every release attaches `ingot-<version>-windows-x64.zip` (`ingot.exe` and `lib/`), listed in
+     `SHA256SUMS`.
+   - `scripts/install.ps1` mirrors `install.sh`: it verifies the checksum and installs to
+     `%LOCALAPPDATA%\Programs\ingot`.
+   - A Scoop manifest is rendered with each release, like the Homebrew formula.
+   - winget follows once the repository is public.
+   - Windows arm64 uses the x64 binary under emulation until GraalVM supports it.
+9. **No new prerequisites.** Ingot needs git and a JDK, as on other systems. It never installs
+   them itself. `ingot doctor` ([ADR-0029](0029-guided-adoption.md)) reports what is missing.
+
+## Consequences
+
+### Positive
+
+- The bridges already published to Central become safe to recommend on Windows.
+- Tree-name rules become portable, so a lock written on Linux behaves the same on Windows and macOS.
+
+### Negative
+
+- CI time grows: Windows runners are slower and the Gradle TestKit tests are heavy there.
+- Some packages that resolve today will be refused, if their trees contain names Windows cannot
+  hold. This is a deliberate breaking change before 1.0, and the release notes say so.
+
+### Risks
+
+- **Flaky tests from file locking on Windows runners.** Mitigation: retries live in production code
+  and are covered by tests, and the job stays non-blocking until it has been green for a week.
+- **The GraalVM Windows build is fragile** because of MSVC setup. Mitigation: it runs in the same
+  native workflow as the other platforms, and the release fails as a whole if any archive is
+  missing, as today.
+
+## Alternatives Considered
+
+- **Bridges only, no Windows CLI.** Rejected. Standalone mode and the everyday CLI commands
+  (`outdated`, `why`, `sbom`, `release`) would be POSIX-only, and Windows users would get a
+  second-class product.
+- **The JVM distribution only, without a native binary.** Kept as a fallback: `installDist`
+  already writes `bin/ingot.bat`. A native binary matches the other platforms and starts in
+  milliseconds.
+- **WSL as the answer.** Rejected. IDEs and builds run on the Windows side, so the bridges have to
+  work natively anyway.
+
+## References
+
+- [ADR-0009](0009-usage-modes.md), [ADR-0029](0029-guided-adoption.md),
+  [native-image.md](../native-image.md), [security.md](../security.md), [store.md](../store.md)
+- ING-65 (Windows CI and core fixes), ING-66 (Windows CLI distribution)
