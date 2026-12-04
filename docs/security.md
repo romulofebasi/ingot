@@ -126,9 +126,11 @@ manifest in your graph run commands during `ingot lock` and during Gradle and Ma
    | An absolute local path | `/srv/git/lib.git` |
 
    Anything else is an error with the file and position: a value that begins with a dash, a host,
-   user or path that begins with a dash, a remote helper (`ext::...`, `fd::...`, any
-   `<transport>::...`), another scheme (`http://` included), whitespace or a control character.
-   The git source applies the same check before every git call, whoever built the reference.
+   user or path that begins with a dash, an `ssh://` user or host that is percent-encoded (`%`)
+   or bracketed (`[`, `]`), since git decodes those before ssh reads them, a remote helper
+   (`ext::...`, `fd::...`, any `<transport>::...`), another scheme (`http://` included),
+   whitespace or a control character. The git source applies the same check before every git
+   call, whoever built the reference.
 2. **Option parsing ends before every URL and ref.** Ingot puts `--end-of-options` before each
    URL, commit or tag name it passes to git, so git reads them as arguments even if one got past
    the first layer.

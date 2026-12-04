@@ -10,7 +10,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** The git URLs Ingot hands to git, and those it refuses (ING-71, ING-73). */
+/** The git URLs Ingot hands to git, and those it refuses (ING-71, ING-72, ING-73). */
 class GitUrlTest {
     /** A synthetic value shaped like a token; it is not a credential anywhere. */
     private static final String TOKEN = "ingot-synthetic-token-0000";
@@ -103,6 +103,23 @@ class GitUrlTest {
     })
     void acceptsAnSshUserAndAnAtInThePath(String url) {
         assertNull(GitUrl.problem(url), url);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "ssh://-oProxyCommand=x/acme/lib",
+        "ssh://git@-oProxyCommand=x/acme/lib",
+        "ssh://%2doProxyCommand=x/acme/lib",
+        "ssh://git@%2DoProxyCommand=x/acme/lib",
+        "ssh://%2duser@example.com/acme/lib",
+        "ssh://git@[-oProxyCommand=x]/acme/lib",
+        "ssh://[-user]@example.com/acme/lib",
+        "ssh://git@ex%61mple.com/acme/lib",
+        "ssh://git@[::1]/acme/lib",
+        "ssh://git@example.com]/acme/lib",
+    })
+    void refusesAnEncodedOrBracketedSshHostOrUserLikeAPlainDash(String url) {
+        assertEquals(GitUrl.problem("ssh://-oProxyCommand=x/acme/lib"), GitUrl.problem(url), url);
     }
 
     @ParameterizedTest

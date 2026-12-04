@@ -12,7 +12,8 @@ import java.util.regex.Pattern;
  * remote helper), must never reach git. Only the documented forms are accepted:
  * {@code https://}, {@code ssh://}, {@code git://} and {@code file://} URLs, the scp-like
  * {@code user@host:path} and absolute local paths, with no host, user or path that starts with
- * a dash, and no whitespace or control character anywhere.
+ * a dash, and no whitespace or control character anywhere. An {@code ssh://} user or host is
+ * never percent-encoded or bracketed, since git decodes those before ssh reads them (ING-72).
  * Only an SSH user may appear: a credential in a URL would be copied into {@code ingot.lock},
  * the model and logs, so user information in any other URL is refused (ING-73), and
  * {@link #redact} hides it in every diagnostic.
@@ -38,7 +39,8 @@ public final class GitUrl {
     /** Why a URL with user information is refused; it never names the value. */
     private static final String CREDENTIALS = "it has user information (a user name, password or token), and credentials never"
             + " go in a git URL; use a credential helper or SSH (docs/security.md#git-urls)";
-    private static final String SSH_AUTHORITY = "it has no host, or its host or user begins with a dash";
+    private static final String SSH_AUTHORITY = "it has no host, or its host or user begins with a dash, is percent-encoded"
+            + " or is bracketed (git decodes those before ssh reads them)";
 
     private GitUrl() {
     }
@@ -104,7 +106,9 @@ public final class GitUrl {
         }
         String hostPort = authority.substring(at + 1);
         if (scheme.equals("ssh")) {
-            return hostPort.isEmpty() || hostPort.startsWith("-") || user.startsWith("-") ? SSH_AUTHORITY : null;
+            // git percent-decodes and unbrackets the user and host before ssh reads them (ING-72).
+            boolean encoded = authority.chars().anyMatch(c -> c == '%' || c == '[' || c == ']');
+            return hostPort.isEmpty() || hostPort.startsWith("-") || user.startsWith("-") || encoded ? SSH_AUTHORITY : null;
         }
         if (hostPort.isEmpty() || hostPort.startsWith("-")) {
             return "it has no host, or its host begins with a dash";
