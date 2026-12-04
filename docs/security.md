@@ -142,6 +142,17 @@ manifest in your graph run commands during `ingot lock` and during Gradle and Ma
 Plain `http` is refused in manifests because nothing protects the fetched code in transit; use
 `https`, or rewrite the URL in your git configuration if a host only serves `http`.
 
+**Credentials never go in a git URL** (ING-73). A git URL is copied into `ingot.lock`, the
+`ingot.model/1` output and error messages, so a token in `https://user:token@host/repo` would
+spread to committed files and logs. An `https://`, `git://` or `http://` URL with any user
+information (a user name, `user:password` or a token) is refused in a manifest, in
+`ingot.lock` and by the git source, and the error never repeats the value. An SSH user name
+stays valid (`ssh://git@host/repo`, `git@host:repo`); an SSH URL with a password is refused too.
+Authenticate with a [credential helper or SSH](#ci-and-private-repositories) instead. As a
+second line, every diagnostic that can contain a URL, git's own error output included, shows
+user information as `<redacted>`, so a credential that your git configuration adds by
+rewriting a URL is not printed either.
+
 ## Maven artifacts in standalone mode
 
 In standalone mode `ingot-maven-resolver` downloads `maven:` artifacts itself

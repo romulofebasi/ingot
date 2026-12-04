@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.source.git;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.source.GitUrl;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -109,7 +110,7 @@ public final class GitRunner {
             // (remote helpers, ssh), so no process outlives the command.
             kill(p);
             Thread.currentThread().interrupt();
-            throw new IngotException("interrupted while running git " + String.join(" ", args), e);
+            throw new IngotException(GitUrl.redact("interrupted while running git " + String.join(" ", args)), e);
         }
     }
 
@@ -188,7 +189,7 @@ public final class GitRunner {
     public Result check(Path dir, List<String> args) {
         Result r = run(dir, args);
         if (r.exitCode() != 0) {
-            throw new IngotException("git " + String.join(" ", args) + " failed: " + r.stderr());
+            throw new IngotException(GitUrl.redact("git " + String.join(" ", args) + " failed: " + r.stderr()));
         }
         return r;
     }
