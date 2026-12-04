@@ -8,6 +8,7 @@ import br.com.febasi.ingot.hash.ContentHash;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.parallel.Parallel;
+import br.com.febasi.ingot.source.GitUrl;
 import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
@@ -192,7 +193,7 @@ public final class GitSource implements PackageSource {
         if (offline) {
             throw new IngotException("cannot list the tags of " + ref.path() + " (" + ref.url() + ") without the network");
         }
-        GitRunner.Result r = git.run(null, List.of("ls-remote", "--tags", ref.url()));
+        GitRunner.Result r = git.run(null, List.of("ls-remote", "--tags", "--end-of-options", url(ref)));
         if (r.exitCode() != 0) {
             throw failure(ref, "list the tags of", r.stderr());
         }
@@ -414,7 +415,7 @@ public final class GitSource implements PackageSource {
             recordFreshness(ref, created.get());
             return created.get();
         }
-        GitRunner.Result r = git.run(null, List.of("ls-remote", "--tags", ref.url()));
+        GitRunner.Result r = git.run(null, List.of("ls-remote", "--tags", "--end-of-options", url(ref)));
         if (r.exitCode() == 0) {
             Map<String, String> tags = parseLsRemote(r.out());
             tagObjects.put(ref.url(), lsRemoteObjects(r.out()));
@@ -658,7 +659,8 @@ public final class GitSource implements PackageSource {
         MirrorLock lock = MirrorLock.acquire(mirror);
         try {
             List<String> byId = new ArrayList<>(SNAPSHOT);
-            byId.add(ref.url());
+            byId.add("--end-of-options");
+            byId.add(url(ref));
             byId.add("+" + object + ":refs/tags/" + tag);
             boolean ok = git.run(mirror, byId).exitCode() == 0;
             readers.forget(mirror);
@@ -1155,6 +1157,7 @@ public final class GitSource implements PackageSource {
      * complete, which is all the content hash needs (ADR-0004).
      */
     private Optional<Map<String, String>> createMirror(PackageRef ref, String action) {
+        url(ref); // refused before any directory is created for it
         Path mirror = mirror(ref);
         if (Files.isDirectory(mirror)) {
             return Optional.empty();
@@ -1220,7 +1223,8 @@ public final class GitSource implements PackageSource {
             }
             if (!tags.isEmpty()) {
                 List<String> byId = new ArrayList<>(SNAPSHOT);
-                byId.add(ref.url());
+                byId.add("--end-of-options");
+                byId.add(url(ref));
                 // The tag object of an annotated tag, so the mirror keeps its signature (ADR-0022).
                 Map<String, String> objects = tagObjects.getOrDefault(ref.url(), Map.of());
                 tags.forEach(t -> byId.add("+" + objects.getOrDefault(t, commit) + ":refs/tags/" + t));
@@ -1247,7 +1251,7 @@ public final class GitSource implements PackageSource {
         if (git.run(mirror, List.of("rev-parse", "--is-shallow-repository")).out().strip().equals("true")) {
             everything.add("--unshallow");
         }
-        everything.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*", "+refs/heads/*:refs/heads/*"));
+        everything.addAll(List.of("--end-of-options", url(ref), "+refs/tags/*:refs/tags/*", "+refs/heads/*:refs/heads/*"));
         git.run(mirror, everything);
         // The shallow boundary and the packs changed; the next read starts a reader that sees them.
         readers.forget(mirror);
@@ -1289,7 +1293,7 @@ public final class GitSource implements PackageSource {
             if (porcelain.get()) {
                 List<String> fetch = new ArrayList<>(CREATE);
                 fetch.add("--porcelain");
-                fetch.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*"));
+                fetch.addAll(List.of("--end-of-options", url(ref), "+refs/tags/*:refs/tags/*"));
                 r = git.run(tmp, fetch);
                 if (r.exitCode() == 129 && r.stderr().contains("porcelain")) {
                     // git before 2.41: list the mirror once it is created.
@@ -1302,13 +1306,13 @@ public final class GitSource implements PackageSource {
             if (r == null) {
                 List<String> fetch = new ArrayList<>(CREATE);
                 fetch.add("--quiet");
-                fetch.addAll(List.of(ref.url(), "+refs/tags/*:refs/tags/*"));
+                fetch.addAll(List.of("--end-of-options", url(ref), "+refs/tags/*:refs/tags/*"));
                 r = git.run(tmp, fetch);
             }
             if (r.exitCode() != 0) {
                 // A shallow fetch that matches no ref fails without a message, so a repository
                 // without tags (pinned by rev) is told apart from an unreachable one by listing.
-                GitRunner.Result list = git.run(null, List.of("ls-remote", "--tags", ref.url()));
+                GitRunner.Result list = git.run(null, List.of("ls-remote", "--tags", "--end-of-options", url(ref)));
                 if (list.exitCode() != 0) {
                     throw failure(ref, action, list.stderr());
                 }
@@ -1439,6 +1443,19 @@ public final class GitSource implements PackageSource {
 
     Path mirror(PackageRef ref) {
         return home.resolve("git").resolve(sha256(ref.url()).substring(0, 16) + ".git");
+    }
+
+    /**
+     * The URL of {@code ref}, checked before git sees it (ING-71): a URL git would read as an
+     * option or a remote helper is refused whoever built the reference.
+     */
+    private static String url(PackageRef ref) {
+        String problem = GitUrl.problem(ref.url());
+        if (problem != null) {
+            throw new IngotException("refusing the git URL of " + ref.path() + ": " + problem + ". A git URL must be " + GitUrl.FORMS
+                    + " (docs/security.md#git-urls).");
+        }
+        return ref.url();
     }
 
     private static IngotException failure(PackageRef ref, String action, String stderr) {

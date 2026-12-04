@@ -46,7 +46,7 @@ public final class TreeExport {
      */
     public static int export(GitRunner git, Path repo, String commit, String path, Path into, String what) {
         // The directory is a name: --literal-pathspecs keeps ":", "*" and "[" from being pathspec magic or patterns.
-        List<String> args = new ArrayList<>(List.of("--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", commit));
+        List<String> args = new ArrayList<>(List.of("--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", "--end-of-options", commit));
         if (!path.isEmpty()) {
             args.add("--");
             args.add(path);

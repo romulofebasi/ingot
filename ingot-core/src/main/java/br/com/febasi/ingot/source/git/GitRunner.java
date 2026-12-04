@@ -161,8 +161,28 @@ public final class GitRunner {
         }
         pb.environment().put("GIT_TERMINAL_PROMPT", "0");
         pb.environment().put("LC_ALL", "C");
+        pb.environment().put("GIT_ALLOW_PROTOCOL", allowedProtocols(pb.environment().get("GIT_ALLOW_PROTOCOL")));
         return pb.start();
     }
+
+    /**
+     * The transports git may use (ING-71, docs/security.md#git-urls): those of the URLs Ingot
+     * accepts, plus {@code http} for a URL the user's own configuration rewrites
+     * ({@code url.insteadOf}). git refuses every other one, {@code ext} and {@code fd} and any
+     * remote helper among them, at the top level, in submodules and after a redirect. A list the
+     * user already set only narrows it.
+     */
+    static String allowedProtocols(String inherited) {
+        if (inherited == null || inherited.isBlank()) {
+            return ALLOWED_PROTOCOLS;
+        }
+        List<String> mine = List.of(ALLOWED_PROTOCOLS.split(":"));
+        List<String> both = java.util.Arrays.stream(inherited.split(":")).filter(mine::contains).distinct().toList();
+        // Empty means nothing is allowed; a name no transport has keeps git from treating it as unset.
+        return both.isEmpty() ? "none" : String.join(":", both);
+    }
+
+    private static final String ALLOWED_PROTOCOLS = "https:http:ssh:git:file";
 
     /** Runs git and fails with its stderr when the exit code is not zero. */
     public Result check(Path dir, List<String> args) {

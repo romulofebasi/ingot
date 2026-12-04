@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.manifest;
 
+import br.com.febasi.ingot.source.GitUrl;
 import br.com.febasi.ingot.toml.Position;
 import br.com.febasi.ingot.trust.TrustParser;
 import br.com.febasi.ingot.toml.TomlException;
@@ -560,8 +561,10 @@ public final class ManifestParser {
             req = new Requirement.Revision(rev);
         }
         String git = string(t, "git");
-        if (git != null && git.isBlank()) {
-            throw new TomlException(t.entry("git").valuePosition(), "git must be a URL");
+        String unsafe = git == null ? null : GitUrl.problem(git);
+        if (unsafe != null) {
+            // A dependency's manifest is untrusted: git must never read its URL as an option (ING-71).
+            throw new TomlException(t.entry("git").valuePosition(), "git must be " + GitUrl.FORMS + ": " + unsafe);
         }
         return new GitDependency(key, req, git, subdir, kind(t, dev), e.keyPosition());
     }

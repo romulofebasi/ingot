@@ -353,9 +353,9 @@
               "examples": ["a91f3c0b2d4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a"]
             },
             "git": {
-              "description": "Overrides the default `https://<path>.git` URL.",
+              "description": "Overrides the default `https://<path>.git` URL. An `https://`, `ssh://`, `git://` or `file://` URL, the scp-like `user@host:path`, or an absolute path; a value git could read as an option or a remote helper (`ext::`) is refused (docs/security.md#git-urls).",
               "type": "string",
-              "pattern": "\\S",
+              "pattern": "^[^\\s-]\\S*$",
               "examples": ["git@github.com:acme/money-java.git"]
             },
             "kind": { "$ref": "#/$defs/kind" },

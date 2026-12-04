@@ -105,6 +105,43 @@ back, since you asked for a specific git. Only the file and its own directory ar
 the directories above them: `INGOT_GIT` is your explicit configuration, as the directories of
 your `PATH` are, which Ingot does not check either.
 
+## Git URLs
+
+A git URL reaches Ingot from a manifest (yours or a dependency's), from `ingot.lock`, or as the
+default `https://<repository>.git`. Ingot passes it to `git ls-remote` and `git fetch`, so a value
+git could read as an option, or a transport that runs a program, would let anyone who controls a
+manifest in your graph run commands during `ingot lock` and during Gradle and Maven builds
+(ING-71). Three independent layers keep that from happening:
+
+1. **Only known forms are accepted.** A `git` value in `ingot.toml` and a `source` in
+   `ingot.lock` must be one of:
+
+   | Form | Example |
+   | :-- | :-- |
+   | `https://` | `https://github.com/acme/money-java.git` |
+   | `ssh://` | `ssh://git@git.example.com:2222/acme/lib.git` |
+   | scp-like `[user@]host:path` | `git@github.com:acme/money-java.git` |
+   | `git://` | `git://git.example.com/acme/lib.git` |
+   | `file://` with an absolute path | `file:///srv/git/lib.git` |
+   | An absolute local path | `/srv/git/lib.git` |
+
+   Anything else is an error with the file and position: a value that begins with a dash, a host,
+   user or path that begins with a dash, a remote helper (`ext::...`, `fd::...`, any
+   `<transport>::...`), another scheme (`http://` included), whitespace or a control character.
+   The git source applies the same check before every git call, whoever built the reference.
+2. **Option parsing ends before every URL and ref.** Ingot puts `--end-of-options` before each
+   URL, commit or tag name it passes to git, so git reads them as arguments even if one got past
+   the first layer.
+3. **git refuses other transports.** Every git Ingot starts runs with
+   `GIT_ALLOW_PROTOCOL=https:http:ssh:git:file`, so git itself refuses `ext`, `fd` and every other
+   remote helper, at the top level, in submodules and after a redirect. `http` is allowed only
+   because your own git configuration may rewrite a URL to it (`url.insteadOf`); a manifest
+   cannot name it. If you set `GIT_ALLOW_PROTOCOL` yourself, Ingot keeps only the transports in
+   both lists.
+
+Plain `http` is refused in manifests because nothing protects the fetched code in transit; use
+`https`, or rewrite the URL in your git configuration if a host only serves `http`.
+
 ## Maven artifacts in standalone mode
 
 In standalone mode `ingot-maven-resolver` downloads `maven:` artifacts itself

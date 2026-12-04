@@ -72,6 +72,15 @@ class LockfileTest {
     }
 
     @Test
+    void aSourceGitWouldReadAsAnOptionIsRefused() {
+        for (String bad : List.of("--upload-pack=x", "ext::sh", "http://example.com/a.git")) {
+            String text = new Lockfile(List.of(LIB)).render().replace("https://example.com/acme/mono.git", bad);
+            TomlException e = assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", text), bad);
+            assertTrue(e.getMessage().contains("source must be an https://"), e.getMessage());
+        }
+    }
+
+    @Test
     void anUnsafeSubdirectoryInALockIsRefused() {
         String text = new Lockfile(List.of(LIB)).render().replace("subdir = \"lib\"", "subdir = \"../lib\"");
         TomlException e = assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", text));
