@@ -11,7 +11,14 @@
 #   INGOT_INSTALL_DIR   where ingot.exe and its lib\ go (default %LOCALAPPDATA%\Programs\ingot)
 #   INGOT_REPO          owner/repo to download from (default romulofebasi/ingot)
 #   INGOT_BASE_URL      a mirror of the release assets to download from instead of GitHub; it
-#                       needs INGOT_VERSION (CI uses it to install the archive it just built)
+#                       needs INGOT_VERSION (CI uses it to install the archive it just built).
+#                       The mirror is fully trusted: SHA256SUMS comes from it too, so the
+#                       checksum only guards against a damaged download. It must be https,
+#                       except on 127.0.0.1 or localhost.
+#
+# The install directory holds only Ingot: install.ps1 marks it with a .ingot-install file and
+# refuses a directory that has other content and no marker, so it never deletes files it did not
+# put there.
 #
 # While the repository is private, downloads go through an authenticated `gh` CLI; once it is
 # public, anonymous downloads are enough. It adds the install directory to the user's PATH
@@ -58,6 +65,24 @@
     $dir = if ($env:INGOT_INSTALL_DIR) { $env:INGOT_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\ingot' }
     $dir = [IO.Path]::GetFullPath($dir)
     $baseUrl = if ($env:INGOT_BASE_URL) { $env:INGOT_BASE_URL.TrimEnd('/') } else { $null }
+    if ($baseUrl) {
+        $uri = $null
+        if (-not [Uri]::TryCreate($baseUrl, [UriKind]::Absolute, [ref]$uri)) {
+            throw "install: INGOT_BASE_URL is not an absolute URL: $baseUrl"
+        }
+        $loopback = $uri.Host -eq '127.0.0.1' -or $uri.Host -eq 'localhost'
+        if (-not ($uri.Scheme -eq 'https' -or ($uri.Scheme -eq 'http' -and $loopback))) {
+            throw "install: INGOT_BASE_URL must be https (http only on 127.0.0.1 or localhost): $baseUrl"
+        }
+    }
+
+    # Never install over a directory that holds something else: the install replaces lib\.
+    $marker = Join-Path $dir '.ingot-install'
+    if ((Test-Path -LiteralPath $dir) -and -not (Test-Path -LiteralPath $marker)) {
+        if (@(Get-ChildItem -LiteralPath $dir -Force).Count -gt 0) {
+            throw "install: $dir already holds files that install.ps1 did not put there; choose an empty directory with INGOT_INSTALL_DIR"
+        }
+    }
     $tag = $env:INGOT_VERSION
     if ($tag -and -not $tag.StartsWith('v')) { $tag = "v$tag" }
 
@@ -133,6 +158,7 @@
         # keeps ingot.exe open, and Windows then refuses to replace it.
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         try {
+            [IO.File]::WriteAllText($marker, "Installed by scripts/install.ps1; the directory holds only Ingot.`r`n")
             foreach ($old in 'ingot.exe', 'lib') {
                 $p = Join-Path $dir $old
                 if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
@@ -151,7 +177,8 @@
     # The user's PATH, read and written raw: REG_EXPAND_SZ and %VARIABLES% stay as they are,
     # and every other entry is kept in its order.
     $same = { param($a, $b) [Environment]::ExpandEnvironmentVariables($a).TrimEnd('\') -ieq $b.TrimEnd('\') }
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    # CreateSubKey opens the key for writing, and creates it on a profile that lacks it.
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
     try {
         $hasPath = $key.GetValueNames() -contains 'Path'
         $userPath = if ($hasPath) { [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } else { '' }

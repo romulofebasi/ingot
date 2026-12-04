@@ -95,6 +95,11 @@ PS> gh api repos/romulofebasi/ingot/contents/scripts/install.ps1 -H "Accept: app
 From a checkout: `sh scripts/install.sh 0.9.1`, or
 `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` on Windows.
 
+`install.ps1` marks its directory with a `.ingot-install` file and refuses a directory that
+holds anything else, since an update replaces `lib\`. `INGOT_BASE_URL` points it at a mirror of
+the release assets; the mirror is fully trusted (it serves `SHA256SUMS` too) and must be https,
+except on `127.0.0.1` or `localhost`.
+
 ### By hand
 
 While the repository is private, download with an authenticated

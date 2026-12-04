@@ -169,6 +169,21 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed with $LASTEXITCODE the second time" }
             $after = (Get-ItemProperty HKCU:\Environment).Path
             if ($after -ne $userPath) { throw "the second install changed the user PATH: $after" }
+            Write-Output 'install.ps1 refuses a directory with other content, and leaves it as it is:'
+            $shared = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'shared')
+            New-Item -ItemType Directory -Force -Path (Join-Path $shared 'lib') | Out-Null
+            Set-Content -Path (Join-Path $shared 'lib\other.jar') -Value 'not ingot'
+            $env:INGOT_INSTALL_DIR = $shared.FullName
+            powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm http://127.0.0.1:8765/install.ps1 | iex'
+            if ($LASTEXITCODE -eq 0) { throw 'install.ps1 installed into a directory that holds other files' }
+            if (-not (Test-Path (Join-Path $shared 'lib\other.jar'))) { throw 'install.ps1 deleted a file it did not put there' }
+            Write-Output 'install.ps1 refuses a plain http mirror that is not on this machine:'
+            $env:INGOT_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'never'
+            $env:INGOT_BASE_URL = 'http://mirror.example.com'
+            powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm http://127.0.0.1:8765/install.ps1 | iex'
+            if ($LASTEXITCODE -eq 0) { throw 'install.ps1 accepted an http mirror' }
+            $env:INGOT_BASE_URL = 'http://127.0.0.1:8765'
+            $env:INGOT_INSTALL_DIR = $dir
             pwsh -NoProfile -File scripts/native-smoke.ps1 (Join-Path $dir 'ingot.exe') $env:VERSION
             if ($LASTEXITCODE -ne 0) { throw "the smoke test of the installed binary failed with $LASTEXITCODE" }
           } finally {
