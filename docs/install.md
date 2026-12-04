@@ -35,7 +35,7 @@ git (SSH agent, `gh auth`, a credential helper). Ingot never asks for a token of
 | :-- | :-- | :-- |
 | macOS arm64 and x64 | Yes | Yes |
 | Linux x64 and arm64 | Yes | Yes |
-| Windows x64 | Not yet ([ADR-0028](adr/0028-windows-support.md), ING-66) | Yes, tested on every change to them and nightly |
+| Windows x64 | From v1.0.0 ([the native binary](#the-native-binary)) | Yes, tested on every change to them and nightly |
 
 On Windows the bridges need Git for Windows 2.30 or newer on `PATH` and JDK 25, as elsewhere.
 Packages whose trees hold names Windows cannot hold are refused on every system
