@@ -2,8 +2,10 @@ package br.com.febasi.ingot.source.git;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import br.com.febasi.ingot.IngotException;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -74,5 +76,24 @@ class TagMessageBindingTest {
         TagVerifier.TagObject t = TagVerifier.parse((HEADERS + raw).getBytes(StandardCharsets.UTF_8));
         assertEquals(TagVerifier.Kind.AMBIGUOUS, t.signature(), t.problem());
         assertFalse(t.names(PATH));
+    }
+
+    @Test
+    void theApiGivesThePayloadGitVerifiesAndTheSignedMessageOrFailsClosed() {
+        String message = "money 1.0.0 \u00e9\n\ningot-package: " + PATH + "\n";
+        byte[] raw = (HEADERS + message + SIGNATURE_TEXT).getBytes(StandardCharsets.UTF_8);
+        TagVerifier.TagObject t = TagVerifier.parse(raw);
+        assertEquals(HEADERS + message, new String(t.payload(), StandardCharsets.UTF_8));
+        assertEquals(message, t.signedMessage());
+        assertEquals("v1.0.0", t.tag());
+
+        TagVerifier.TagObject unsigned = TagVerifier.parse((HEADERS + message).getBytes(StandardCharsets.UTF_8));
+        assertEquals(HEADERS + message, new String(unsigned.payload(), StandardCharsets.UTF_8));
+        assertThrows(IngotException.class, unsigned::signedMessage);
+
+        TagVerifier.TagObject ambiguous = TagVerifier.parse((HEADERS + message + SIGNATURE_TEXT + "ingot-prebuilt: x\n")
+                .getBytes(StandardCharsets.UTF_8));
+        assertEquals(0, ambiguous.payload().length);
+        assertThrows(IngotException.class, ambiguous::signedMessage);
     }
 }

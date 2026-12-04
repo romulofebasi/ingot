@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,11 +48,37 @@ final class TagVerifier {
     }
 
     /**
-     * The fields of a tag object Ingot checks, the kind of its signature, and its message: the
-     * signed part only, from after the headers up to the signature, so text after the signature
-     * never counts (ING-60).
+     * A tag object as git reads it, from {@link #parse}: the one place in Ingot that splits a tag
+     * object into its signed part and its signature. Every reader of a tag message uses it, so
+     * Ingot never reads as signed a line that git does not verify (ING-60, review of #129).
+     *
+     * @param object the {@code object} header
+     * @param type the {@code type} header
+     * @param tag the {@code tag} header
+     * @param signature the kind of signature, {@link Kind#NONE} for an unsigned tag, or
+     *     {@link Kind#AMBIGUOUS} when where it starts is not certain
+     * @param payload the bytes git verifies the signature over: the object up to the line where the
+     *     signature starts, or the whole object when it has none; empty when ambiguous
+     * @param message the message within {@code payload}, after the headers, as UTF-8; empty when ambiguous
+     * @param problem why the signature is ambiguous, or empty
      */
-    record TagObject(String object, String type, String tag, Kind signature, String message, String problem) {
+    record TagObject(String object, String type, String tag, Kind signature, byte[] payload, String message, String problem) {
+        /**
+         * The signed message, failing closed: the message of a signed tag, never anything after its
+         * signature.
+         *
+         * @throws IngotException when the tag is unsigned or its signature block is ambiguous
+         */
+        String signedMessage() {
+            if (signature == Kind.AMBIGUOUS) {
+                throw new IngotException("the tag " + tag + " has an ambiguous signature block (" + problem + "); it is refused");
+            }
+            if (signature == Kind.NONE) {
+                throw new IngotException("the tag " + tag + " is not signed, so its message proves nothing");
+            }
+            return message;
+        }
+
         /**
          * Whether the message names {@code path} (ING-60, docs/trust.md#binding-a-signature-to-the-package):
          * a line that is exactly {@code ingot-package: <path>}, with nothing before it, one space
@@ -108,13 +135,18 @@ final class TagVerifier {
     private TagVerifier() {}
 
     /**
-     * Parses a raw tag object: its {@code object}, {@code type} and {@code tag} headers, and the
-     * kind of the signature git would verify, the last armor line of the message (as git looks for it).
+     * Parses a raw tag object as git does. The signature starts at the last line of the whole
+     * object that starts with an armor header (git's {@code parse_signed_buffer}), matched as
+     * written, never trimmed. The tag is {@link Kind#AMBIGUOUS}, and must be refused, when an armor
+     * line is indented or padded or carries more than its header, when there is more than one
+     * signature block, when a block starts in the headers, or when a block has no END line or is
+     * followed by anything but a final newline.
      *
-     * @throws IngotException when the object is malformed
+     * @throws IngotException when the object lacks its object, type or tag header
      */
     static TagObject parse(byte[] content) {
-        String text = new String(content, StandardCharsets.UTF_8);
+        // One char per byte, so offsets are byte offsets; headers and armor are ASCII.
+        String text = new String(content, StandardCharsets.ISO_8859_1);
         int end = text.indexOf("\n\n");
         String headers = end < 0 ? text : text.substring(0, end);
         String body = end < 0 ? "" : text.substring(end + 2);
@@ -123,11 +155,11 @@ final class TagVerifier {
         String tag = null;
         for (String line : headers.split("\n", -1)) {
             if (line.startsWith("object ") && object == null) {
-                object = line.substring(7);
+                object = utf8(line.substring(7));
             } else if (line.startsWith("type ") && type == null) {
-                type = line.substring(5);
+                type = utf8(line.substring(5));
             } else if (line.startsWith("tag ") && tag == null) {
-                tag = line.substring(4);
+                tag = utf8(line.substring(4));
             }
         }
         if (object == null || type == null || tag == null) {
@@ -174,10 +206,16 @@ final class TagVerifier {
             }
         }
         if (problem != null) {
-            return new TagObject(object, type, tag, Kind.AMBIGUOUS, "", problem);
+            return new TagObject(object, type, tag, Kind.AMBIGUOUS, new byte[0], "", problem);
         }
-        String message = text.substring(Math.min(bodyStart, text.length()), start < 0 ? text.length() : Math.max(start, bodyStart));
-        return new TagObject(object, type, tag, kind, message, "");
+        int signed = start < 0 ? content.length : start;
+        int from = Math.min(bodyStart, signed);
+        return new TagObject(object, type, tag, kind, Arrays.copyOf(content, signed),
+                new String(content, from, signed - from, StandardCharsets.UTF_8), "");
+    }
+
+    private static String utf8(String latin1) {
+        return new String(latin1.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
     }
 
     /** The programs git runs to check a signature; tests replace them. */
