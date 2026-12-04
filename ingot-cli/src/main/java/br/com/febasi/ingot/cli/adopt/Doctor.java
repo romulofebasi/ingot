@@ -8,6 +8,7 @@ import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestParser;
 import br.com.febasi.ingot.manifest.PackageInfo;
+import br.com.febasi.ingot.source.GitUrl;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.store.Store;
@@ -450,6 +451,13 @@ public final class Doctor {
         Map<String, String> environment = batchEnvironment();
         long seconds = hostTimeout.toSeconds();
         first.forEach((host, url) -> {
+            String unsafe = GitUrl.problem(url);
+            if (unsafe != null) {
+                // The manifest parser refuses such a URL already (ING-71); a URL is never handed to git unchecked.
+                checks.add(Check.fail("host", host + ": the git URL of a dependency is refused: " + unsafe,
+                        "use " + GitUrl.FORMS + " (docs/security.md#git-urls)"));
+                return;
+            }
             Optional<GitRunner.Result> answer;
             try {
                 answer = git.run(null, List.of("ls-remote", "--end-of-options", url, "HEAD"), environment, hostTimeout);
