@@ -94,8 +94,8 @@ into the tap (or automating that with a token scoped to the tap) and checking it
 ## Maven Central and the Gradle Plugin Portal
 
 From v0.7.0 the `v*` tag also publishes the JVM bridges (ING-46), once the repository variable
-`INGOT_PUBLISH` is `true` (until the repository goes public, the job validates and publishes
-nothing; see [the publish job](#the-publish-job)), so users add Ingot with one
+`INGOT_PUBLISH` is `true` (set on 2026-12-04, first published with v0.9.0; without it the job
+validates and publishes nothing, see [the publish job](#the-publish-job)), so users add Ingot with one
 line: `id("br.com.febasi.ingot") version "X.Y.Z"` in `settings.gradle.kts`, or
 `br.com.febasi.ingot:ingot-maven-extension:X.Y.Z` in `.mvn/extensions.xml`.
 
@@ -176,7 +176,7 @@ A final tag publishes only when the repository variable `INGOT_PUBLISH` is `true
 (Settings, Secrets and variables, Actions, Variables). Without it, a final tag behaves like a
 pre-release in steps 3 and 4: Central validates the bundle and drops it, the Plugin Portal
 validates the plugin, and the release stays on GitHub. Publishing is irreversible and makes
-the sources public, so the variable is set on the day the repository goes public
+the sources public. The maintainer set it on 2026-12-04, before the repository goes public
 ([going public](docs/maintainers/going-public.md)). A version released on GitHub before that
 day is published by re-running the tag's `publish` job once the variable is set.
 

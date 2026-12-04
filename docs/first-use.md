@@ -59,7 +59,7 @@ the Ingot cache, and Maven compiles it with its own plugins in the same build.
   <extension>
     <groupId>br.com.febasi.ingot</groupId>
     <artifactId>ingot-maven-extension</artifactId>
-    <version>0.9.0</version>
+    <version>0.9.1</version>
   </extension>
 </extensions>
 ```
@@ -98,7 +98,7 @@ jar with a sources jar, so your IDE navigates and debugs into it.
 
 ```kotlin
 // settings.gradle.kts
-plugins { id("br.com.febasi.ingot") version "0.9.0" }
+plugins { id("br.com.febasi.ingot") version "0.9.1" }
 ```
 
 ```kotlin

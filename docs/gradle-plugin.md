@@ -36,14 +36,15 @@ source package as a module with real sources.
 
 ## Getting the plugin
 
-The release pipeline publishes the plugin to the Gradle Plugin Portal, so one line in
-`settings.gradle.kts` is all the setup. Publication starts when the repository goes public;
-until then, use a [local build](../CONTRIBUTING.md#using-a-local-build).
+The release pipeline publishes the plugin to the Gradle Plugin Portal and Maven Central, so one
+line in `settings.gradle.kts` is all the setup. Until the Portal finishes its one-time review of
+the new plugin, add `mavenCentral()` to `pluginManagement` as shown below. An unreleased change
+can be used from a [local build](../CONTRIBUTING.md#using-a-local-build).
 
 ```kotlin
 // settings.gradle.kts
 plugins {
-    id("br.com.febasi.ingot") version "0.9.0"
+    id("br.com.febasi.ingot") version "0.9.1"
 }
 ```
 

@@ -38,7 +38,7 @@ verifies it against `SHA256SUMS`, and installs `ingot` to `~/.local/bin` (or
 otherwise.
 
 ```console
-$ sh scripts/install.sh 0.9.0
+$ sh scripts/install.sh 0.9.1
 ```
 
 ### By hand
@@ -47,7 +47,7 @@ While the repository is private, download with an authenticated
 [GitHub CLI](https://cli.github.com) and check the archive before installing it:
 
 ```console
-$ v=0.9.0; a=ingot-$v-macos-arm64.tar.gz
+$ v=0.9.1; a=ingot-$v-macos-arm64.tar.gz
 $ gh release download v$v -R romulofebasi/ingot -p "$a" -p SHA256SUMS
 $ grep " $a\$" SHA256SUMS | shasum -a 256 -c -
 $ tar -xzf "$a" && install -m 0755 "ingot-$v-macos-arm64/ingot" ~/.local/bin/ingot
@@ -67,11 +67,23 @@ A settings plugin, `br.com.febasi.ingot`, next to `ingot.toml`:
 
 ```kotlin
 // settings.gradle.kts
-plugins { id("br.com.febasi.ingot") version "0.9.0" }
+plugins { id("br.com.febasi.ingot") version "0.9.1" }
 ```
 
-The release pipeline publishes it to the Gradle Plugin Portal and Maven Central. Publication
-starts when the repository goes public; until then, use it from a checkout as
+The plugin and its marker are on Maven Central from v0.9.0. The Gradle Plugin Portal lists it
+once its one-time review of a new plugin is done; until then, resolve it from Central:
+
+```kotlin
+// settings.gradle.kts
+pluginManagement {
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+```
+
+An unreleased change can be used from a checkout as
 [CONTRIBUTING.md](../CONTRIBUTING.md#using-a-local-build) shows. The Gradle daemon needs JDK 25.
 Setup and options: [Gradle plugin](gradle-plugin.md).
 
@@ -85,13 +97,13 @@ A core extension for Maven 3.9 or newer, next to `ingot.toml`:
   <extension>
     <groupId>br.com.febasi.ingot</groupId>
     <artifactId>ingot-maven-extension</artifactId>
-    <version>0.9.0</version>
+    <version>0.9.1</version>
   </extension>
 </extensions>
 ```
 
-It is published to Maven Central when the repository goes public; until then, install it
-into your local Maven repository from a checkout
+It is on Maven Central from v0.9.0, so Maven finds it with no extra repository. An unreleased
+change can be installed into your local Maven repository from a checkout
 ([CONTRIBUTING.md](../CONTRIBUTING.md#using-a-local-build)). Maven runs on JDK 25. Setup and
 options: [Maven extension](maven-extension.md).
 
