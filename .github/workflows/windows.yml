@@ -1,0 +1,77 @@
+name: Windows
+
+# Runs the tests of the modules that ship to Windows users today on windows-latest (ING-65,
+# ADR-0028): ingot-core, ingot-build, the Gradle plugin and the Maven extension. The bridges are on
+# Maven Central and carry ingot-core, so this is the only place that code runs on Windows before a
+# user does.
+#
+# Not a required check yet: ADR-0028 makes it required once it has been green for a week. It runs
+# on pull requests that touch those modules or this workflow, nightly on main, and by hand.
+
+on:
+  pull_request:
+    paths:
+      - ingot-core/**
+      - ingot-build/**
+      - ingot-gradle-plugin/**
+      - ingot-maven-extension/**
+      - buildSrc/**
+      - gradle/**
+      - "*.gradle.kts"
+      - gradle.properties
+      - .github/workflows/windows.yml
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Windows tests
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      # Check out with LF endings: the tests compare files byte for byte with what the code writes.
+      - name: Line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: gradle
+
+      - name: Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Git
+        run: git --version
+
+      - name: Test
+        shell: bash
+        run: >-
+          ./gradlew --no-daemon --continue
+          :ingot-core:test
+          :ingot-build:test
+          :ingot-gradle-plugin:test
+          :ingot-maven-extension:test
+
+      - name: Test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-test-reports
+          path: |
+            */build/reports/tests/
+            */build/test-results/
+          retention-days: 7
