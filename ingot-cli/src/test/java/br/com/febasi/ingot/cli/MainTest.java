@@ -210,6 +210,22 @@ class MainTest {
     }
 
     @Test
+    void acceptSignerNeedsRefreshAndAPathWithASigner() {
+        String signer = "example.com/acme/money=ssh:SHA256:" + "A".repeat(43);
+        Run noRefresh = run(app, "lock", "--accept-signer", signer);
+        assertEquals(2, noRefresh.code());
+        assertTrue(noRefresh.err().contains("--accept-signer needs --refresh"), noRefresh.err());
+        assertEquals(2, run(app, "lock", "--refresh", "--locked", "--accept-signer", signer).code());
+        assertEquals(2, run(app, "lock", "--refresh", "--accept-signer", "example.com/acme/money").code());
+        assertEquals(2, run(app, "lock", "--refresh", "--accept-signer").code());
+        assertEquals(2, run(app, "lock", "--refresh", "--accept-signer", signer, "--accept-signer", signer).code());
+        // Without trust declarations an acknowledgment matches no change: a warning, not an error.
+        Run accepted = run(app, "lock", "--refresh", "--accept-signer", signer);
+        assertEquals(0, accepted.code(), accepted.err());
+        assertTrue(accepted.err().contains("matches no signer change"), accepted.err());
+    }
+
+    @Test
     void helpAndVersionSucceed() {
         Run help = run(app, "--help");
         assertEquals(0, help.code());

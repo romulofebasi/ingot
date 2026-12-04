@@ -12,7 +12,7 @@ in CI), and `--json` prints machine output for tools.
 | :-- | :-- |
 | `ingot init` | Write an `ingot.toml` for the current directory |
 | `ingot resolve` | Print the build list without writing anything |
-| `ingot lock` | Resolve and write `ingot.lock` |
+| `ingot lock` | Resolve and write `ingot.lock`; with a [trust policy](trust.md), each tag's signature is verified and its signer recorded. `--refresh --accept-signer <path>=<signer>` accepts a changed signer ([signer changes](trust.md#signer-changes)) |
 | `ingot fetch` | Download and verify the sources of every locked package; `--export <dir>` writes them as a bundle, `--import <dir>` checks a bundle against `ingot.lock` and uses it ([bundles](bundle.md)) |
 | `ingot vendor` | Copy the locked sources into `vendor/ingot` with a provenance record; `--verify` checks them offline ([vendoring](vendor.md)) |
 

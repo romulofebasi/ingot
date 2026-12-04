@@ -57,9 +57,89 @@
       },
       "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/manifest.md#annotation-processors" } },
       "examples": [{ "github.com/acme/money-java": ["maven:org.projectlombok:lombok"] }]
-    }
+    },
+    "trust": {
+      "description": "Signed tags (ADR-0022): how the trust policy applies and the organization policy file it includes. Read from the root manifest only. With any trust table present the mode defaults to `require`.",
+      "type": "object",
+      "additionalProperties": false,
+      "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/trust.md" } },
+      "properties": {
+        "mode": {
+          "description": "`off`: tags are not checked. `report`: tags are checked and signers recorded; an unsigned or untrusted tag is a warning. `require`: such a tag fails the command.",
+          "enum": ["off", "report", "require"]
+        },
+        "policy": {
+          "description": "An organization policy file (`trust-version = 1`, `[trust-signers]`, `[trust-packages]`), relative to the project, pinned by the SHA-256 of its bytes.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file", "hash"],
+          "properties": {
+            "file": { "$ref": "#/$defs/trustFile" },
+            "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+          }
+        }
+      }
+    },
+    "trust-signers": { "$ref": "#/$defs/trustSigners" },
+    "trust-packages": { "$ref": "#/$defs/trustPackages" }
   },
   "$defs": {
+    "trustFile": {
+      "description": "A path relative to the file that declares it, separated by `/`, without empty, `.` or `..` segments.",
+      "type": "string",
+      "pattern": "^[^/\\\\:][^\\\\:]*$",
+      "not": { "pattern": "(^|/)\\.{0,2}(/|$)" }
+    },
+    "trustSigners": {
+      "description": "Named keys that may sign tags (ADR-0022). `ssh` is the public key line of a `.pub` file; `openpgp` is a key file relative to the file that declares it, with the full fingerprint of its primary key.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ssh"],
+            "properties": {
+              "ssh": {
+                "type": "string",
+                "pattern": "^\\s*(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\\.com|sk-ecdsa-sha2-nistp256@openssh\\.com)[ \\t]+[A-Za-z0-9+/]+={0,2}([ \\t].*)?$"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["openpgp", "fingerprint"],
+            "properties": {
+              "openpgp": { "$ref": "#/$defs/trustFile" },
+              "fingerprint": { "type": "string", "pattern": "^ *(?:(?:[0-9A-Fa-f] *){40}|(?:[0-9A-Fa-f] *){64})$" }
+            }
+          }
+        ]
+      },
+      "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/trust.md#declaring-whom-you-trust" } }
+    },
+    "trustPackages": {
+      "description": "For a package path, a path prefix (whole segments, starting with a host) or `*`: the signers one of which must have signed the tag, or `unsigned` to exempt it. The most specific key applies.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^(\\*|[A-Za-z0-9._~-]*\\.[A-Za-z0-9._~-]*(/[A-Za-z0-9._~-]+)*)$",
+        "not": { "pattern": "(^|/)\\.{1,2}(/|$)" }
+      },
+      "additionalProperties": {
+        "oneOf": [
+          { "const": "unsigned" },
+          {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" }
+          }
+        ]
+      },
+      "x-taplo": { "links": { "key": "https://github.com/romulofebasi/ingot/blob/main/docs/trust.md#declaring-whom-you-trust" } }
+    },
     "build": {
       "description": "How this package is built (ADR-0020): the annotation processors its sources need. They run only when the consumer's root manifest allows them in `[allow-processors]`.",
       "type": "object",

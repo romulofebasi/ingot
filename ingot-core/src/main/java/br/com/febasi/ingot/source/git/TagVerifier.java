@@ -1,0 +1,291 @@
+package br.com.febasi.ingot.source.git;
+
+import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.source.TagSignature;
+import br.com.febasi.ingot.trust.OpenPgpKeys;
+import br.com.febasi.ingot.trust.TrustPolicy;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+/**
+ * Verifies the signature of a tag object with {@code git verify-tag --raw} against the signers
+ * of a trust rule, and nothing else (ADR-0022, docs/trust.md#how-a-tag-is-verified).
+ *
+ * <p>Each check runs in a private temporary directory, readable by its owner only, holding:
+ * an empty bare repository whose configuration Ingot writes (the programs to run, the allowed
+ * signers file, the minimum trust level), an allowed signers file with the rule's SSH keys, and
+ * a GnuPG home whose keyring holds the rule's OpenPGP keys only. git reads the objects of the
+ * mirror through {@code GIT_OBJECT_DIRECTORY}, never its configuration; the user's and the
+ * system's git configuration and every inherited {@code GIT_*} variable are left out
+ * ({@link GitRunner#runIsolated}), and so are the user's keyring and allowed signers. The
+ * directory is deleted afterwards.
+ */
+final class TagVerifier {
+    /** The kind of signature a tag object carries, from its armor line. */
+    enum Kind {
+        NONE, OPENPGP, SSH, X509
+    }
+
+    /** The fields of a tag object Ingot checks, and the kind of its signature. */
+    record TagObject(String object, String type, String tag, Kind signature) {}
+
+    private static final Map<String, Kind> ARMOR = new LinkedHashMap<>();
+
+    static {
+        ARMOR.put("-----BEGIN PGP SIGNATURE-----", Kind.OPENPGP);
+        ARMOR.put("-----BEGIN PGP MESSAGE-----", Kind.OPENPGP);
+        ARMOR.put("-----BEGIN SSH SIGNATURE-----", Kind.SSH);
+        ARMOR.put("-----BEGIN SIGNED MESSAGE-----", Kind.X509);
+    }
+
+    private static final Pattern HEX = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
+    private static final Pattern SSH_GOOD = Pattern.compile("Good \"git\" signature for (\\S+) with \\S+ key (SHA256:[A-Za-z0-9+/]{43})");
+    private static final Pattern SSH_KEY = Pattern.compile("key (SHA256:[A-Za-z0-9+/]{43})");
+
+    private TagVerifier() {}
+
+    /**
+     * Parses a raw tag object: its {@code object}, {@code type} and {@code tag} headers, and the
+     * kind of the signature git would verify, the last armor line of the message (as git looks for it).
+     *
+     * @throws IngotException when the object is malformed
+     */
+    static TagObject parse(byte[] content) {
+        String text = new String(content, StandardCharsets.UTF_8);
+        int end = text.indexOf("\n\n");
+        String headers = end < 0 ? text : text.substring(0, end);
+        String body = end < 0 ? "" : text.substring(end + 2);
+        String object = null;
+        String type = null;
+        String tag = null;
+        for (String line : headers.split("\n", -1)) {
+            if (line.startsWith("object ") && object == null) {
+                object = line.substring(7);
+            } else if (line.startsWith("type ") && type == null) {
+                type = line.substring(5);
+            } else if (line.startsWith("tag ") && tag == null) {
+                tag = line.substring(4);
+            }
+        }
+        if (object == null || type == null || tag == null) {
+            throw new IngotException("a tag object is malformed: it lacks its object, type or tag header");
+        }
+        Kind kind = Kind.NONE;
+        for (String line : body.split("\n", -1)) {
+            Kind k = ARMOR.get(line.strip());
+            if (k != null) {
+                kind = k;
+            }
+        }
+        return new TagObject(object, type, tag, kind);
+    }
+
+    /** The programs git runs to check a signature; tests replace them. */
+    record Programs(String gpg, String ssh) {
+        static final Programs DEFAULT = new Programs("gpg", "ssh-keygen");
+    }
+
+    /** How long one check may take before it is killed and the tag is refused. */
+    static final Duration TIMEOUT = Duration.ofSeconds(60);
+
+    /** Verifies the tag object {@code oid} of {@code mirror} against {@code allowed}. */
+    static TagSignature verify(GitRunner git, Path mirror, String oid, Kind kind, List<TrustPolicy.Signer> allowed) {
+        return verify(git, mirror, oid, kind, allowed, Programs.DEFAULT, TIMEOUT);
+    }
+
+    /**
+     * {@link #verify(GitRunner, Path, String, Kind, List)} with {@code programs}, killed after
+     * {@code timeout}: a verifier that hangs (a gpg waiting for an agent, a stuck ssh-keygen) never
+     * holds up a command, and the tag is refused.
+     */
+    static TagSignature verify(GitRunner git, Path mirror, String oid, Kind kind, List<TrustPolicy.Signer> allowed, Programs programs,
+            Duration timeout) {
+        if (!HEX.matcher(oid).matches()) {
+            throw new IllegalArgumentException("not an object id: " + oid);
+        }
+        Path tmp;
+        try {
+            tmp = FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
+                    ? Files.createTempDirectory("ingot-tag-", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
+                    : Files.createTempDirectory("ingot-tag-");
+        } catch (IOException e) {
+            throw new IngotException("cannot create a directory to verify tag signatures in: " + e.getMessage(), e);
+        }
+        try {
+            Path repo = tmp.resolve("repo");
+            Path gnupg = tmp.resolve("gnupg");
+            Path signers = tmp.resolve("allowed_signers");
+            Path global = tmp.resolve("empty-config");
+            Files.createDirectories(repo.resolve("objects"));
+            Files.createDirectories(repo.resolve("refs"));
+            Files.createDirectories(gnupg);
+            Files.writeString(repo.resolve("HEAD"), "ref: refs/heads/main\n", StandardCharsets.UTF_8);
+            Files.writeString(global, "", StandardCharsets.UTF_8);
+            Files.writeString(repo.resolve("config"), config(oid.length() == 64, signers, programs), StandardCharsets.UTF_8);
+            StringBuilder lines = new StringBuilder();
+            ByteArrayOutputStream keyring = new ByteArrayOutputStream();
+            for (TrustPolicy.Signer s : allowed) {
+                if (s.kind() == TrustPolicy.Kind.SSH) {
+                    // The name is the principal; names are restricted to [a-z0-9._-], so never a pattern.
+                    lines.append(s.name()).append(" namespaces=\"git\" ").append(new String(s.key(), StandardCharsets.US_ASCII))
+                            .append('\n');
+                } else {
+                    keyring.write(s.key());
+                }
+            }
+            Files.writeString(signers, lines.toString(), StandardCharsets.UTF_8);
+            if (keyring.size() > 0) {
+                // A keyring in the legacy format: gpg uses pubring.gpg when there is no pubring.kbx.
+                Files.write(gnupg.resolve("pubring.gpg"), keyring.toByteArray());
+            }
+            Map<String, String> env = new LinkedHashMap<>();
+            env.put("GIT_DIR", repo.toString());
+            env.put("GIT_OBJECT_DIRECTORY", mirror.resolve("objects").toAbsolutePath().toString());
+            env.put("GIT_CONFIG_NOSYSTEM", "1");
+            env.put("GIT_CONFIG_GLOBAL", global.toString());
+            env.put("GNUPGHOME", gnupg.toString());
+            Optional<GitRunner.Result> done = git.runIsolated(List.of("verify-tag", "--raw", oid), env, timeout);
+            if (done.isEmpty()) {
+                return TagSignature.of(TagSignature.Status.UNTRUSTED, "", "git verify-tag timed out after " + timeout.toSeconds()
+                        + " s and was stopped");
+            }
+            GitRunner.Result r = done.get();
+            String output = r.out() + "\n" + r.stderr();
+            return interpret(r.exitCode(), output, kind, allowed);
+        } catch (IOException e) {
+            throw new IngotException("cannot prepare the verification of a tag signature in " + tmp + ": " + e.getMessage(), e);
+        } finally {
+            deleteQuietly(tmp);
+        }
+    }
+
+    /** The configuration of the temporary repository: the only configuration git reads for the check. */
+    private static String config(boolean sha256, Path signers, Programs programs) {
+        return "[core]\n\trepositoryformatversion = " + (sha256 ? 1 : 0) + "\n\tbare = true\n"
+                + (sha256 ? "[extensions]\n\tobjectformat = sha256\n" : "")
+                + "[gpg]\n\tprogram = " + quote(programs.gpg()) + "\n\tminTrustLevel = undefined\n"
+                + "[gpg \"openpgp\"]\n\tprogram = " + quote(programs.gpg()) + "\n"
+                + "[gpg \"ssh\"]\n\tprogram = " + quote(programs.ssh()) + "\n\tallowedSignersFile = " + quote(signers.toString())
+                + "\n";
+    }
+
+    private static String quote(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    /**
+     * What the output of {@code git verify-tag --raw} says. Success needs exit code 0 and the
+     * verifier's own success line naming a key; the key must be one of {@code allowed}.
+     */
+    static TagSignature interpret(int exitCode, String output, Kind kind, List<TrustPolicy.Signer> allowed) {
+        if (kind == Kind.SSH) {
+            Matcher good = SSH_GOOD.matcher(output);
+            if (exitCode == 0 && good.find()) {
+                String principal = good.group(1);
+                String id = "ssh:" + good.group(2);
+                for (TrustPolicy.Signer s : allowed) {
+                    if (s.kind() == TrustPolicy.Kind.SSH && s.name().equals(principal) && s.id().equals(id)) {
+                        return TagSignature.verified(id, id);
+                    }
+                }
+                return TagSignature.of(TagSignature.Status.UNTRUSTED, id, "the key is not one of the rule's signers");
+            }
+            Matcher key = SSH_KEY.matcher(output);
+            String found = key.find() ? "ssh:" + key.group(1) : "";
+            return TagSignature.of(TagSignature.Status.UNTRUSTED, found, sshReason(output));
+        }
+        String validsig = status(output, "VALIDSIG");
+        if (exitCode == 0 && status(output, "GOODSIG") != null && validsig != null) {
+            String[] f = validsig.split(" ");
+            String primary = f[f.length - 1];
+            String id = "openpgp:" + primary;
+            if (OpenPgpKeys.FINGERPRINT.matcher(primary).matches()) {
+                for (TrustPolicy.Signer s : allowed) {
+                    if (s.kind() == TrustPolicy.Kind.OPENPGP && s.id().equals(id)) {
+                        return TagSignature.verified(id, id);
+                    }
+                }
+            }
+            return TagSignature.of(TagSignature.Status.UNTRUSTED, id, "the key is not one of the rule's signers");
+        }
+        String errsig = status(output, "ERRSIG");
+        if (errsig != null) {
+            String[] f = errsig.split(" ");
+            String key = f.length >= 7 && OpenPgpKeys.FINGERPRINT.matcher(f[6]).matches() ? f[6] : f[0];
+            return TagSignature.of(TagSignature.Status.UNTRUSTED, "openpgp:" + key,
+                    status(output, "NO_PUBKEY") != null ? "the key is not one of the rule's signers" : "gpg cannot check the signature");
+        }
+        for (String bad : List.of("BADSIG", "EXPKEYSIG", "REVKEYSIG", "EXPSIG")) {
+            String line = status(output, bad);
+            if (line != null) {
+                String reason = switch (bad) {
+                    case "BADSIG" -> "the signature does not match the tag";
+                    case "EXPKEYSIG" -> "the key has expired";
+                    case "REVKEYSIG" -> "the key is revoked";
+                    default -> "the signature has expired";
+                };
+                return TagSignature.of(TagSignature.Status.UNTRUSTED, "openpgp:" + line.split(" ")[0], reason);
+            }
+        }
+        return TagSignature.of(TagSignature.Status.UNTRUSTED, "", "git verify-tag failed: " + firstLine(output));
+    }
+
+    private static String sshReason(String output) {
+        if (output.contains("No principal matched")) {
+            return "the key is not one of the rule's signers";
+        }
+        if (output.contains("Signature verification failed") || output.contains("incorrect signature")) {
+            return "the signature does not match the tag";
+        }
+        return "git verify-tag failed: " + firstLine(output);
+    }
+
+    /** The arguments of the first {@code [GNUPG:] <keyword>} status line, or {@code null}. */
+    private static String status(String output, String keyword) {
+        String prefix = "[GNUPG:] " + keyword + " ";
+        for (String line : output.split("\n")) {
+            if (line.startsWith(prefix)) {
+                return line.substring(prefix.length()).strip();
+            }
+        }
+        return null;
+    }
+
+    private static String firstLine(String output) {
+        for (String line : output.split("\n")) {
+            if (!line.isBlank() && !line.startsWith("[GNUPG:]")) {
+                String s = line.strip();
+                return s.length() > 200 ? s.substring(0, 200) : s;
+            }
+        }
+        return "no output";
+    }
+
+    private static void deleteQuietly(Path root) {
+        try (Stream<Path> walk = Files.walk(root)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                    // Best effort: a leftover holds public keys only.
+                }
+            });
+        } catch (IOException ignored) {
+            // Same as above.
+        }
+    }
+}

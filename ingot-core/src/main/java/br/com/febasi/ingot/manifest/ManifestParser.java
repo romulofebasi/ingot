@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.manifest;
 
 import br.com.febasi.ingot.toml.Position;
+import br.com.febasi.ingot.trust.TrustParser;
 import br.com.febasi.ingot.toml.TomlException;
 import br.com.febasi.ingot.toml.TomlParser;
 import br.com.febasi.ingot.toml.TomlTable;
@@ -27,7 +28,7 @@ public final class ManifestParser {
     public static final String FILE_NAME = "ingot.toml";
 
     private static final Set<String> TOP_LEVEL = Set.of("package", "dependencies", "dev-dependencies", "workspace", "maven-repositories",
-            "build", "allow-processors");
+            "build", "allow-processors", TrustParser.TRUST, TrustParser.SIGNERS, TrustParser.PACKAGES);
     private static final Set<String> BUILD_KEYS = Set.of("annotation-processors", "processor-options");
     /** A {@code javac -A} key: Java identifiers separated by dots. */
     private static final Pattern OPTION_KEY = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
@@ -65,7 +66,7 @@ public final class ManifestParser {
             if (!TOP_LEVEL.contains(key)) {
                 throw new TomlException(root.entry(key).keyPosition(),
                         "unknown key \"" + key + "\" (expected [package], [dependencies], [dev-dependencies], [workspace]"
-                        + ", [maven-repositories], [build] or [allow-processors])");
+                        + ", [maven-repositories], [build], [allow-processors], [trust], [trust-signers] or [trust-packages])");
             }
         }
         TomlTable pkg = table(root, "package");
@@ -77,7 +78,8 @@ public final class ManifestParser {
         List<Dependency> dev = dependencies(table(root, "dev-dependencies"), true);
         return new Manifest(source, info, deps, dev, workspace(table(root, "workspace")),
                 repositories(table(root, "maven-repositories")), build(table(root, "build")),
-                allowedProcessors(table(root, "allow-processors")));
+                allowedProcessors(table(root, "allow-processors")), TrustParser.manifest(table(root, TrustParser.TRUST),
+                        table(root, TrustParser.SIGNERS), table(root, TrustParser.PACKAGES)));
     }
 
     /**

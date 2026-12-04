@@ -7,9 +7,13 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Runs the system {@code git} (ADR-0005). The developer's configuration, SSH agent and
@@ -54,7 +58,25 @@ public final class GitRunner {
 
     /** Runs git with {@code stdin} written from a separate thread, so large inputs cannot deadlock. */
     public Result run(Path dir, List<String> args, byte[] stdin) {
-        Process p = launch(dir, args);
+        return run(dir, args, stdin, null, null);
+    }
+
+    /**
+     * Runs git with an environment of its own for a check that must not depend on any git
+     * configuration or repository but the one in {@code environment} (ADR-0022, tag signatures):
+     * every variable git reads ({@code GIT_*}) and {@code GNUPGHOME} are removed from the
+     * inherited environment before {@code environment} is added, so neither the user's
+     * configuration nor a variable such as {@code GIT_CONFIG_PARAMETERS} reaches it. Empty when
+     * git has not finished within {@code timeout}: it was killed, with every process it started.
+     */
+    Optional<Result> runIsolated(List<String> args, Map<String, String> environment, Duration timeout) {
+        return Optional.ofNullable(run(null, args, null, Objects.requireNonNull(environment, "environment"),
+                Objects.requireNonNull(timeout, "timeout")));
+    }
+
+    /** Runs git; with {@code timeout}, {@code null} when it did not finish in time and was killed. */
+    private Result run(Path dir, List<String> args, byte[] stdin, Map<String, String> isolated, Duration timeout) {
+        Process p = launch(dir, args, isolated);
         Thread writer = Thread.ofVirtual().start(() -> {
             try (OutputStream in = p.getOutputStream()) {
                 if (stdin != null) {
@@ -70,6 +92,13 @@ public final class GitRunner {
         Thread outReader = Thread.ofVirtual().start(() -> drain(p.getInputStream(), out));
         try {
             // Waiting here rather than reading here keeps the caller interruptible.
+            if (timeout != null && !p.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                kill(p);
+                outReader.join();
+                writer.join();
+                errReader.join();
+                return null;
+            }
             int code = p.waitFor();
             outReader.join();
             writer.join();
@@ -78,13 +107,18 @@ public final class GitRunner {
         } catch (InterruptedException e) {
             // Cancelled (a parallel batch was closed): kill git and the helpers it started
             // (remote helpers, ssh), so no process outlives the command.
-            List<ProcessHandle> started = new ArrayList<>(p.descendants().toList());
-            started.add(p.toHandle());
-            started.forEach(ProcessHandle::destroyForcibly);
-            started.forEach(h -> h.onExit().join());
+            kill(p);
             Thread.currentThread().interrupt();
             throw new IngotException("interrupted while running git " + String.join(" ", args), e);
         }
+    }
+
+    /** Kills {@code p} and every process it started, and waits until they are gone. */
+    private static void kill(Process p) {
+        List<ProcessHandle> started = new ArrayList<>(p.descendants().toList());
+        started.add(p.toHandle());
+        started.forEach(ProcessHandle::destroyForcibly);
+        started.forEach(h -> h.onExit().join());
     }
 
     /**
@@ -92,34 +126,38 @@ public final class GitRunner {
      * many requests ({@link CatFile}). The caller closes it on every path.
      */
     Process start(Path dir, List<String> args) {
-        return launch(dir, args);
+        return launch(dir, args, null);
     }
 
-    private Process launch(Path dir, List<String> args) {
+    private Process launch(Path dir, List<String> args, Map<String, String> isolated) {
         String git = executable != null ? executable : choice.get();
         try {
             try {
-                return start(git, dir, args);
+                return start(git, dir, args, isolated);
             } catch (IOException e) {
                 // A chosen git may be gone since it was chosen (Xcode updated under a Gradle daemon).
                 String instead = executable == null ? choice.failed(git) : null;
                 if (instead == null) {
                     throw e;
                 }
-                return start(instead, dir, args);
+                return start(instead, dir, args, isolated);
             }
         } catch (IOException e) {
             throw new IngotException("cannot run git (" + e.getMessage() + "). Ingot needs git 2.30 or newer on the PATH.", e);
         }
     }
 
-    private static Process start(String git, Path dir, List<String> args) throws IOException {
+    private static Process start(String git, Path dir, List<String> args, Map<String, String> isolated) throws IOException {
         List<String> command = new ArrayList<>();
         command.add(git);
         command.addAll(args);
         ProcessBuilder pb = new ProcessBuilder(command);
         if (dir != null) {
             pb.directory(dir.toFile());
+        }
+        if (isolated != null) {
+            pb.environment().keySet().removeIf(k -> k.startsWith("GIT_") || k.equals("GNUPGHOME"));
+            pb.environment().putAll(isolated);
         }
         pb.environment().put("GIT_TERMINAL_PROMPT", "0");
         pb.environment().put("LC_ALL", "C");

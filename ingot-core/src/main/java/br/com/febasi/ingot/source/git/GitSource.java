@@ -11,9 +11,11 @@ import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.source.Materialized;
 import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
+import br.com.febasi.ingot.source.TagSignature;
 import br.com.febasi.ingot.source.TaggedVersion;
 import br.com.febasi.ingot.source.VerifiedTree;
 import br.com.febasi.ingot.store.Store;
+import br.com.febasi.ingot.trust.TrustPolicy;
 import br.com.febasi.ingot.version.Version;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -89,6 +91,14 @@ public final class GitSource implements PackageSource {
     private final Map<String, Once<Map<String, String>>> versions = new ConcurrentHashMap<>();
     /** The version tags of each package, by {@code url + "\n" + subdir}, filtered once from {@link #versions}. */
     private final Map<String, List<TaggedVersion>> packageVersions = new ConcurrentHashMap<>();
+    /**
+     * The object each tag of a URL names on its host, by tag name: the tag object of an
+     * annotated tag, the commit of a lightweight one. Kept from the listings this instance read
+     * online, so a tagged commit is fetched with its tag object (ADR-0022).
+     */
+    private final Map<String, Map<String, String>> tagObjects = new ConcurrentHashMap<>();
+    /** Tag objects fetched alone, by {@code url + " " + tag}. */
+    private final Map<String, Once<Boolean>> fetchedTags = new ConcurrentHashMap<>();
     /** Commits fetched alone, by {@code url + " " + commit}. */
     private final Map<String, Once<Boolean>> fetched = new ConcurrentHashMap<>();
     /** URLs whose tags this instance listed from the host itself. */
@@ -96,6 +106,7 @@ public final class GitSource implements PackageSource {
     private final boolean offline;
     private final boolean trustRecords;
     private final TreeRecords records;
+    private final SignatureRecords signatures;
     private final FreshnessRecords freshness;
     private final Store store;
     /** The long-lived {@code git cat-file --batch} readers of the mirrors, shared by every view. */
@@ -123,6 +134,7 @@ public final class GitSource implements PackageSource {
         this.offline = offline;
         this.trustRecords = trustRecords;
         this.records = new TreeRecords(home);
+        this.signatures = new SignatureRecords(home);
         this.freshness = new FreshnessRecords(home);
         this.store = store;
         this.readers = readers;
@@ -404,6 +416,7 @@ public final class GitSource implements PackageSource {
         GitRunner.Result r = git.run(null, List.of("ls-remote", "--tags", ref.url()));
         if (r.exitCode() == 0) {
             Map<String, String> tags = parseLsRemote(r.out());
+            tagObjects.put(ref.url(), lsRemoteObjects(r.out()));
             listed.add(ref.url());
             recordFreshness(ref, tags);
             return tags;
@@ -428,6 +441,19 @@ public final class GitSource implements PackageSource {
         }
         out.sort(Comparator.comparing(TaggedVersion::version));
         return List.copyOf(out);
+    }
+
+    /** Tag name to the object the tag names: the tag object of an annotated tag, without peeling. */
+    static Map<String, String> lsRemoteObjects(String output) {
+        Map<String, String> direct = new HashMap<>();
+        for (String line : output.split("\n")) {
+            int tab = line.indexOf('\t');
+            if (tab < 0 || !line.startsWith("refs/tags/", tab + 1) || line.endsWith("^{}")) {
+                continue;
+            }
+            direct.put(line.substring(tab + 1 + "refs/tags/".length()), line.substring(0, tab));
+        }
+        return direct;
     }
 
     /** Tag name to commit, preferring the peeled {@code ^{}} line of an annotated tag. */
@@ -457,6 +483,18 @@ public final class GitSource implements PackageSource {
 
     /** Tag name, tag object, and for an annotated tag the commit it names. */
     private static final String TAG_FORMAT = "--format=%(refname:strip=2) %(objectname) %(*objectname)";
+
+    /** Tag name to the object it names from {@link #TAG_FORMAT} lines, without peeling. */
+    private static Map<String, String> tagObjectsOf(String output) {
+        Map<String, String> tags = new HashMap<>();
+        for (String line : output.split("\n")) {
+            String[] f = line.trim().split(" ");
+            if (f.length >= 2) {
+                tags.put(f[0], f[1]);
+            }
+        }
+        return tags;
+    }
 
     /** Tag name to commit from {@link #TAG_FORMAT} lines, peeling annotated tags. */
     private static Map<String, String> parseTags(String output) {
@@ -503,6 +541,92 @@ public final class GitSource implements PackageSource {
         GitRunner.Result r = git.run(mirror, List.of("for-each-ref", "--count=1", "--format=%(refname)", "--contains", commit,
                 "refs/heads", "refs/tags"));
         return r.exitCode() == 0 && !r.out().isBlank();
+    }
+
+    /**
+     * Checks the signature of {@code tag} from the mirror (ADR-0022, docs/trust.md). The ref
+     * {@code refs/tags/<tag>} is read through the mirror's reader: a lightweight tag is
+     * unsigned; an annotated tag must name {@code commit}, have type commit and carry
+     * {@code tag} as its name, otherwise the tag moved and the check fails. Its signature is
+     * verified by {@link TagVerifier} against {@code allowed} only. Online, when the host listing
+     * names another object for the tag than the mirror holds (a mirror written before ING-50 kept
+     * the commit of a tag fetched alone), that object is fetched by its id. A record of an earlier check of the same tag,
+     * commit and {@code recorded} signer answers without a process, unless records are not
+     * trusted ({@link #verifying()}).
+     */
+    @Override
+    public TagSignature tagSignature(PackageRef ref, String tag, String commit, List<TrustPolicy.Signer> allowed, String recorded) {
+        if (tag.isEmpty() || tag.startsWith("-") || tag.indexOf('\n') >= 0 || tag.indexOf('\r') >= 0) {
+            throw new IngotException("not a tag name: " + tag);
+        }
+        Path mirror = offline ? mirror(ref) : mirrorWith(ref, commit);
+        if (!Files.isDirectory(mirror)) {
+            return TagSignature.of(TagSignature.Status.UNAVAILABLE, "", "there is no mirror of " + ref.url() + " in " + home);
+        }
+        if (trustRecords && recorded != null && !recorded.isEmpty() && allowed.stream().anyMatch(s -> s.id().equals(recorded))
+                && signatures.has(ref.url(), tag, commit, recorded)) {
+            return TagSignature.verified(recorded, recorded);
+        }
+        CatFile.GitObject o = readers.read(mirror, r -> r.read("refs/tags/" + tag));
+        String object = offline ? null : tagObjects.getOrDefault(ref.url(), Map.of()).get(tag);
+        if (object != null) {
+            // The host names another object than the mirror holds: the mirror is stale.
+            if (o == null || !o.oid().equals(object)) {
+                fetchedTags.computeIfAbsent(ref.url() + " " + tag, k -> new Once<>()).get(() -> fetchTagObject(ref, mirror, tag, object));
+                o = readers.read(mirror, r -> r.read("refs/tags/" + tag));
+            }
+        }
+        if (o == null) {
+            return TagSignature.of(TagSignature.Status.MISSING, "", "the cache holds commit " + abbreviate(commit) + " of "
+                    + ref.path() + " but not its tag " + tag);
+        }
+        if (o.type().equals("commit")) {
+            if (!o.oid().equals(commit)) {
+                throw movedTag(ref, tag, commit, o.oid());
+            }
+            return TagSignature.of(TagSignature.Status.UNSIGNED, "", "a lightweight tag, which cannot carry a signature");
+        }
+        if (!o.type().equals("tag")) {
+            throw new IngotException("tag " + tag + " of " + ref.path() + " names a " + o.type() + ", not a commit");
+        }
+        TagVerifier.TagObject t = TagVerifier.parse(o.content());
+        if (!t.type().equals("commit") || !t.object().equals(commit)) {
+            throw movedTag(ref, tag, commit, t.object());
+        }
+        if (!t.tag().equals(tag)) {
+            throw new IngotException("tag " + tag + " of " + ref.path() + " is the tag object of another tag, " + t.tag()
+                    + ": a signature made for one tag name is never accepted for another");
+        }
+        TagSignature result = switch (t.signature()) {
+            case NONE -> TagSignature.of(TagSignature.Status.UNSIGNED, "", "an annotated tag without a signature");
+            case X509 -> TagSignature.of(TagSignature.Status.UNSUPPORTED, "", "an X.509 signature (such as gitsign), which"
+                    + " Ingot does not verify yet");
+            default -> TagVerifier.verify(git, mirror, o.oid(), t.signature(), allowed);
+        };
+        if (result.status() == TagSignature.Status.VERIFIED) {
+            signatures.write(ref.url(), tag, commit, result.signer());
+        }
+        return result;
+    }
+
+    /** Fetches the tag object {@code object} of {@code tag} alone into the mirror, holding its lock. */
+    private boolean fetchTagObject(PackageRef ref, Path mirror, String tag, String object) {
+        MirrorLock lock = MirrorLock.acquire(mirror);
+        try {
+            List<String> byId = new ArrayList<>(SNAPSHOT);
+            byId.add(ref.url());
+            byId.add("+" + object + ":refs/tags/" + tag);
+            boolean ok = git.run(mirror, byId).exitCode() == 0;
+            readers.forget(mirror);
+            return ok;
+        } finally {
+            lock.close();
+        }
+    }
+
+    private static IngotException movedTag(PackageRef ref, String tag, String locked, String found) {
+        return new IngotException("tag " + tag + " of " + ref.path() + " moved: it names " + found + ", not the commit " + locked
+                + ". A moved tag is never accepted (docs/lockfile.md#verification-rules).");
     }
 
     @Override
@@ -998,7 +1122,13 @@ public final class GitSource implements PackageSource {
                 return Optional.empty();
             }
             Map<String, String> fetched = create(ref, mirror, action);
-            return Optional.of(fetched == null ? mirrorTags(mirror) : peel(mirror, fetched));
+            if (fetched == null) {
+                String listing = git.check(mirror, List.of("for-each-ref", TAG_FORMAT, "refs/tags")).out();
+                tagObjects.put(ref.url(), tagObjectsOf(listing));
+                return Optional.of(parseTags(listing));
+            }
+            tagObjects.put(ref.url(), Map.copyOf(fetched));
+            return Optional.of(peel(mirror, fetched));
         } finally {
             lock.close();
         }
@@ -1047,7 +1177,9 @@ public final class GitSource implements PackageSource {
             if (!tags.isEmpty()) {
                 List<String> byId = new ArrayList<>(SNAPSHOT);
                 byId.add(ref.url());
-                tags.forEach(t -> byId.add("+" + commit + ":refs/tags/" + t));
+                // The tag object of an annotated tag, so the mirror keeps its signature (ADR-0022).
+                Map<String, String> objects = tagObjects.getOrDefault(ref.url(), Map.of());
+                tags.forEach(t -> byId.add("+" + objects.getOrDefault(t, commit) + ":refs/tags/" + t));
                 int code = git.run(mirror, byId).exitCode();
                 readers.forget(mirror);
                 if (code == 0 && has(mirror, commit)) {

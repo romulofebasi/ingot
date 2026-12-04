@@ -132,6 +132,9 @@ public final class Main {
               --refresh      (lock, fetch, model, sbom, licenses, why, why-not) Ask the git
                              hosts even when ingot.lock
                              and the cache already answer, so moved tags are checked
+              --accept-signer <path>=<signer>
+                             (lock, with --refresh) Accept a changed tag signer of a package
+                             (docs/trust.md)
               --verify       (lock, fetch, model) Hash every cached source tree again
                              instead of trusting its verification record
                              (vendor) Check vendor/ingot against ingot.lock, offline
@@ -274,7 +277,7 @@ public final class Main {
             int code = switch (command) {
                 case "init" -> init(dir, options);
                 case "resolve" -> resolve(dir, options);
-                case "lock" -> lock(dir, options);
+                case "lock" -> lock(dir, args.subList(1, args.size()));
                 case "fetch" -> fetch(dir, args.subList(1, args.size()));
                 case "vendor" -> vendor(dir, options);
                 case "tree" -> tree(dir, options);
@@ -303,6 +306,9 @@ public final class Main {
             return FAILED;
         }
     }
+
+    /** Acknowledges a change of signer of a package (ADR-0022, docs/trust.md#signer-changes). */
+    private static final String ACCEPT_SIGNER = "--accept-signer";
 
     /** Run a member's command on the member alone, not on its workspace (ADR-0016, ING-45). */
     static final String NO_WORKSPACE = "--no-workspace";
@@ -709,10 +715,31 @@ public final class Main {
         return OK;
     }
 
-    private int lock(Path dir, Set<String> options) {
+    private int lock(Path dir, List<String> args) {
+        List<String> rest = new ArrayList<>(args);
+        Map<String, String> accepted = new java.util.LinkedHashMap<>();
+        for (int i = rest.indexOf(ACCEPT_SIGNER); i >= 0; i = rest.indexOf(ACCEPT_SIGNER)) {
+            if (i + 1 >= rest.size() || rest.get(i + 1).startsWith("-")) {
+                throw new UsageException(ACCEPT_SIGNER + " needs <package path>=<signer>, as the error that asked for it printed");
+            }
+            String value = rest.remove(i + 1);
+            rest.remove(i);
+            int eq = value.indexOf('=');
+            if (eq <= 0 || eq == value.length() - 1) {
+                throw new UsageException(ACCEPT_SIGNER + " needs <package path>=<signer>, found " + value);
+            }
+            if (accepted.put(value.substring(0, eq), value.substring(eq + 1)) != null) {
+                throw new UsageException(ACCEPT_SIGNER + " is given twice for " + value.substring(0, eq));
+            }
+        }
+        Set<String> options = new HashSet<>(rest);
         allow(options, "lock", "--locked", "--refresh", "--verify");
+        if (!accepted.isEmpty() && (!options.contains("--refresh") || options.contains("--locked"))) {
+            throw new UsageException(ACCEPT_SIGNER + " needs --refresh and cannot be combined with --locked");
+        }
         long start = System.nanoTime();
-        Workspace.LockResult r = workspace(dir, options).lock(options.contains("--locked"), true, options.contains("--refresh"));
+        Workspace.LockResult r = workspace(dir, options).acceptSigners(accepted)
+                .lock(options.contains("--locked"), true, options.contains("--refresh"));
         int git = r.resolution().packages().size();
         int maven = r.resolution().mavenCoordinates().size();
         out.printf(Locale.ROOT, "resolved %d %s (%d git, %d maven) in %.1fs%s%n", git + maven, git + maven == 1 ? "package" : "packages",

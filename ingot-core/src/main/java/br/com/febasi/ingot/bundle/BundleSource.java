@@ -90,6 +90,17 @@ public final class BundleSource implements PackageSource {
         return entry(ref, commit).isPresent() ? Optional.empty() : fallback.verifiedTree(ref, label, commit, hash);
     }
 
+    /**
+     * A bundle carries no tags: the other source checks the tag from its cache, and answers
+     * {@link br.com.febasi.ingot.source.TagSignature.Status#UNAVAILABLE} when it has none
+     * (docs/trust.md, bundles).
+     */
+    @Override
+    public br.com.febasi.ingot.source.TagSignature tagSignature(PackageRef ref, String tag, String commit,
+            List<br.com.febasi.ingot.trust.TrustPolicy.Signer> allowed, String recorded) {
+        return fallback.tagSignature(ref, tag, commit, allowed, recorded);
+    }
+
     /** The sessions of the source this bundle falls back to; reading the bundle keeps nothing open. */
     @Override
     public Session session() {

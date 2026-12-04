@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.source;
 
 import br.com.febasi.ingot.manifest.Manifest;
+import br.com.febasi.ingot.trust.TrustPolicy;
 import java.util.List;
 import java.util.Optional;
 
@@ -114,6 +115,19 @@ public interface PackageSource {
      */
     default Optional<java.nio.file.Path> home() {
         return Optional.empty();
+    }
+
+    /**
+     * Checks the signature of the tag {@code tag} of {@code ref} (ADR-0022, docs/trust.md): the
+     * tag must be an annotated tag object of that name that points at {@code commit}, signed by
+     * one of {@code allowed}. A tag that points elsewhere fails as a moved tag does. When
+     * {@code recorded} names a signer of {@code allowed} and the source recorded an earlier
+     * check of this tag, commit and signer, it may answer from that record without verifying
+     * again. A source without a local git cache answers {@link TagSignature.Status#UNAVAILABLE}.
+     */
+    default TagSignature tagSignature(PackageRef ref, String tag, String commit, java.util.List<TrustPolicy.Signer> allowed,
+            String recorded) {
+        return TagSignature.of(TagSignature.Status.UNAVAILABLE, "", "this source has no git tags");
     }
 
     /**

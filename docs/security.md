@@ -51,8 +51,12 @@ flowchart LR
   replaced tree, but not a file edited in place. Anyone who can write to `~/.ingot` can
   change what you build until `ingot fetch --verify` hashes every tree again. CI that
   restores the cache should run it ([verify once](lockfile.md#verify-once)).
-- **Authenticity of the first resolution.** The first `ingot lock` trusts whatever the
-  host serves. Signed tags and a trust policy are planned for v0.9.0 ([ADR-0022](adr/0022-signed-tags-and-trust-policy.md)).
+- **Authenticity of the first resolution, without a trust policy.** The first `ingot lock`
+  trusts whatever the host serves. With a [trust policy](trust.md), each locked tag must be
+  signed by a key the root manifest trusts (SSH or OpenPGP, verified with `git verify-tag` in an
+  isolated directory), the signer is recorded in `ingot.lock`, and a change of signer needs
+  `--refresh` and an explicit acknowledgment ([ADR-0022](adr/0022-signed-tags-and-trust-policy.md)).
+  Sigstore (gitsign) signatures are not verified yet.
 
 ## The git binary
 
