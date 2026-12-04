@@ -195,10 +195,12 @@ jobs:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
-          marker="https://plugins.gradle.org/m2/br/com/febasi/ingot/br.com.febasi.ingot.gradle.plugin/$VERSION/br.com.febasi.ingot.gradle.plugin-$VERSION.pom"
+          # The plugin's own page, not its m2 marker: the Portal's m2 redirects to Maven Central,
+          # where the release already put the marker, so the marker says nothing about the Portal.
+          page="https://plugins.gradle.org/plugin/br.com.febasi.ingot/$VERSION"
           if [ "$VALIDATE_ONLY" = true ]; then
             ./gradlew --no-configuration-cache :ingot-gradle-plugin:publishPlugins --validate-only
-          elif curl -fsS -o /dev/null --head "$marker"; then
+          elif [ "$(curl -sS -o /dev/null -w '%{http_code}' "$page")" = 200 ]; then
             echo "The plugin $VERSION is already on the Plugin Portal; nothing to publish"
           else
             ./gradlew --no-configuration-cache :ingot-gradle-plugin:publishPlugins
