@@ -61,9 +61,7 @@ class ContentStoreTest {
         decimal.manifest(GitFixture.packageManifest("decimal"));
         decimal.file(SHARED, "package com.acme; final class Rounding {}\n");
         decimal.file(CHANGED, "package com.acme; public class Decimal {}\n");
-        decimal.file(SCRIPT, SCRIPT_TEXT);
-        Files.setPosixFilePermissions(decimal.directory().resolve(SCRIPT), Set.of(PosixFilePermission.OWNER_READ,
-                PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE));
+        decimal.executable(SCRIPT, SCRIPT_TEXT);
         decimal.commit("1.0.0");
         decimal.tag("v1.0.0");
         decimal.file(CHANGED, "package com.acme; public class Decimal { long unscaled; }\n");
@@ -147,9 +145,12 @@ class ContentStoreTest {
             assertEquals(inode(v1.resolve(SHARED)), inode(v2.resolve(SHARED)), "the file both versions share is one inode");
             assertNotEquals(inode(v1.resolve(CHANGED)), inode(v2.resolve(CHANGED)));
         }
-        Set<PosixFilePermission> script = Files.getPosixFilePermissions(v1.resolve(SCRIPT));
-        assertTrue(script.contains(PosixFilePermission.OWNER_EXECUTE), "the executable bit survives: " + script);
-        assertFalse(Files.getPosixFilePermissions(v1.resolve(SHARED)).contains(PosixFilePermission.OWNER_WRITE));
+        if (java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            // Windows has no POSIX modes (docs/store.md#windows).
+            Set<PosixFilePermission> script = Files.getPosixFilePermissions(v1.resolve(SCRIPT));
+            assertTrue(script.contains(PosixFilePermission.OWNER_EXECUTE), "the executable bit survives: " + script);
+            assertFalse(Files.getPosixFilePermissions(v1.resolve(SHARED)).contains(PosixFilePermission.OWNER_WRITE));
+        }
 
         // The lock fast path and --verify read the same trees.
         git.reset();

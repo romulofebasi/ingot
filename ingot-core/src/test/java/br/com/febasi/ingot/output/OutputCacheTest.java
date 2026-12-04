@@ -153,7 +153,10 @@ class OutputCacheTest {
             assertTrue(new String(sources.getInputStream(sources.getEntry("com/acme/money/Money.java")).readAllBytes(),
                     StandardCharsets.UTF_8).contains("public record Money"));
         }
-        assertFalse(Files.isWritable(jar(cache, m)), "outputs are read-only");
+        if (java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            // Windows has no POSIX modes; an output is checked against its record instead (docs/store.md#windows).
+            assertFalse(Files.isWritable(jar(cache, m)), "outputs are read-only");
+        }
     }
 
     @Test

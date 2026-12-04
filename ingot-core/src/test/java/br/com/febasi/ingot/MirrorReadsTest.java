@@ -11,6 +11,7 @@ import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.CountingGit;
 import br.com.febasi.ingot.testing.GitFixture;
+import br.com.febasi.ingot.testing.Shell;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -83,8 +84,13 @@ class MirrorReadsTest {
         return out;
     }
 
-    private static void assertNoGitLeft() {
-        List<ProcessHandle> alive = ProcessHandle.current().children().filter(ProcessHandle::isAlive).toList();
+    /** Children of this JVM that were alive before the test, which it did not start (a console host on Windows). */
+    private final java.util.Set<Long> earlier = ProcessHandle.current().children().map(ProcessHandle::pid)
+            .collect(java.util.stream.Collectors.toSet());
+
+    private void assertNoGitLeft() {
+        List<ProcessHandle> alive = ProcessHandle.current().children().filter(ProcessHandle::isAlive)
+                .filter(h -> !earlier.contains(h.pid())).toList();
         assertEquals(List.of(), alive.stream().map(h -> h.pid() + " " + h.info().commandLine().orElse("?")).toList(),
                 "no git process outlives the command");
     }
@@ -139,11 +145,11 @@ class MirrorReadsTest {
     private GitRunner gitWithoutPorcelain(Path dir, Path log) throws IOException {
         Files.createDirectories(dir);
         Path script = dir.resolve("old-git");
-        Files.writeString(script, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '" + log + "'\nfor a in \"$@\"; do\n"
+        Files.writeString(script, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '" + Shell.path(log) + "'\nfor a in \"$@\"; do\n"
                 + "  if [ \"$a\" = --porcelain ]; then echo \"error: unknown option \\`porcelain'\" >&2; exit 129; fi\ndone\n"
                 + "exec git \"$@\"\n");
         assertTrue(script.toFile().setExecutable(true));
-        return new GitRunner(script.toString());
+        return Shell.runner(script);
     }
 
     @Test

@@ -8,6 +8,7 @@ import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.GitFixture;
+import br.com.febasi.ingot.testing.Shell;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -54,13 +55,13 @@ class PipelinedResolutionTest {
         Path script = tmp.resolve("timed-git");
         Files.writeString(script, "#!/bin/sh\n"
                 + "repo=''\nfor a in \"$@\"; do case \"$a\" in file:*) repo=$(basename \"$a\");; esac; done\n"
-                + "[ \"$1\" = fetch ] && printf '+ %s\\n' \"$repo\" >> '" + log + "'\n"
+                + "[ \"$1\" = fetch ] && printf '+ %s\\n' \"$repo\" >> '" + Shell.path(log) + "'\n"
                 + "[ \"$1\" = fetch ] && [ \"$repo\" = slow ] && sleep " + (millis / 1000.0) + "\n"
                 + "git \"$@\"\ncode=$?\n"
-                + "[ \"$1\" = fetch ] && printf -- '- %s\\n' \"$repo\" >> '" + log + "'\n"
+                + "[ \"$1\" = fetch ] && printf -- '- %s\\n' \"$repo\" >> '" + Shell.path(log) + "'\n"
                 + "exit $code\n", StandardCharsets.UTF_8);
         assertTrue(script.toFile().setExecutable(true));
-        return new GitRunner(script.toString());
+        return Shell.runner(script);
     }
 
     private Path app() throws IOException {

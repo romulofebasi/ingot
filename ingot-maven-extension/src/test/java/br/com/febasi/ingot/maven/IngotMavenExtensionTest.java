@@ -218,7 +218,8 @@ class IngotMavenExtensionTest {
             Files.writeString(settings, "<settings/>\n", StandardCharsets.UTF_8);
         }
         List<String> command = new ArrayList<>();
-        command.add(Path.of(System.getProperty("ingot.mavenHome"), "bin", "mvn").toString());
+        command.add(Path.of(System.getProperty("ingot.mavenHome"), "bin",
+                System.getProperty("os.name", "").startsWith("Windows") ? "mvn.cmd" : "mvn").toString());
         command.addAll(List.of("--batch-mode", "--no-transfer-progress", "--errors",
                 "-s", settings.toString(),
                 "-Dmaven.repo.local=" + System.getProperty("ingot.mavenRepository"),

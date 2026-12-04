@@ -180,7 +180,10 @@ class IngotSettingsPluginTest {
         assertTrue(Files.isDirectory(app.resolve("build/ingot/decimal/classes/java/main/com/acme/decimal")));
         assertFalse(Files.exists(cachedSources(MONEY).resolve("build")));
         assertFalse(Files.exists(cachedSources(DECIMAL).resolve("build")));
-        assertFalse(Files.isWritable(cachedSources(MONEY).resolve("src/main/java/com/acme/money/Money.java")));
+        if (java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            // Windows has no POSIX modes (docs/store.md#windows).
+            assertFalse(Files.isWritable(cachedSources(MONEY).resolve("src/main/java/com/acme/money/Money.java")));
+        }
     }
 
     @Test

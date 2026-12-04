@@ -36,7 +36,7 @@ public final class CountingGit {
             Path script = dir.resolve("counting-git");
             Files.writeString(log, "");
             Files.writeString(args, "");
-            Files.writeString(script, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '" + log + "'\nprintf '%s\\n' \"$*\" >> '" + args
+            Files.writeString(script, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '" + Shell.path(log) + "'\nprintf '%s\\n' \"$*\" >> '" + args
                     + "'\nexec git \"$@\"\n", StandardCharsets.UTF_8);
             if (!script.toFile().setExecutable(true)) {
                 throw new IOException("cannot make " + script + " executable");
@@ -48,7 +48,7 @@ public final class CountingGit {
     }
 
     public GitRunner runner() {
-        return new GitRunner(script.toString());
+        return Shell.runner(script);
     }
 
     /** Every subcommand run since the last {@link #reset()}, in order. */

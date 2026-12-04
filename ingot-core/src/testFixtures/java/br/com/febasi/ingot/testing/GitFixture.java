@@ -6,7 +6,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * A real git repository in a temporary directory, for tests that exercise Ingot against
@@ -14,6 +16,8 @@ import java.util.List;
  */
 public final class GitFixture {
     private final Path dir;
+    /** Files committed as executable ({@code 100755}) whatever the file system records. */
+    private final Set<String> executables = new LinkedHashSet<>();
 
     private GitFixture(Path dir) {
         this.dir = dir;
@@ -51,6 +55,19 @@ public final class GitFixture {
         return this;
     }
 
+    /**
+     * Writes {@code path} and commits it as executable from now on: with its executable bit on
+     * POSIX systems, and through the index where the file system has none (Windows).
+     */
+    public GitFixture executable(String path, String content) {
+        file(path, content);
+        if (!dir.resolve(path).toFile().setExecutable(true)) {
+            throw new IllegalStateException("cannot make " + path + " executable");
+        }
+        executables.add(path);
+        return this;
+    }
+
     public GitFixture manifest(String toml) {
         return file("ingot.toml", toml);
     }
@@ -58,6 +75,9 @@ public final class GitFixture {
     /** Stages everything and commits; returns the full commit id. */
     public String commit(String message) {
         git("add", "-A");
+        for (String path : executables) {
+            git("update-index", "--chmod=+x", "--", path);
+        }
         git("commit", "--quiet", "--allow-empty", "-m", message);
         return git("rev-parse", "HEAD").strip();
     }
