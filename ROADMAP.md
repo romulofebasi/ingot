@@ -18,7 +18,7 @@ Last updated: 2026-12-04
 | **v0.7.0** | Standalone build and native distribution | Tagged (GitHub only; Maven Central and the Plugin Portal on going public) |
 | **v0.8.0** | Explain and account: `ingot why`, SBOM and licenses | Tagged (GitHub only) |
 | **v0.9.0** | Supply chain trust: signed tags, trust policy, verified semver | Tagged (GitHub only) |
-| **v1.0.0** | Stable contracts and public organization | Next |
+| **v1.0.0** | Stable contracts, public organization, Windows and guided setup | Next |
 | **v1.1.0** | Agents and everyday fixes: `ingot mcp`, local patches | Planned |
 | **v1.2.0** | Organization scale: dependency index, verified binaries | Planned |
 
@@ -123,11 +123,16 @@ From "the same code" to "code from the people you trust, with the compatibility 
 - `ING-45` Workspace and tree follow-ups.
 - `ING-60` Bind tag signatures to the package ([ADR-0022](docs/adr/0022-signed-tags-and-trust-policy.md)).
 - `ING-61` A visual first-use guide for the three usage modes.
+- `ING-65` Windows CI and core fixes, so the bridges on Maven Central are correct on Windows ([ADR-0028](docs/adr/0028-windows-support.md)).
+- `ING-66` Windows CLI distribution: `ingot.exe`, `install.ps1` and Scoop ([ADR-0028](docs/adr/0028-windows-support.md)).
+- `ING-67` `ingot init` detects Gradle, Maven or standalone and configures the project ([ADR-0029](docs/adr/0029-guided-adoption.md)).
+- `ING-68` `ingot doctor`: check the machine and the project ([ADR-0029](docs/adr/0029-guided-adoption.md)).
 
 ### v1.1.0 - Agents and everyday fixes
 
 - `ING-52` `ingot mcp`: dependency context for agents, with Soma and Synapse ([ADR-0024](docs/adr/0024-dependency-context-for-agents.md)).
 - `ING-53` `ingot patch`: fix a dependency without a fork ([ADR-0025](docs/adr/0025-local-patches.md)).
+- `ING-69` Migrate JitPack and Gradle source dependencies ([ADR-0029](docs/adr/0029-guided-adoption.md)).
 
 ### v1.2.0 - Organization scale
 

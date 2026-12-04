@@ -145,5 +145,5 @@ The continuous benchmarks are ING-24 and ING-26.
 
 Release archives are built for macOS arm64 and x64 and Linux x64 and arm64 on GitHub-hosted
 runners (`.github/workflows/native.yml`). Linux builds run on Ubuntu 22.04 and need glibc
-2.35 or newer. Windows is not built yet. Every platform needs `git` on `PATH` at run time,
+2.35 or newer. Windows x64 is planned for v1.0.0 ([ADR-0028](adr/0028-windows-support.md)). Every platform needs `git` on `PATH` at run time,
 as the JVM distribution does.
