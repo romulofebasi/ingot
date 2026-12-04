@@ -89,6 +89,10 @@ graalvmNative {
                 nativeImageCapable = true
             }
         }
+        // SIGTERM and SIGINT run the shutdown hooks, as on a JVM: the JVM hand-off stops the
+        // delegated JVM and what it started from one (ING-66). Without it a signal ends the image
+        // without running them.
+        buildArgs.add("--install-exit-handlers")
         // Extra native-image flags, for example -PingotNativeArgs=-march=compatibility in CI.
         buildArgs.addAll(
             providers.gradleProperty("ingotNativeArgs")
@@ -106,21 +110,30 @@ val copyNativeLib by tasks.registering(Sync::class) {
 }
 
 // Runs the native binary through real commands, so missing reachability metadata fails here
-// and not on a user's machine. Fixture repositories are built with the system git.
+// and not on a user's machine. Fixture repositories are built with the system git. Windows
+// runs the PowerShell twin of the script against ingot.exe (ING-66).
+val windowsHost = System.getProperty("os.name").lowercase().startsWith("windows")
 tasks.register<Exec>("nativeSmokeTest") {
     group = "verification"
-    description = "Runs the native ingot binary through every CLI command (scripts/native-smoke.sh)."
+    description = "Runs the native ingot binary through every CLI command (scripts/native-smoke.sh, .ps1 on Windows)."
     val image = tasks.named("nativeCompile")
-    val binary = layout.buildDirectory.file("native/nativeCompile/ingot")
-    val script = rootProject.layout.projectDirectory.file("scripts/native-smoke.sh")
+    val binary = layout.buildDirectory.file(if (windowsHost) "native/nativeCompile/ingot.exe" else "native/nativeCompile/ingot")
+    val script = rootProject.layout.projectDirectory.file(if (windowsHost) "scripts/native-smoke.ps1" else "scripts/native-smoke.sh")
     val v = project.version.toString()
     dependsOn(image)
     // The native binary hands standalone build commands to a JVM with the jars in lib/ next to
-    // it, as the release archive lays them out (scripts/native-smoke.sh runs `ingot build`).
+    // it, as the release archive lays them out (the smoke script runs `ingot build`).
     dependsOn(copyNativeLib)
     inputs.file(script)
-    executable = "sh"
-    argumentProviders.add(CommandLineArgumentProvider {
-        listOf(script.asFile.absolutePath, binary.get().asFile.absolutePath, v)
-    })
+    if (windowsHost) {
+        executable = "pwsh"
+        argumentProviders.add(CommandLineArgumentProvider {
+            listOf("-NoLogo", "-NoProfile", "-NonInteractive", "-File", script.asFile.absolutePath, binary.get().asFile.absolutePath, v)
+        })
+    } else {
+        executable = "sh"
+        argumentProviders.add(CommandLineArgumentProvider {
+            listOf(script.asFile.absolutePath, binary.get().asFile.absolutePath, v)
+        })
+    }
 }

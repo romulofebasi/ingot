@@ -54,11 +54,12 @@ git-cliff --ignore-tags 'v[0-9]+\.[0-9]+\.[0-9]+-.*' <baseline>..HEAD --output C
 `--ignore-tags` folds pre-release sections into their final version, as
 `release.sh` does for a final release.
 
-## Native binaries and Homebrew
+## Native binaries, Homebrew and Scoop
 
 The `v*` tag also ships the native CLI (ING-17, [docs/native-image.md](docs/native-image.md)).
 `release.yml` first calls `native.yml` with `all-platforms: true`, which builds the GraalVM
-native image on GitHub-hosted runners and runs `scripts/native-smoke.sh` against each binary:
+native image on GitHub-hosted runners and runs `scripts/native-smoke.sh` against each binary
+(`scripts/native-smoke.ps1` on Windows):
 
 | Archive | Runner |
 | :-- | :-- |
@@ -66,18 +67,23 @@ native image on GitHub-hosted runners and runs `scripts/native-smoke.sh` against
 | `ingot-<version>-macos-x64.tar.gz` | `macos-15-intel` |
 | `ingot-<version>-linux-x64.tar.gz` | `ubuntu-22.04` |
 | `ingot-<version>-linux-arm64.tar.gz` | `ubuntu-22.04-arm` |
+| `ingot-<version>-windows-x64.zip` | `windows-latest` (GraalVM with MSVC, ING-66) |
 
 Each archive holds one directory, `ingot-<version>-<os>-<arch>/`, with the `ingot` binary
-and the README. The release job then checks that the tag matches `version=` in
-`gradle.properties`, writes `SHA256SUMS` for the archives, renders the Homebrew formula with
-`scripts/render-homebrew-formula.sh` from `packaging/homebrew/ingot.rb.tmpl`, and publishes the
-release with the archives, `SHA256SUMS` and `ingot.rb` attached. If any platform fails to
-build or fails its smoke test, nothing is published; fix it with a new patch release, never
-by moving the tag.
+(`ingot.exe` on Windows), the `lib/` jars of the JVM hand-off and the README. The Windows job
+also installs its zip with `scripts/install.ps1` (as `irm | iex` in Windows PowerShell 5.1,
+from a local mirror) and runs the smoke test again on the installed binary. The release job
+then checks that the tag matches `version=` in `gradle.properties`, writes `SHA256SUMS` for the
+archives, renders the Homebrew formula with `scripts/render-homebrew-formula.sh` from
+`packaging/homebrew/ingot.rb.tmpl` and the Scoop manifest with `scripts/render-scoop-manifest.sh`
+from `packaging/scoop/ingot.json.tmpl`, and publishes the release with the archives,
+`SHA256SUMS`, `ingot.rb` and `ingot.json` attached. If any platform fails to build or fails its
+smoke test, or an archive is missing, nothing is published; fix it with a new patch release,
+never by moving the tag.
 
 `native.yml` also runs on every push to `main`, on pull requests that touch the native build
-(Linux x64 only) and on manual dispatch (choose `all-platforms` to try every runner), so a
-broken native build shows up before a tag. It is not a required check.
+(Linux x64 and Windows x64) and on manual dispatch (choose `all-platforms` to try every
+runner), so a broken native build shows up before a tag. It is not a required check.
 
 Before cutting a release that changes dependencies, resources or reflection, run
 `./gradlew :ingot-cli:nativeSmokeTest` locally.
@@ -85,11 +91,21 @@ Before cutting a release that changes dependencies, resources or reflection, run
 ### Homebrew tap
 
 There is no tap yet. Homebrew cannot download assets of a private release without a token,
-so the tap (`febasi/homebrew-tap`, formula `Formula/ingot.rb`) is created when the repository
-moves to the public Febasi organization (ING-18). Until then `ingot.rb` is only attached to
-the release. Once the tap exists, publishing a release means copying the attached `ingot.rb`
-into the tap (or automating that with a token scoped to the tap) and checking it with
-`brew install febasi/tap/ingot && brew test ingot`.
+so the tap (formula `Formula/ingot.rb`) is created when the repository is public (ING-18);
+where it lives is decided then. Until then `ingot.rb` is only attached to the release. Once
+the tap exists, publishing a release means copying the attached `ingot.rb` into the tap (or
+automating that with a token scoped to the tap) and checking it with `brew install` from the
+tap and `brew test ingot`.
+
+### Scoop bucket
+
+There is no bucket yet, for the same reason: Scoop downloads release assets anonymously.
+The bucket (manifest `bucket/ingot.json`) is created when the repository is public, like the
+tap, and where it lives is decided then. Until then `ingot.json` is only attached to the
+release. Once the bucket exists, it receives the attached `ingot.json` with each release; its
+`checkver` and `autoupdate` entries also let Scoop's own tooling pick up a new release from
+GitHub. Check it with `scoop bucket add`, `scoop install ingot` and `ingot --version`. winget
+also waits for the public repository ([ADR-0028](docs/adr/0028-windows-support.md)).
 
 ## Maven Central and the Gradle Plugin Portal
 

@@ -23,7 +23,8 @@ on, and lock during the build. Install the CLI for:
   `licenses`, `release` and `api-diff`, `vendor`, `store`, `lsp` and `ide sync`
   ([commands](commands.md)).
 
-It is a native binary for macOS and Linux ([the native binary](#the-native-binary)).
+It is a native binary for macOS and Linux, and for Windows x64 from v1.0.0
+([the native binary](#the-native-binary)).
 
 Every mode needs `git` 2.30 or newer on `PATH`, with the credentials you already use for
 git (SSH agent, `gh auth`, a credential helper). Ingot never asks for a token of its own.
@@ -31,7 +32,8 @@ git (SSH agent, `gh auth`, a credential helper). Ingot never asks for a token of
 ## The native binary
 
 Every release from v0.7.0 on attaches a native `ingot` binary (GraalVM native image, no JVM
-needed to start it) as `ingot-<version>-<os>-<arch>.tar.gz`, with a `SHA256SUMS` file:
+needed to start it) as `ingot-<version>-<os>-<arch>.tar.gz`, with a `SHA256SUMS` file. From
+v1.0.0 a Windows x64 build is attached as a `.zip` ([ADR-0028](adr/0028-windows-support.md)):
 
 | System | Archive |
 | :-- | :-- |
@@ -39,10 +41,12 @@ needed to start it) as `ingot-<version>-<os>-<arch>.tar.gz`, with a `SHA256SUMS`
 | macOS, Intel | `ingot-<version>-macos-x64.tar.gz` |
 | Linux x64 | `ingot-<version>-linux-x64.tar.gz` |
 | Linux arm64 | `ingot-<version>-linux-arm64.tar.gz` |
+| Windows x64 (from v1.0.0) | `ingot-<version>-windows-x64.zip` |
 
-Windows has no native binary yet; it is planned for v1.0.0 ([ADR-0028](adr/0028-windows-support.md)).
-The Gradle plugin and the Maven extension do not need the binary: on any system they need git
-and a JDK 25 only, and lock during the build.
+Each archive holds one directory, `ingot-<version>-<os>-<arch>/`, with the binary (`ingot.exe`
+on Windows) and a `lib/` directory of JVM jars that the compiling commands use. Windows on Arm64
+runs the x64 binary under emulation. The Gradle plugin and the Maven extension do not need the
+binary: on any system they need git and a JDK 25 only, and lock during the build.
 
 The commands that compile (`build`, `test`, `run`, `package`) hand the work to a JDK 25 they
 find on the machine; everything else runs in the binary alone
@@ -50,14 +54,51 @@ find on the machine; everything else runs in the binary alone
 
 ### With the install script
 
-`scripts/install.sh [version]` picks the archive for the current OS and architecture,
-verifies it against `SHA256SUMS`, and installs `ingot` to `~/.local/bin` (or
-`INGOT_INSTALL_DIR`). It uses the GitHub CLI when it is authenticated and plain `curl`
-otherwise.
+Two scripts do the same job: they pick the archive for the machine, verify it against
+`SHA256SUMS`, install it and print `ingot --version`. Both take the version from
+`INGOT_VERSION` (default: the latest release) and the target directory from
+`INGOT_INSTALL_DIR`, so they also run as one-liners.
+
+| | macOS and Linux | Windows (from v1.0.0) |
+| :-- | :-- | :-- |
+| Script | `scripts/install.sh` (POSIX `sh`) | `scripts/install.ps1` (Windows PowerShell 5.1 or PowerShell 7) |
+| Installs to | `~/.local/bin/ingot`, jars in `~/.local/lib/ingot` | `%LOCALAPPDATA%\Programs\ingot\ingot.exe`, jars in its `lib\` |
+| `PATH` | Prints a hint if the directory is not on it | Adds the directory to the user `PATH` (`HKCU\Environment`), keeping every other entry |
+| Downloads with | `gh` when authenticated, otherwise `curl` | `gh` when authenticated, otherwise `Invoke-WebRequest` |
+
+Once the repository is public ([ING-18](https://github.com/romulofebasi/ingot/issues/18)),
+anonymous downloads work and these one-liners install the latest release:
 
 ```console
-$ sh scripts/install.sh 0.9.1
+$ curl -fsSL https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/install.sh | sh
 ```
+
+```powershell
+PS> irm https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/install.ps1 | iex
+```
+
+A specific version: `curl -fsSL .../install.sh | INGOT_VERSION=0.9.1 sh` on macOS and Linux,
+`$env:INGOT_VERSION = '1.0.0'` before the one-liner on Windows.
+
+Until then the repository is private: neither the script nor the release assets can be
+downloaded anonymously, so authenticate the [GitHub CLI](https://cli.github.com) (`gh auth
+login`) and fetch the script through it; the script then downloads with `gh` too:
+
+```console
+$ gh api repos/romulofebasi/ingot/contents/scripts/install.sh -H "Accept: application/vnd.github.raw" | sh
+```
+
+```powershell
+PS> gh api repos/romulofebasi/ingot/contents/scripts/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String | iex
+```
+
+From a checkout: `sh scripts/install.sh 0.9.1`, or
+`powershell -ExecutionPolicy Bypass -File scripts\install.ps1` on Windows.
+
+`install.ps1` marks its directory with a `.ingot-install` file and refuses a directory that
+holds anything else, since an update replaces `lib\`. `INGOT_BASE_URL` points it at a mirror of
+the release assets; the mirror is fully trusted (it serves `SHA256SUMS` too) and must be https,
+except on `127.0.0.1` or `localhost`.
 
 ### By hand
 
@@ -72,12 +113,30 @@ $ tar -xzf "$a" && install -m 0755 "ingot-$v-macos-arm64/ingot" ~/.local/bin/ing
 $ ingot --version
 ```
 
+On Windows, keep `ingot.exe` and `lib\` together, as the archive has them:
+
+```powershell
+PS> $v = '1.0.0'; $a = "ingot-$v-windows-x64.zip"
+PS> gh release download "v$v" -R romulofebasi/ingot -p $a -p SHA256SUMS
+PS> (Get-FileHash $a -Algorithm SHA256).Hash.ToLower()   # must match the line for $a in SHA256SUMS
+PS> Expand-Archive $a -DestinationPath .
+PS> .\ingot-$v-windows-x64\ingot.exe --version
+```
+
 ### Homebrew
 
 A Homebrew formula is rendered for every release (`ingot.rb` among the assets). The
-`brew install` tap is published when the repository moves to the public Febasi
-organization ([ING-18](https://github.com/romulofebasi/ingot/issues/18)), because Homebrew
-cannot download private release assets. How the tap is fed: [RELEASING.md](../RELEASING.md#homebrew-tap).
+`brew install` tap is created when the repository is public
+([ING-18](https://github.com/romulofebasi/ingot/issues/18)), because Homebrew cannot download
+private release assets. How the tap is fed: [RELEASING.md](../RELEASING.md#homebrew-tap).
+
+### Scoop
+
+From v1.0.0 a [Scoop](https://scoop.sh) manifest is rendered for every release (`ingot.json`
+among the assets), with the Windows archive, its SHA-256, and `checkver` and `autoupdate`
+entries that follow GitHub releases. Like the Homebrew tap, the bucket is created when the
+repository is public (ING-18), because Scoop downloads release assets anonymously; this guide
+will then give its `scoop bucket add` line. How the bucket is fed: [RELEASING.md](../RELEASING.md#scoop-bucket).
 
 ## The Gradle plugin
 
@@ -168,7 +227,9 @@ git is stopped with every process it started.
 
 ## Checking what you install
 
-- **Binaries**: every archive is listed in the release's `SHA256SUMS`; both ways above check it.
+- **Binaries**: every archive is listed in the release's `SHA256SUMS`; the install scripts
+  and the steps by hand check it, and the Homebrew formula and the Scoop manifest carry the same
+  checksums.
 - **JVM artifacts**: the Gradle plugin and the Maven extension are signed with the Febasi
   Releases key `EA88 6FC9 A2E9 4030 F43B 22E0 B7F2 5797 003F 852C`, in [KEYS](../KEYS).
   How to check a signature: [RELEASING.md](../RELEASING.md#verifying-artifacts).
@@ -188,5 +249,8 @@ first use ([native image](native-image.md)):
 ```console
 $ ./gradlew :ingot-cli:nativeSmokeTest   # ingot-cli/build/native/nativeCompile/ingot
 ```
+
+On Windows the native build also needs Visual Studio or its Build Tools with the C++ workload,
+and `nativeSmokeTest` runs `scripts/native-smoke.ps1` with PowerShell 7.
 
 The full development setup, tests and conventions are in [CONTRIBUTING.md](../CONTRIBUTING.md).

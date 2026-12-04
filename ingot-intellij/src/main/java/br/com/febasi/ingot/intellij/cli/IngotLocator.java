@@ -15,7 +15,8 @@ import java.util.function.Function;
  * (used alone when set, so a wrong path is reported instead of silently replaced), every
  * directory of {@code PATH}, then the places the documented installers write to:
  * {@code $INGOT_INSTALL_DIR} and {@code ~/.local/bin} (scripts/install.sh) and the Homebrew
- * prefixes. A desktop launch on macOS does not see the shell's {@code PATH}, hence the
+ * prefixes, or on Windows {@code %LOCALAPPDATA%\Programs\ingot} (scripts/install.ps1) and the
+ * Scoop shims. A desktop launch on macOS does not see the shell's {@code PATH}, hence the
  * fallbacks. Only regular executable files named {@code ingot} are accepted, and on Windows
  * only {@code .exe} files: a {@code .bat} or {@code .cmd} runs through {@code cmd.exe}, which
  * would parse the arguments (paths among them) as a command line.
@@ -26,7 +27,8 @@ public final class IngotLocator {
     private final boolean windows;
 
     /**
-     * @param env reads an environment variable ({@code PATH}, {@code INGOT_INSTALL_DIR})
+     * @param env reads an environment variable ({@code PATH}, {@code INGOT_INSTALL_DIR}, and on
+     *     Windows {@code LOCALAPPDATA} and {@code SCOOP})
      * @param userHome the user's home directory
      * @param windows whether executables carry a Windows extension
      */
@@ -81,7 +83,18 @@ public final class IngotLocator {
             add(dirs, installDir);
         }
         dirs.add(userHome.resolve(".local").resolve("bin"));
-        if (!windows) {
+        if (windows) {
+            String localAppData = env.apply("LOCALAPPDATA");
+            if (localAppData != null && !localAppData.isBlank()) {
+                add(dirs, localAppData + File.separator + "Programs" + File.separator + "ingot");
+            }
+            String scoop = env.apply("SCOOP");
+            if (scoop != null && !scoop.isBlank()) {
+                add(dirs, scoop + File.separator + "shims");
+            } else {
+                dirs.add(userHome.resolve("scoop").resolve("shims"));
+            }
+        } else {
             dirs.add(Path.of("/opt/homebrew/bin"));
             dirs.add(Path.of("/usr/local/bin"));
             dirs.add(Path.of("/home/linuxbrew/.linuxbrew/bin"));

@@ -105,9 +105,9 @@ building.
 **Do I need the `ingot` CLI?** Not for Gradle or Maven builds. Install it for standalone
 builds (`ingot build`, `test`, `run`, `package`) and for the tools outside a build: `init`,
 `outdated` and `update`, `why`, `sbom` and `licenses`, `release` and `api-diff`, `vendor`,
-`store`, `lsp`, `ide sync`. It is a native binary for macOS and Linux; download it from the
-latest release, or run `scripts/install.sh`, which checks it against `SHA256SUMS`
-([install guide](docs/install.md)).
+`store`, `lsp`, `ide sync`. It is a native binary for macOS and Linux, and for Windows x64 from
+v1.0.0; download it from the latest release, or run `scripts/install.sh` (`scripts/install.ps1`
+on Windows), which checks it against `SHA256SUMS` ([install guide](docs/install.md)).
 
 ## Features
 

@@ -263,6 +263,17 @@ class StandaloneBuildTest {
     }
 
     @Test
+    void runPassesArgumentsUnchangedWhateverTheyHold() throws Exception {
+        // ING-66: on Windows a command line is one string; quotes, a trailing backslash or an
+        // option-like argument must reach the program exactly as given.
+        application();
+        List<String> args = List.of("x y", "say \"hi\"", "", "-cp", "@file", "C:\\dir\\", "line\nbreak", "tab\there", "#hash");
+        assertEquals(0, standalone(app).run(StandaloneBuild.Options.DEFAULT, null, args), errors());
+        assertEquals("hello BRL 2 " + String.join(",", args), output().strip());
+        assertFalse(Files.exists(app.resolve("build/.ingot/run.args")), "the argument file is deleted once the program ends");
+    }
+
+    @Test
     void runWithoutAMainClassSaysHowToDeclareIt() throws Exception {
         manifest(app, "name = \"app\"", "", "");
         write(app, "src/main/java/app/Lib.java", Samples.type("app.Lib", ""));
@@ -271,6 +282,15 @@ class StandaloneBuildTest {
     }
 
     // package --------------------------------------------------------------------------------------
+
+    @Test
+    void packagePrintsItsPathsWithSlashesOnEverySystem() throws Exception {
+        // ING-66: Windows relativizes to build\dist\app.jar; the CLI prints build/dist/app.jar everywhere.
+        application();
+        standalone(app).pack(StandaloneBuild.Options.DEFAULT, null, false);
+        assertTrue(output().contains("wrote build/dist/app.jar and 2 libraries in build/dist/lib"), output());
+        assertEquals("build/dist/app.jar", StandaloneBuild.shown("build\\dist\\app.jar"));
+    }
 
     @Test
     void packageWritesARunnableThinJarWithLibAndARunnableFatJar() throws Exception {
