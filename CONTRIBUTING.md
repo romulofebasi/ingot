@@ -66,6 +66,12 @@ logos follow [TRADEMARKS.md](TRADEMARKS.md).
   `./gradlew :ingot-cli:nativeSmokeTest` (GraalVM, see [docs/native-image.md](docs/native-image.md)).
   It is not part of `check`; the Native workflow runs it on every push to `main` and on pull
   requests that touch the native build.
+- The Windows workflow runs the tests of `ingot-core`, `ingot-build`, the Gradle plugin and the
+  Maven extension on `windows-latest`, on pull requests that touch them, nightly and by hand
+  ([ADR-0028](docs/adr/0028-windows-support.md)). Tests run on every system: skip one on Windows
+  only with an assumption that says why the feature does not apply there (no POSIX modes, no
+  `sh`), never to hide a failure. A tree name a test commits without a file goes through
+  `git update-index --cacheinfo`, so Windows does not need to create it.
 
 A change to `ingot init` (`ingot-cli/.../cli/adopt`), the Gradle plugin or the Maven extension
 also runs the `Adopt e2e` workflow: `sh scripts/adopt-e2e.sh` sets up a Gradle and a Maven

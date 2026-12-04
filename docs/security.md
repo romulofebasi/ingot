@@ -98,7 +98,7 @@ Run directly, Apple's git finds its helpers, templates and the system configurat
 | :-- | :-- |
 | Unset or empty | The rule above |
 | `path` | Always `git` from `PATH`, the behavior before 0.8.0 |
-| An absolute path | That git. Its real path must be a regular executable file, and it and its directory must belong to root or to you and not be writable by group or others (on POSIX systems). On Windows it must be a `.exe`: git's arguments carry URLs from manifests, and a `.cmd` or `.bat` would pass them through `cmd.exe` |
+| An absolute path | That git. Its real path must be a regular executable file, and it and its directory must belong to root or to you and not be writable by group or others (on POSIX systems). On Windows it must be a `.exe`: git's arguments carry URLs from manifests, and a `.cmd` or `.bat` would pass them through `cmd.exe`. Its owner and ACL are checked instead of modes ([Windows](#windows)) |
 
 Anything else, a relative path included, fails the command with a message instead of falling
 back, since you asked for a specific git. Only the file and its own directory are checked, not
@@ -348,6 +348,7 @@ every machine alike. Writing a tree follows three more rules:
   Regular files are written first and links last.
 - **Links are checked where they landed.** Before the tree is used, each link's real directory
   must be at least as deep as its target climbs.
+- **Names Windows cannot hold are refused.** See [below](#names-windows-cannot-hold).
 
 The command fails and names the package, the commit, the link and its target:
 
@@ -382,6 +383,54 @@ package's maintainer to replace the link with a copy of the file, or pin an earl
 without it. Verification records written by earlier releases are not trusted: each cached tree
 is hashed and checked once more on its first use, then recorded again
 ([verify once](lockfile.md#verify-once)).
+
+### Names Windows cannot hold
+
+Windows cannot create some names, and silently changes others: `CON`, `PRN`, `AUX`, `NUL`,
+`CONIN$`, `CONOUT$`, `COM0` to `COM9` and `LPT0` to `LPT9` (also `COM¹`, `COM²`, `COM³` and
+the same for `LPT`) name devices in every directory, with any extension and in any case
+(`aux.properties`, `Nul.txt`); a trailing dot or space is dropped (`notes.` is `notes`); `:`
+names an alternate data stream; and NTFS refuses `<`, `>`, `"`, `|`, `?`, `*` and the control
+characters. Since ING-65 ([ADR-0028](adr/0028-windows-support.md)) a tree with such a name is
+refused on every system, before anything is written, with the same message, so a package never
+resolves on Linux or macOS and fails on Windows, and a lock means the same thing everywhere:
+
+```text
+error: example.com/acme/lib at commit 1a2b3c4d5e6f has the path src/main/resources/aux.properties, whose name aux.properties is the reserved device name aux, which Windows cannot hold; a tree with it is refused on every system (docs/security.md#names-windows-cannot-hold)
+```
+
+This is a breaking change before 1.0: a package that resolved before and carries such a name now
+fails, also when `ingot.lock` already pins it. There is no override; ask the maintainer to rename
+the file, or pin a commit without it. Names that only resemble a device name (`console`,
+`aux-docs`, `COM10`) are kept.
+
+## Windows
+
+The core runs on Windows inside the Gradle plugin and the Maven extension
+([ADR-0028](adr/0028-windows-support.md)). Where Windows has no POSIX modes, Ingot uses its ACLs:
+
+- **Private directories.** The directory `git verify-tag` runs in ([trust policy](trust.md)) is
+  created with an ACL that has a single entry, the current user with full control, inherited by
+  what is created inside; the entries Windows would inherit from `%TEMP%` are dropped. The ACL is
+  read back, and the check fails if it holds anything else. On POSIX systems the directory is
+  mode `0700`.
+- **Owner checks.** Where POSIX systems check that a file belongs to you and is not writable by
+  group or others (`INGOT_GIT`, the [workspace root](#workspace-discovery)), Windows checks that it
+  belongs to you, to Administrators or to LocalSystem (or, for `INGOT_GIT`, to TrustedInstaller),
+  and that no entry of its ACL lets anyone else write it, delete it or change its ACL or owner.
+  A workspace root in `C:\`, where every authenticated user may create files, is therefore not
+  used.
+- **Long paths.** Git runs with `core.longpaths=true`, passed by Ingot on the command line, so
+  trees under `%USERPROFILE%\.ingot` deeper than 260 characters can be fetched. Java needs no
+  setting for long paths; other tools that read those trees may need `LongPathsEnabled` set in
+  `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`.
+- **Files in use.** An antivirus scanner or an open jar can make a delete or a rename under
+  `INGOT_HOME` fail for a moment. Ingot retries for about 1.5 seconds and then fails with a message
+  that names the file and the likely holder; it never leaves a partly written entry under its final
+  name ([store.md](store.md#windows)).
+- **Line endings.** Trees are read from git objects, never from a checkout, so `core.autocrlf`,
+  `core.eol` and `.gitattributes` never change what is hashed or written; a test locks a package
+  with all three asking for CRLF and gets the committed bytes.
 
 ## Workspace discovery
 
