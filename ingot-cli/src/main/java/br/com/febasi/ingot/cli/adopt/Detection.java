@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.cli.adopt;
 
+import br.com.febasi.ingot.IngotException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -308,11 +309,22 @@ final class Detection {
         return name.isEmpty() ? "app" : name;
     }
 
+    /**
+     * The text of {@code file}, or an empty string when it does not exist. A file that exists
+     * but cannot be read as UTF-8 fails the command: it is never taken for an empty one, which
+     * an edit would then replace.
+     */
     static String read(Path file) {
+        if (!Files.exists(file)) {
+            return "";
+        }
         try {
             return Files.readString(file, StandardCharsets.UTF_8);
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new IngotException(file + " is not UTF-8 text, so ingot init neither reads nor edits it. Convert it to UTF-8,"
+                    + " or make the setup by hand (docs/first-use.md)", e);
         } catch (IOException e) {
-            return "";
+            throw new IngotException("cannot read " + file + ": " + e.getMessage(), e);
         }
     }
 }

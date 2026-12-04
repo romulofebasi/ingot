@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.cli;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,6 +25,8 @@ import org.junit.jupiter.api.io.TempDir;
  * Every case runs the command as a user would: a dry run first, then {@code --yes}, then again to
  * show that nothing changes.
  */
+@org.junit.jupiter.api.condition.DisabledOnOs(value = org.junit.jupiter.api.condition.OS.WINDOWS,
+        disabledReason = "symbolic links, POSIX permissions and a fake git script")
 class InitTest {
     @TempDir
     Path tmp;
@@ -33,13 +36,17 @@ class InitTest {
     private final String version = Main.version();
 
     private Run run(Path dir, String... args) {
+        return run(dir, new br.com.febasi.ingot.source.git.GitRunner(), args);
+    }
+
+    private Run run(Path dir, br.com.febasi.ingot.source.git.GitRunner git, String... args) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         String[] argv = new String[args.length + 1];
         argv[0] = "init";
         System.arraycopy(args, 0, argv, 1, args.length);
         int code = new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
-                Map.of("INGOT_HOME", tmp.resolve("home").toString()), dir).run(argv);
+                Map.of("INGOT_HOME", tmp.resolve("home").toString()), dir, git).run(argv);
         return new Run(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
     }
 
@@ -514,5 +521,152 @@ class InitTest {
         Run applied = run(dir, "--yes");
         assertTrue(applied.out().contains("\nwrote ingot.toml\nwrote .gitignore\n"), applied.out());
         assertTrue(read(dir.resolve(".gitignore")).contains("/.classpath\n"));
+    }
+    // Review fixes: files that cannot be edited safely
+
+    @Test
+    void aSettingsFileThatIsNotUtf8IsRefusedAndLeftAsItIs() throws Exception {
+        Path dir = tmp.resolve("latin1");
+        Files.createDirectories(dir);
+        byte[] latin1 = "// Configuração\nrootProject.name = \"cafe\"\n".getBytes(StandardCharsets.ISO_8859_1);
+        Files.write(dir.resolve("settings.gradle.kts"), latin1);
+        Run r = run(dir, "--yes");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains("settings.gradle.kts is not UTF-8 text, so ingot init neither reads nor edits it"), r.err());
+        assertArrayEquals(latin1, Files.readAllBytes(dir.resolve("settings.gradle.kts")), "the file is byte-identical");
+        assertFalse(Files.exists(dir.resolve("ingot.toml")));
+    }
+
+    @Test
+    void aByteOrderMarkIsKeptAndDoesNotHideTheFirstBlock() throws Exception {
+        String settings = "﻿pluginManagement {\n    repositories {\n        gradlePluginPortal()\n    }\n}\n\nrootProject.name = \"bom\"\n";
+        Path dir = project("bom", Map.of("settings.gradle.kts", settings));
+        applyTwice(dir);
+        assertEquals("﻿pluginManagement {\n    repositories {\n        gradlePluginPortal()\n        mavenCentral()\n    }\n}\n\n"
+                + "plugins {\n    id(\"br.com.febasi.ingot\") version \"" + version + "\"\n}\n\nrootProject.name = \"bom\"\n",
+                read(dir.resolve("settings.gradle.kts")));
+    }
+
+    @Test
+    void aSymbolicLinkOnTheWayToAFileIsNeverWrittenThrough() throws Exception {
+        Path elsewhere = Files.createDirectories(tmp.resolve("elsewhere"));
+        Path dir = project("linked", Map.of("pom.xml", POM));
+        Files.createSymbolicLink(dir.resolve(".mvn"), elsewhere);
+        Run r = run(dir, "--yes");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains(dir.resolve(".mvn") + " is a symbolic link; Ingot does not write through links, so nothing"
+                + " was written"), r.err());
+        try (var files = Files.list(elsewhere)) {
+            assertEquals(0, files.count(), "nothing was written through the link");
+        }
+        assertFalse(Files.exists(dir.resolve("ingot.toml")));
+    }
+
+    @Test
+    void aSymbolicLinkMemberProposesNoWorkspace() throws Exception {
+        Path outside = project("outside-lib", Map.of("pom.xml", "<project><artifactId>lib</artifactId></project>\n"));
+        Path dir = project("linked-mono", Map.of("pom.xml", POM.replace("<properties>", "<packaging>pom</packaging>\n  <modules>\n"
+                + "    <module>lib</module>\n  </modules>\n  <properties>")));
+        Files.createSymbolicLink(dir.resolve("lib"), outside);
+        GitFixture.create(dir).git("remote", "add", "origin", "https://github.com/acme/mono.git");
+        Run r = run(dir, "--yes");
+        assertTrue(r.out().contains("not proposed: the workspace, because the member directory lib is, or is under, a symbolic link"),
+                r.out());
+        assertFalse(Files.exists(outside.resolve("ingot.toml")), "nothing is written into the linked directory");
+        assertFalse(read(dir.resolve("ingot.toml")).contains("[workspace]"));
+    }
+
+    @Test
+    void aGitThatCannotTellIfAFileIsDirtyRefusesTheEdit() throws Exception {
+        Path git = tmp.resolve("broken-git/git");
+        Files.createDirectories(git.getParent());
+        Files.writeString(git, """
+                #!/bin/sh
+                case "$1" in
+                  --version) echo 'git version 2.47.0' ;;
+                  status) echo 'fatal: unable to read index file' >&2; exit 128 ;;
+                  *) exit 1 ;;
+                esac
+                """);
+        Files.setPosixFilePermissions(git, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        String settings = "rootProject.name = \"guarded\"\n";
+        Path dir = project("guarded", Map.of("settings.gradle.kts", settings));
+        Run r = run(dir, new br.com.febasi.ingot.source.git.GitRunner(git.toString()), "--yes");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains("cannot tell whether settings.gradle.kts has uncommitted changes, so nothing was written: git"
+                + " status failed: fatal: unable to read index file. Pass --force"), r.err());
+        assertEquals(settings, read(dir.resolve("settings.gradle.kts")));
+        assertFalse(Files.exists(dir.resolve("ingot.toml")));
+        assertEquals(0, run(dir, new br.com.febasi.ingot.source.git.GitRunner(git.toString()), "--yes", "--force").code());
+    }
+
+    @Test
+    void aFailedWriteSaysWhichFilesWereWritten() throws Exception {
+        Path dir = project("blocked", Map.of("pom.xml", POM, ".mvn", "not a directory\n"));
+        Run r = run(dir, "--yes");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.err().contains(". Already written: ingot.toml; not written: .mvn/extensions.xml, .gitignore\n"), r.err());
+        assertTrue(Files.exists(dir.resolve("ingot.toml")));
+        assertFalse(Files.exists(dir.resolve(".gitignore")));
+    }
+
+    @Test
+    void newFilesGetTheDefaultPermissionsNotPrivateOnes() throws Exception {
+        Path dir = project("modes", Map.of("src/main/java/App.java", "class App {}\n"));
+        Path reference = Files.createFile(dir.resolve("reference"));
+        run(dir, "--yes");
+        assertEquals(Files.getPosixFilePermissions(reference), Files.getPosixFilePermissions(dir.resolve("ingot.toml")));
+    }
+
+    @Test
+    void aStringTemplateWithBracesAndQuotesIsRead() throws Exception {
+        String settings = """
+                plugins {
+                    id("com.acme.conventions") version "2.1.0"
+                }
+
+                println("built by ${"}{"} ${listOf("a").joinToString { "${it}" }}")
+                rootProject.name = "templated"
+                """;
+        Path dir = project("templated", Map.of("settings.gradle.kts", settings));
+        Run r = run(dir, "--yes");
+        assertEquals(0, r.code(), r.out());
+        assertTrue(read(dir.resolve("settings.gradle.kts")).contains(
+                "    id(\"com.acme.conventions\") version \"2.1.0\"\n    id(\"br.com.febasi.ingot\") version \"" + version + "\"\n}"));
+    }
+
+    @Test
+    void noLineIsInsertedInsideAComment() throws Exception {
+        String settings = """
+                plugins {
+                    id("com.acme.conventions") version "2.1.0" /* the house
+                    conventions */ }
+                rootProject.name = "commented"
+                """;
+        Path dir = project("commented", Map.of("settings.gradle.kts", settings));
+        Run r = run(dir, "--yes", "--no-plugin-repository");
+        assertEquals(1, r.code(), r.out());
+        assertTrue(r.out().contains("not edited: settings.gradle.kts, because an edit would fall inside a comment"), r.out());
+        assertEquals(settings, read(dir.resolve("settings.gradle.kts")));
+    }
+
+    @Test
+    void aVersionInPluginManagementDoesNotApplyThePlugin() throws Exception {
+        String settings = """
+                pluginManagement {
+                    repositories {
+                        mavenCentral()
+                    }
+                    plugins {
+                        id("br.com.febasi.ingot") version "0.9.0"
+                    }
+                }
+
+                rootProject.name = "defaults"
+                """;
+        Path dir = project("defaults", Map.of("settings.gradle.kts", settings));
+        applyTwice(dir);
+        assertTrue(read(dir.resolve("settings.gradle.kts")).contains("}\n\nplugins {\n    id(\"br.com.febasi.ingot\") version \""
+                + version + "\"\n}\n\nrootProject.name"), read(dir.resolve("settings.gradle.kts")));
     }
 }

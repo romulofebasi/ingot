@@ -12,6 +12,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFileAttributeView;
@@ -265,6 +266,10 @@ public final class Init {
             if (unsafe != null) {
                 return "the member " + m.dir() + " is not a valid subdirectory: " + unsafe;
             }
+            if (link(dir, m.dir()) != null) {
+                return "the member directory " + m.dir() + " is, or is under, a symbolic link (" + link(dir, m.dir())
+                        + "), and a workspace member cannot be one";
+            }
             if (!Files.isDirectory(dir.resolve(m.dir()))) {
                 return "the member directory " + m.dir() + " does not exist";
             }
@@ -378,11 +383,14 @@ public final class Init {
         List<String> dirty = new ArrayList<>();
         for (Change c : changes) {
             Path target = dir.resolve(c.file());
-            if (Files.isSymbolicLink(target)) {
-                throw new IngotException(target + " is a symbolic link; Ingot does not write through links. Make the change by hand");
+            String link = link(dir, c.file());
+            if (link != null) {
+                throw new IngotException(dir.resolve(link) + " is a symbolic link; Ingot does not write through links, so nothing"
+                        + " was written. Make the change to " + c.file() + " by hand");
             }
-            if ((c.before() == null) == Files.exists(target)) {
-                throw new IngotException(target + " changed while ingot init ran; run it again");
+            boolean exists = Files.exists(target, LinkOption.NOFOLLOW_LINKS);
+            if ((c.before() == null) == exists || exists && !c.before().equals(Detection.read(target))) {
+                throw new IngotException(target + " changed while ingot init ran, so nothing was written; run it again");
             }
             if (c.before() != null && !force && dirty(dir, c.file())) {
                 dirty.add(c.file());
@@ -392,23 +400,54 @@ public final class Init {
             throw new IngotException("not applied: " + String.join(", ", dirty) + (dirty.size() == 1 ? " has" : " have")
                     + " uncommitted changes. Commit or stash them first, so the edit can be reviewed on its own, or pass --force");
         }
+        List<String> written = new ArrayList<>();
         for (Change c : changes) {
-            write(dir.resolve(c.file()), c.after());
+            try {
+                write(dir.resolve(c.file()), c.after());
+            } catch (IngotException e) {
+                List<String> rest = changes.subList(changes.indexOf(c), changes.size()).stream().map(Change::file).toList();
+                throw new IngotException(e.getMessage() + ". " + (written.isEmpty() ? "Nothing was written"
+                        : "Already written: " + String.join(", ", written)) + "; not written: " + String.join(", ", rest), e);
+            }
+            written.add(c.file());
             out.println((c.before() == null ? "wrote " : "updated ") + c.file());
         }
     }
 
-    /** Whether git tracks {@code file} and it has uncommitted changes; outside a repository it is not tracked. */
+    /** The first path from {@code dir} to {@code file} (relative, with {@code /}) that is a symbolic link, or {@code null}. */
+    private static String link(Path dir, String file) {
+        Path p = dir;
+        StringBuilder relative = new StringBuilder();
+        for (String segment : file.split("/")) {
+            p = p.resolve(segment);
+            relative.append(relative.isEmpty() ? "" : "/").append(segment);
+            if (Files.isSymbolicLink(p)) {
+                return relative.toString();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether git tracks {@code file} and it has uncommitted changes. Outside a repository it is
+     * not tracked; any other failure of git refuses the edit, since it cannot be told safe.
+     */
     private boolean dirty(Path dir, String file) {
+        String refused = "cannot tell whether " + file + " has uncommitted changes, so nothing was written";
+        GitRunner.Result r;
         try {
-            GitRunner.Result r = git.run(dir, List.of("status", "--porcelain", "--", file));
-            if (r.exitCode() != 0) {
+            r = git.run(dir, List.of("status", "--porcelain", "--", file));
+        } catch (IngotException e) {
+            throw new IngotException(refused + ": " + e.getMessage() + ". Pass --force to edit it anyway", e);
+        }
+        if (r.exitCode() != 0) {
+            if (r.stderr().contains("not a git repository")) {
                 return false;
             }
-            return r.out().lines().anyMatch(l -> !l.isBlank() && !l.startsWith("??") && !l.startsWith("!!"));
-        } catch (IngotException e) {
-            return false;
+            throw new IngotException(refused + ": git status failed: " + r.stderr().lines().findFirst().orElse("exit " + r.exitCode())
+                    + ". Pass --force to edit it anyway");
         }
+        return r.out().lines().anyMatch(l -> !l.isBlank() && !l.startsWith("??") && !l.startsWith("!!"));
     }
 
     /** Writes {@code text} to a temporary file next to {@code target} and moves it into place atomically. */
@@ -416,7 +455,9 @@ public final class Init {
         try {
             Path parent = target.toAbsolutePath().getParent();
             Files.createDirectories(parent);
-            Path tmp = Files.createTempFile(parent, "." + target.getFileName() + ".", ".ingot-init");
+            // Created with the default permissions, which follow the umask, unlike a temporary file's 0600.
+            Path tmp = Files.createFile(parent.resolve("." + target.getFileName() + "."
+                    + Long.toHexString(java.util.concurrent.ThreadLocalRandom.current().nextLong()) + ".ingot-init"));
             try {
                 Files.writeString(tmp, text, StandardCharsets.UTF_8);
                 PosixFileAttributeView from = Files.exists(target) ? Files.getFileAttributeView(target, PosixFileAttributeView.class) : null;

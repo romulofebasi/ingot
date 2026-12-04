@@ -37,6 +37,10 @@ final class MavenExtensions {
 
     /** {@code text} with the extension, unchanged when it is there already, or a refusal. */
     static GradleSettings.Edit edit(String text, String version) {
+        if (text.startsWith("\uFEFF")) {
+            GradleSettings.Edit e = edit(text.substring(1), version);
+            return e.text() == null ? e : new GradleSettings.Edit("\uFEFF" + e.text(), e.changes(), e.refusal(), e.snippet());
+        }
         String masked = mask(text);
         if (PRESENT.matcher(masked).find()) {
             return new GradleSettings.Edit(null, List.of(), null, null);
@@ -53,7 +57,7 @@ final class MavenExtensions {
             return new GradleSettings.Edit(null, List.of(), "it has no closing </extensions> tag, or more than one", snippet);
         }
         int lineStart = text.lastIndexOf('\n', at - 1) + 1;
-        if (!masked.substring(lineStart, at).isBlank() || !masked.substring(at).replaceFirst("^</extensions\\s*>", "").isBlank()) {
+        if (!text.substring(lineStart, at).isBlank() || !masked.substring(at).replaceFirst("^</extensions\\s*>", "").isBlank()) {
             return new GradleSettings.Edit(null, List.of(), "its closing </extensions> tag does not stand on a line of its own"
                     + " at the end of the file", snippet);
         }

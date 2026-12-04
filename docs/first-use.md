@@ -110,9 +110,11 @@ $ ingot init --yes
   `ingot.toml`, and the repository path comes from the `origin` remote. `--single` sets up
   the root alone.
 - **What it does not do.** It never edits dependencies, and it never edits a file whose
-  shape it does not know (a computed `plugins` block, a block on one line): it prints the
+  shape it does not know (a computed `plugins` block, a block on one line, an edit that would
+  land in a comment): it prints the
   snippet to add and where instead, applies the other files, and exits with 1 so a script
-  or CI job notices. With `--yes` it refuses a tracked file with uncommitted
+  or CI job notices. It reads build files as UTF-8 only, and refuses one that is not, and it
+  never writes through a symbolic link. With `--yes` it refuses a tracked file with uncommitted
   changes unless `--force`. JitPack coordinates and Gradle `sourceControl` blocks get a hint
   with the matching `ingot.toml` line, not an edit.
 - **Again.** Run twice, it reports "nothing to change". `--mode gradle|maven|standalone`

@@ -84,15 +84,24 @@ final class GradleSettings {
      * {@code pluginRepository}. Nothing changes when the plugin is already applied.
      */
     static Edit edit(String text, boolean groovy, String version, boolean pluginRepository) {
+        // A byte order mark is kept as it is, and never read as part of the first word.
+        if (text.startsWith("\uFEFF")) {
+            Edit e = edit(text.substring(1), groovy, version, pluginRepository);
+            return e.text() == null ? e : new Edit("\uFEFF" + e.text(), e.changes(), e.refusal(), e.snippet());
+        }
         Script s = new Script(text);
         String nl = s.newline();
-        if (s.noComments.contains("\"" + PLUGIN + "\"") || s.noComments.contains("'" + PLUGIN + "'")) {
-            return new Edit(null, List.of(), null, null);
-        }
         if (!s.readable()) {
             return refuse("it has an unterminated string or comment, or unbalanced braces", groovy, version, pluginRepository);
         }
         List<Script.Block> top = s.blocks();
+        // Applied only by the top-level plugins block; pluginManagement { plugins {} } just sets a default version.
+        for (Script.Block p : Script.named(top, "plugins")) {
+            String body = s.noComments.substring(p.open() + 1, p.close());
+            if (body.contains("\"" + PLUGIN + "\"") || body.contains("'" + PLUGIN + "'")) {
+                return new Edit(null, List.of(), null, null);
+            }
+        }
         List<Insert> inserts = new ArrayList<>();
         List<String> changes = new ArrayList<>();
 
@@ -174,6 +183,9 @@ final class GradleSettings {
                 String before = text.endsWith("\n") || after < text.length() ? "" : nl;
                 inserts.add(new Insert(after, before + nl + pluginsText));
             }
+        }
+        if (inserts.stream().anyMatch(i -> s.insideComment(i.at()))) {
+            return refuse("an edit would fall inside a comment", groovy, version, pluginRepository);
         }
         inserts.sort(Comparator.comparingInt(Insert::at).reversed());
         StringBuilder sb = new StringBuilder(text);

@@ -20,12 +20,15 @@ final class Script {
     final String code;
     /** {@link #text} with comments replaced by spaces; strings are kept. */
     final String noComments;
+    /** Whether each offset of {@link #text} is part of a comment, newlines of block comments included. */
+    private final boolean[] comment;
     private final boolean readable;
 
     Script(String text) {
         this.text = text;
         char[] code = text.toCharArray();
         char[] plain = text.toCharArray();
+        this.comment = new boolean[text.length()];
         boolean ok = true;
         int n = text.length();
         int i = 0;
@@ -36,6 +39,7 @@ final class Script {
                 end = end < 0 ? n : end;
                 blank(code, i, end);
                 blank(plain, i, end);
+                java.util.Arrays.fill(comment, i, end, true);
                 i = end;
             } else if (c == '/' && i + 1 < n && text.charAt(i + 1) == '*') {
                 int end = text.indexOf("*/", i + 2);
@@ -47,6 +51,7 @@ final class Script {
                 }
                 blank(code, i, end);
                 blank(plain, i, end);
+                java.util.Arrays.fill(comment, i, end, true);
                 i = end;
             } else if ((c == '"' || c == '\'') && text.startsWith(String.valueOf(c).repeat(3), i)) {
                 String quote = String.valueOf(c).repeat(3);
@@ -58,13 +63,10 @@ final class Script {
                 blank(code, i + 3, end);
                 i = end + 3;
             } else if (c == '"' || c == '\'') {
-                int j = i + 1;
-                while (j < n && text.charAt(j) != c && text.charAt(j) != '\n') {
-                    j += text.charAt(j) == '\\' ? 2 : 1;
-                }
-                if (j >= n || text.charAt(j) != c) {
+                int j = stringEnd(text, i);
+                if (j < 0) {
                     ok = false;
-                    j = Math.min(j, n - 1);
+                    j = n - 1;
                 }
                 blank(code, i + 1, j);
                 i = j + 1;
@@ -75,6 +77,62 @@ final class Script {
         this.code = new String(code);
         this.noComments = new String(plain);
         this.readable = ok && balanced(this.code);
+    }
+
+    /**
+     * The offset of the quote that closes the one-line string opened at {@code open}, or -1.
+     * String templates ({@code "${...}"}, Kotlin and Groovy) are followed, strings inside them
+     * included, so a quote or brace in a template never ends the string.
+     */
+    private static int stringEnd(String t, int open) {
+        char q = t.charAt(open);
+        int n = t.length();
+        int j = open + 1;
+        while (j < n) {
+            char d = t.charAt(j);
+            if (d == '\\') {
+                j += 2;
+            } else if (d == q) {
+                return j;
+            } else if (d == '\n') {
+                return -1;
+            } else if (d == '$' && j + 1 < n && t.charAt(j + 1) == '{') {
+                int end = templateEnd(t, j + 1);
+                if (end < 0) {
+                    return -1;
+                }
+                j = end + 1;
+            } else {
+                j++;
+            }
+        }
+        return -1;
+    }
+
+    /** The offset of the brace that closes the template brace at {@code open}, or -1. */
+    private static int templateEnd(String t, int open) {
+        int depth = 0;
+        for (int k = open; k < t.length(); k++) {
+            char ch = t.charAt(k);
+            if (ch == '"' || ch == '\'') {
+                String triple = String.valueOf(ch).repeat(3);
+                int end = t.startsWith(triple, k) ? t.indexOf(triple, k + 3) : stringEnd(t, k);
+                if (end < 0) {
+                    return -1;
+                }
+                k = t.startsWith(triple, k) ? end + 2 : end;
+            } else if (ch == '{') {
+                depth++;
+            } else if (ch == '}' && --depth == 0) {
+                return k;
+            }
+        }
+        return -1;
+    }
+
+    /** Whether text inserted at {@code offset} would land inside a comment. */
+    boolean insideComment(int offset) {
+        return offset > 0 && offset < comment.length && comment[offset - 1] && comment[offset];
     }
 
     private static void blank(char[] chars, int from, int to) {
