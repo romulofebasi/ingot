@@ -184,6 +184,11 @@ status=0
 out=$("$bin" -C "$tmp/standalone" run -- a b 2>/dev/null) || status=$?
 [ "$status" = 2 ] || fail "run exited with $status, expected the program's 2"
 [ "$out" = "standalone a,b" ] || fail "run printed \"$out\", expected \"standalone a,b\""
+# Arguments with spaces, quotes and backslashes reach the program unchanged (ING-66).
+status=0
+out=$("$bin" -C "$tmp/standalone" run -- 'two words' 'say "hi"' 'C:\dir\' 2>/dev/null) || status=$?
+[ "$status" = 3 ] || fail "run with three arguments exited with $status, expected 3"
+[ "$out" = 'standalone two words,say "hi",C:\dir\' ] || fail "run printed \"$out\", expected the arguments unchanged"
 expect "$("$bin" -C "$tmp/standalone" package)" "wrote build/dist/standalone.jar" "package"
 expect "$("$bin" -C "$tmp/standalone" test)" "no tests" "test"
 

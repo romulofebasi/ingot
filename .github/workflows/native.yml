@@ -1,14 +1,17 @@
 name: Native
 
 # Builds the GraalVM native image of the CLI (ING-17, docs/native-image.md) and runs
-# scripts/native-smoke.sh against it. Not a required check, so a pull request never waits on it.
+# scripts/native-smoke.sh against it (scripts/native-smoke.ps1 on Windows, ING-66). Not a
+# required check, so a pull request never waits on it.
 #
 # - On push to main, on manual dispatch and on a pull request that touches the native build
-#   (its metadata, its scripts, this workflow) it builds Linux x64 only, so a change that
-#   breaks the native image is visible before a release.
+#   (its metadata, its scripts, the JVM hand-off, this workflow) it builds Linux x64 and
+#   Windows x64, the two toolchains that differ most, so a change that breaks the native image
+#   is visible before a release.
 # - release.yml calls it with all-platforms: true and attaches the packaged archives.
 #
-# Each job uploads ingot-<version>-<os>-<arch>.tar.gz as an artifact named native-<os>-<arch>.
+# Each job uploads ingot-<version>-<os>-<arch>.tar.gz (.zip on Windows) as an artifact named
+# native-<os>-<arch>.
 
 on:
   push:
@@ -17,12 +20,16 @@ on:
     paths:
       - ingot-cli/build.gradle.kts
       - ingot-cli/src/main/resources/META-INF/native-image/**
+      - ingot-cli/src/main/java/br/com/febasi/ingot/cli/JvmDelegate.java
+      - ingot-build/src/main/java/br/com/febasi/ingot/build/Processes.java
       - scripts/native-smoke.sh
+      - scripts/native-smoke.ps1
+      - scripts/install.ps1
       - .github/workflows/native.yml
   workflow_dispatch:
     inputs:
       all-platforms:
-        description: Build every release platform instead of Linux x64 only
+        description: Build every release platform instead of Linux x64 and Windows x64 only
         type: boolean
         default: false
   workflow_call:
@@ -47,12 +54,21 @@ jobs:
       fail-fast: false
       matrix:
         # Linux builds on the oldest supported Ubuntu, so the binary links against an older glibc.
-        include: ${{ fromJSON(inputs.all-platforms && '[{"os":"linux","arch":"x64","runner":"ubuntu-22.04"},{"os":"linux","arch":"arm64","runner":"ubuntu-22.04-arm"},{"os":"macos","arch":"arm64","runner":"macos-15"},{"os":"macos","arch":"x64","runner":"macos-15-intel"}]' || '[{"os":"linux","arch":"x64","runner":"ubuntu-22.04"}]') }}
+        include: ${{ fromJSON(inputs.all-platforms && '[{"os":"linux","arch":"x64","runner":"ubuntu-22.04"},{"os":"linux","arch":"arm64","runner":"ubuntu-22.04-arm"},{"os":"macos","arch":"arm64","runner":"macos-15"},{"os":"macos","arch":"x64","runner":"macos-15-intel"},{"os":"windows","arch":"x64","runner":"windows-latest"}]' || '[{"os":"linux","arch":"x64","runner":"ubuntu-22.04"},{"os":"windows","arch":"x64","runner":"windows-latest"}]') }}
+    defaults:
+      run:
+        shell: bash
     steps:
+      # .gitattributes keeps LF endings; this keeps a runner's autocrlf from fighting it.
+      - name: Line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Sets GRAALVM_HOME, which the build prefers over a Gradle toolchain.
+      # Sets GRAALVM_HOME, which the build prefers over a Gradle toolchain. On Windows it also
+      # sets up the MSVC environment (vcvarsall x64) that native-image compiles and links with.
       - name: GraalVM
         uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
         with:
@@ -61,12 +77,21 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           cache: gradle
 
+      # The CLI's Windows code paths (ING-66) are not in the Windows test workflow's modules.
+      - name: Windows unit tests of the CLI hand-off
+        if: runner.os == 'Windows'
+        run: >-
+          ./gradlew --no-daemon
+          :ingot-cli:test --tests '*JvmDelegateTest' --tests '*OutputCharsetTest'
+          :ingot-build:test --tests '*ProcessesTest'
+
       # -march=compatibility keeps the binary runnable on older CPUs of the same architecture.
       - name: Build and smoke test the native image
         run: ./gradlew :ingot-cli:nativeSmokeTest -PingotNativeArgs=-march=compatibility --no-daemon
 
       - name: Package
         id: package
+        if: runner.os != 'Windows'
         env:
           OS: ${{ matrix.os }}
           ARCH: ${{ matrix.arch }}
@@ -82,10 +107,78 @@ jobs:
           echo "archive=dist/$name.tar.gz" >> "$GITHUB_OUTPUT"
           ls -l "dist/$name/ingot"
 
+      # The same layout as the tar.gz archives, as a zip: ingot-<version>-windows-x64/ingot.exe
+      # and lib/. .NET writes entry names with forward slashes, as the zip format requires.
+      - name: Package (Windows)
+        id: package-windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          Set-StrictMode -Version 3.0
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path gradle.properties -Pattern '^version=(.*)$').Matches[0].Groups[1].Value
+          $name = "ingot-$version-windows-$env:ARCH"
+          $dir = New-Item -ItemType Directory -Force -Path "dist/$name"
+          Copy-Item ingot-cli/build/native/nativeCompile/ingot.exe $dir
+          Copy-Item ingot-cli/build/native/nativeCompile/lib $dir -Recurse
+          Copy-Item README.md $dir
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($dir.FullName, (Join-Path $PWD "dist/$name.zip"),
+            [IO.Compression.CompressionLevel]::Optimal, $true)
+          "archive=dist/$name.zip" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Get-Item "$dir/ingot.exe" | Format-Table Length, Name
+          $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $PWD "dist/$name.zip"))
+          try { $zip.Entries | Where-Object { $_.FullName -notlike '*/lib/*' } | ForEach-Object FullName } finally { $zip.Dispose() }
+
+      # install.ps1 exactly as a user runs it (irm | iex, in Windows PowerShell 5.1), against the
+      # archive just built, served with a SHA256SUMS from a local mirror. Then the smoke test
+      # runs again on the installed binary, with only what install.ps1 put on disk.
+      - name: Install with install.ps1 and smoke test the installed binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.package-windows.outputs.version }}
+          ARCHIVE: ${{ steps.package-windows.outputs.archive }}
+        run: |
+          Set-StrictMode -Version 3.0
+          $ErrorActionPreference = 'Stop'
+          $mirror = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'mirror')
+          Copy-Item $env:ARCHIVE $mirror
+          Copy-Item scripts/install.ps1 $mirror
+          $zip = Split-Path -Leaf $env:ARCHIVE
+          $hash = (Get-FileHash -Algorithm SHA256 (Join-Path $mirror $zip)).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $mirror 'SHA256SUMS'), "$hash  $zip`n")
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', $mirror.FullName -PassThru -WindowStyle Hidden
+          try {
+            Start-Sleep -Seconds 2
+            $dir = Join-Path $env:RUNNER_TEMP 'ingot install'
+            $env:INGOT_VERSION = $env:VERSION
+            $env:INGOT_BASE_URL = 'http://127.0.0.1:8765'
+            $env:INGOT_INSTALL_DIR = $dir
+            powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm http://127.0.0.1:8765/install.ps1 | iex'
+            if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed with $LASTEXITCODE" }
+            Write-Output 'Installed files:'
+            Get-ChildItem -Recurse $dir | ForEach-Object { $_.FullName.Substring($dir.Length) }
+            $userPath = (Get-ItemProperty HKCU:\Environment).Path
+            if (-not ($userPath.Split(';') -contains $dir)) { throw "install.ps1 did not add $dir to the user PATH: $userPath" }
+            Write-Output 'Running install.ps1 again leaves PATH as it is:'
+            powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm http://127.0.0.1:8765/install.ps1 | iex'
+            if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed with $LASTEXITCODE the second time" }
+            $after = (Get-ItemProperty HKCU:\Environment).Path
+            if ($after -ne $userPath) { throw "the second install changed the user PATH: $after" }
+            pwsh -NoProfile -File scripts/native-smoke.ps1 (Join-Path $dir 'ingot.exe') $env:VERSION
+            if ($LASTEXITCODE -ne 0) { throw "the smoke test of the installed binary failed with $LASTEXITCODE" }
+          } finally {
+            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+          }
+
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ steps.package.outputs.archive }}
+          path: ${{ steps.package.outputs.archive || steps.package-windows.outputs.archive }}
           if-no-files-found: error
           retention-days: 7

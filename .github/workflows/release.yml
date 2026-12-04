@@ -6,9 +6,10 @@ name: Release
 # `git push --follow-tags`.
 #
 # Ingot also attaches the native CLI (ING-17): native.yml builds and smoke tests
-# ingot-<version>-<os>-<arch>.tar.gz on every platform first, and this job adds
-# SHA256SUMS and the rendered Homebrew formula (ingot.rb). No release is published
-# unless every platform built and passed its smoke test.
+# ingot-<version>-<os>-<arch>.tar.gz on every platform first (a .zip for Windows x64,
+# ING-66), and this job adds SHA256SUMS, the rendered Homebrew formula (ingot.rb) and the
+# rendered Scoop manifest (ingot.json). No release is published unless every platform,
+# Windows included, built and passed its smoke test.
 #
 # Then the publish job (ING-46, RELEASING.md "Maven Central and the Gradle Plugin Portal")
 # stages the JVM artifacts, checks and signs them, proves the build reproducible, and
@@ -64,14 +65,19 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Checksums and Homebrew formula
+      # Each renderer fails when an archive it needs is missing, so a release never ships
+      # without one of its platforms.
+      - name: Checksums, Homebrew formula and Scoop manifest
         env:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
-          (cd dist && sha256sum ingot-*.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          (cd dist && sha256sum ingot-*.tar.gz ingot-*.zip > SHA256SUMS && cat SHA256SUMS)
           sh scripts/render-homebrew-formula.sh "${TAG#v}" dist/SHA256SUMS \
             "https://github.com/$REPO/releases/download/$TAG" "$REPO" > dist/ingot.rb
+          sh scripts/render-scoop-manifest.sh "${TAG#v}" dist/SHA256SUMS \
+            "https://github.com/$REPO/releases/download/$TAG" "$REPO" > dist/ingot.json
+          jq -e . dist/ingot.json > /dev/null
 
       # An explicit range from the previous comparable tag: a final release lists
       # everything since the previous final (its pre-releases folded in), a
@@ -118,8 +124,10 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/ingot-*.tar.gz
+            dist/ingot-*.zip
             dist/SHA256SUMS
             dist/ingot.rb
+            dist/ingot.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
