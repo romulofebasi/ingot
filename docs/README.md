@@ -7,6 +7,7 @@ grouped by what you are doing.
 
 | Guide | For |
 | :-- | :-- |
+| [First use](first-use.md) | Adopting Ingot in an existing project: the Maven, Gradle and standalone lanes, file by file |
 | [Install](install.md) | The native binary, the Gradle plugin, the Maven extension, checking signatures, building from source |
 | [Commands](commands.md) | Every `ingot` command, the shared options and the environment variables |
 | [Manifest reference](manifest.md) | Every key of `ingot.toml`, packages in repository subdirectories and workspaces |

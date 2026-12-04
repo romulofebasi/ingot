@@ -86,83 +86,17 @@ Maven library becomes an Ingot package by adding an `ingot.toml` at its root: th
 
 **3. Lock.** `ingot lock` resolves and writes `ingot.lock`. Commit both files.
 
-**4. Build** with the tool you already use. Ingot adds git dependencies to it:
+**4. Build** in the lane of the build you already have. Ingot adds git dependencies to it, or
+builds without one:
 
-<details>
-<summary><b>Gradle</b>: a settings plugin, compiled jars with sources</summary>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-use/first-use-dark.svg">
+  <img src="docs/assets/first-use/first-use-light.svg" width="880" alt="First pour. Every lane starts with ingot init, ingot lock and committing both files. Already on Maven: bridge mode; add .mvn/extensions.xml and a dependency in pom.xml, run mvn verify, and each git package becomes a reactor module built from source. Already on Gradle: hybrid mode; add the plugin to settings.gradle.kts and implementation(ingot(...)) to build.gradle.kts, run ./gradlew build, and each git package is compiled once per machine into a jar with sources. Fresh, or no custom build logic: standalone mode; keep src/main/java, no build scripts, run ingot build for a reproducible jar in build/libs.">
+</picture>
 
-```kotlin
-// settings.gradle.kts: next to ingot.toml
-plugins { id("br.com.febasi.ingot") version "0.9.0" }
-```
-
-```kotlin
-// build.gradle.kts
-dependencies {
-    implementation(ingot("github.com/acme/money-java"))
-}
-```
-
-```console
-$ ./gradlew build                      # writes ingot.lock when the resolution changed
-$ ./gradlew build -Pingot.locked=true  # in CI: fail instead of changing ingot.lock
-```
-
-Each git package is compiled once per machine and consumed as a jar with a sources jar, so
-your IDE navigates and debugs into it. `ingot { source("<path>") }` builds one from source
-instead. Gradle daemon on JDK 25. [Gradle plugin](docs/gradle-plugin.md).
-
-</details>
-
-<details>
-<summary><b>Maven</b>: a core extension, packages as reactor modules</summary>
-
-```xml
-<!-- .mvn/extensions.xml: next to ingot.toml -->
-<extensions>
-  <extension>
-    <groupId>br.com.febasi.ingot</groupId>
-    <artifactId>ingot-maven-extension</artifactId>
-    <version>0.9.0</version>
-  </extension>
-</extensions>
-```
-
-```xml
-<!-- pom.xml -->
-<dependency>
-  <groupId>github.com.acme</groupId>
-  <artifactId>money-java</artifactId>
-  <version>1.4.2</version>
-</dependency>
-```
-
-```console
-$ mvn verify                      # writes ingot.lock when the resolution changed
-$ mvn verify -Dingot.locked=true  # in CI
-```
-
-Each git package becomes a reactor module whose sources are the read-only tree in the Ingot
-cache. Maven 3.9 or newer on JDK 25. [Maven extension](docs/maven-extension.md).
-
-</details>
-
-<details>
-<summary><b>No build tool</b>: <code>ingot build</code>, <code>test</code>, <code>run</code>, <code>package</code></summary>
-
-```console
-$ ingot build             # javac into build/libs, skipped when nothing changed
-$ ingot test              # JUnit Platform
-$ ingot run -- --port 8080
-$ ingot package --fat     # one runnable jar
-```
-
-An opt-in mode with no plugins and no build scripts, for projects that can drop Gradle or
-Maven. [Standalone mode](docs/standalone.md).
-
-</details>
-
-The three modes, bridge, hybrid and standalone, are defined in
+Copy the snippets for your lane from [first use](docs/first-use.md):
+[Maven](docs/first-use.md#bridge-maven), [Gradle](docs/first-use.md#hybrid-gradle) or
+[no build tool](docs/first-use.md#standalone-no-build-tool). The three modes are defined in
 [ADR-0009](docs/adr/0009-usage-modes.md); where scopes, shading, ProGuard and signing live in
 each is in [build customization](docs/build-customization.md).
 
