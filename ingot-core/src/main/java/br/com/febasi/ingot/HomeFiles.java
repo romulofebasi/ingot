@@ -5,6 +5,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.CopyOption;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Locale;
 
@@ -43,9 +44,33 @@ public final class HomeFiles {
         return retrying("rename", from, () -> Files.move(from, to, options), WINDOWS, Thread::sleep);
     }
 
-    /** {@link Files#deleteIfExists} that retries a transient lock on Windows. */
+    /**
+     * {@link Files#deleteIfExists} that retries a transient lock on Windows. There a file marked
+     * read-only (a jar copied from a cache that marks its files so) cannot be deleted either: the
+     * mark is cleared and the delete tried again.
+     */
     public static boolean deleteIfExists(Path file) throws IOException {
-        return retrying("delete", file, () -> Files.deleteIfExists(file), WINDOWS, Thread::sleep);
+        return retrying("delete", file, () -> deleteClearingReadOnly(file, WINDOWS), WINDOWS, Thread::sleep);
+    }
+
+    static boolean deleteClearingReadOnly(Path file, boolean windows) throws IOException {
+        try {
+            return Files.deleteIfExists(file);
+        } catch (AccessDeniedException e) {
+            if (!windows || !readOnly(file)) {
+                throw e;
+            }
+            Files.setAttribute(file, "dos:readonly", false, LinkOption.NOFOLLOW_LINKS);
+            return Files.deleteIfExists(file);
+        }
+    }
+
+    private static boolean readOnly(Path file) {
+        try {
+            return Boolean.TRUE.equals(Files.getAttribute(file, "dos:readonly", LinkOption.NOFOLLOW_LINKS));
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     /**

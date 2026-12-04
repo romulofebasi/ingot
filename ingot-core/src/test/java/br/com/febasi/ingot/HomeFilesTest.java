@@ -95,6 +95,15 @@ class HomeFilesTest {
     }
 
     @Test
+    void onWindowsAReadOnlyFileIsDeletedAfterItsMarkIsCleared() throws Exception {
+        assumeTrue(HomeFiles.WINDOWS, "only Windows refuses to delete a read-only file");
+        Path file = Files.writeString(tmp.resolve("decimal-1.0.jar"), "jar");
+        Files.setAttribute(file, "dos:readonly", true);
+        assertTrue(HomeFiles.deleteIfExists(file));
+        assertFalse(Files.exists(file));
+    }
+
+    @Test
     void onWindowsADeleteWaitsForAFileAnotherHandleHoldsOpen() throws Exception {
         assumeTrue(HomeFiles.WINDOWS, "only Windows refuses to delete a file that is open without FILE_SHARE_DELETE");
         Path file = Files.writeString(tmp.resolve("held.jar"), "jar");
