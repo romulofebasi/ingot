@@ -126,9 +126,11 @@ manifest in your graph run commands during `ingot lock` and during Gradle and Ma
    | An absolute local path | `/srv/git/lib.git` |
 
    Anything else is an error with the file and position: a value that begins with a dash, a host,
-   user or path that begins with a dash, a remote helper (`ext::...`, `fd::...`, any
-   `<transport>::...`), another scheme (`http://` included), whitespace or a control character.
-   The git source applies the same check before every git call, whoever built the reference.
+   user or path that begins with a dash, an `ssh://` user or host that is percent-encoded (`%`)
+   or bracketed (`[`, `]`), since git decodes those before ssh reads them, a remote helper
+   (`ext::...`, `fd::...`, any `<transport>::...`), another scheme (`http://` included),
+   whitespace or a control character. The git source applies the same check before every git
+   call, whoever built the reference.
 2. **Option parsing ends before every URL and ref.** Ingot puts `--end-of-options` before each
    URL, commit or tag name it passes to git, so git reads them as arguments even if one got past
    the first layer.
@@ -141,6 +143,17 @@ manifest in your graph run commands during `ingot lock` and during Gradle and Ma
 
 Plain `http` is refused in manifests because nothing protects the fetched code in transit; use
 `https`, or rewrite the URL in your git configuration if a host only serves `http`.
+
+**Credentials never go in a git URL** (ING-73). A git URL is copied into `ingot.lock`, the
+`ingot.model/1` output and error messages, so a token in `https://user:token@host/repo` would
+spread to committed files and logs. An `https://`, `git://` or `http://` URL with any user
+information (a user name, `user:password` or a token) is refused in a manifest, in
+`ingot.lock` and by the git source, and the error never repeats the value. An SSH user name
+stays valid (`ssh://git@host/repo`, `git@host:repo`); an SSH URL with a password is refused too.
+Authenticate with a [credential helper or SSH](#ci-and-private-repositories) instead. As a
+second line, every diagnostic that can contain a URL, git's own error output included, shows
+user information as `<redacted>`, so a credential that your git configuration adds by
+rewriting a URL is not printed either.
 
 ## Maven artifacts in standalone mode
 

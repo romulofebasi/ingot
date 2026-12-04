@@ -191,7 +191,7 @@ public final class GitSource implements PackageSource {
     @Override
     public List<TaggedVersion> hostVersions(PackageRef ref) {
         if (offline) {
-            throw new IngotException("cannot list the tags of " + ref.path() + " (" + ref.url() + ") without the network");
+            throw new IngotException("cannot list the tags of " + ref.path() + " (" + shown(ref) + ") without the network");
         }
         GitRunner.Result r = git.run(null, List.of("ls-remote", "--tags", "--end-of-options", url(ref)));
         if (r.exitCode() != 0) {
@@ -401,7 +401,7 @@ public final class GitSource implements PackageSource {
     private Path cachedMirror(PackageRef ref) {
         Path mirror = mirror(ref);
         if (!Files.isDirectory(mirror)) {
-            throw new IngotException(ref.path() + " (" + ref.url() + ") is not in the cache " + home
+            throw new IngotException(ref.path() + " (" + shown(ref) + ") is not in the cache " + home
                     + "; run the command again with the network available");
         }
         return mirror;
@@ -427,7 +427,7 @@ public final class GitSource implements PackageSource {
         if (!Files.isDirectory(mirror)) {
             throw failure(ref, action, r.stderr());
         }
-        warn("cannot reach " + ref.url() + " (" + firstLine(r.stderr()) + "); using the tags cached in " + mirror);
+        warn("cannot reach " + shown(ref) + " (" + GitUrl.redact(firstLine(r.stderr())) + "); using the tags cached in " + mirror);
         return mirrorTags(mirror);
     }
 
@@ -514,7 +514,7 @@ public final class GitSource implements PackageSource {
     public String revision(PackageRef ref, String commit) {
         Path mirror = mirrorWith(ref, commit);
         if (!has(mirror, commit)) {
-            throw new IngotException("commit " + commit + " of " + ref.path() + " was not found in " + ref.url()
+            throw new IngotException("commit " + commit + " of " + ref.path() + " was not found in " + shown(ref)
                     + " (it must be reachable from a branch or tag)");
         }
         if (!offline && !reachable(mirror, commit)) {
@@ -527,7 +527,7 @@ public final class GitSource implements PackageSource {
             }
             if (!reachable(mirror, commit)) {
                 throw new IngotException("commit " + commit + " of " + ref.path() + " is not reachable from any branch or tag of "
-                        + ref.url() + ". A rev must be part of the repository's own history; a commit only a fork or the host's"
+                        + shown(ref) + ". A rev must be part of the repository's own history; a commit only a fork or the host's"
                         + " shared object storage serves is refused.");
             }
         }
@@ -566,7 +566,7 @@ public final class GitSource implements PackageSource {
         }
         Path mirror = offline ? mirror(ref) : mirrorWith(ref, commit);
         if (!Files.isDirectory(mirror)) {
-            return TagSignature.of(TagSignature.Status.UNAVAILABLE, "", "there is no mirror of " + ref.url() + " in " + home);
+            return TagSignature.of(TagSignature.Status.UNAVAILABLE, "", "there is no mirror of " + shown(ref) + " in " + home);
         }
         if (trustRecords && recorded != null && !recorded.isEmpty() && allowed.stream().anyMatch(s -> s.id().equals(recorded))
                 && signatures.has(ref.url(), tag, commit, recorded, binding)) {
@@ -1458,15 +1458,20 @@ public final class GitSource implements PackageSource {
         return ref.url();
     }
 
+    /** The URL of {@code ref} as a diagnostic shows it, without any credential (ING-73). */
+    private static String shown(PackageRef ref) {
+        return GitUrl.redact(ref.url());
+    }
+
     private static IngotException failure(PackageRef ref, String action, String stderr) {
         String lower = stderr.toLowerCase(Locale.ROOT);
         String hint = "";
         if (lower.contains("authentication") || lower.contains("could not read username") || lower.contains("permission denied")
                 || lower.contains("repository not found") || lower.contains("terminal prompts disabled")) {
-            hint = "\nIngot uses your git credentials. Check that `git ls-remote " + ref.url() + "` works in a terminal."
+            hint = "\nIngot uses your git credentials. Check that `git ls-remote " + shown(ref) + "` works in a terminal."
                     + "\nFor GitHub over HTTPS run `gh auth setup-git`; for SSH, see docs/manifest.md (url.insteadOf).";
         }
-        return new IngotException("cannot " + action + " " + ref.path() + " (" + ref.url() + "): " + firstLine(stderr) + hint);
+        return new IngotException("cannot " + action + " " + ref.path() + " (" + shown(ref) + "): " + GitUrl.redact(firstLine(stderr)) + hint);
     }
 
     private static String firstLine(String s) {

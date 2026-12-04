@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import br.com.febasi.ingot.testing.CountingGit;
@@ -10,6 +11,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -248,5 +250,28 @@ class MainTest {
         Run again = run(dir, "init");
         assertEquals(1, again.code());
         assertTrue(again.err().endsWith("ingot.toml already exists\n"), again.err());
+    }
+
+    @Test
+    void aCredentialInAGitUrlIsRefusedWithoutPrintingIt() throws Exception {
+        String token = "ingot-synthetic-token-0000"; // synthetic, never a credential
+        Files.writeString(app.resolve("ingot.toml"), """
+                [package]
+                name = "billing"
+
+                [dependencies]
+                "example.com/acme/money" = { version = "1.4.0", git = "https://user:%s@example.com/acme/money.git" }
+                """.formatted(token));
+        CountingGit git = CountingGit.create(tmp.resolve("bin"));
+        Run lock = run(app, git, "lock");
+        assertEquals(1, lock.code(), lock.err());
+        assertTrue(lock.err().contains("credentials never go in a git URL"), lock.err());
+        for (String command : List.of("lock", "model", "tree")) {
+            Run r = run(app, git, command);
+            assertEquals(1, r.code(), command + ": " + r.err());
+            assertFalse(r.out().contains(token) || r.err().contains(token), command + " printed the token");
+        }
+        assertEquals(List.of(), git.calls());
+        assertFalse(Files.exists(app.resolve("ingot.lock")));
     }
 }
