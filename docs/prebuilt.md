@@ -56,7 +56,10 @@ All of these must hold, otherwise the package is compiled from source:
 
 1. The lock entry has a `signer` and a `prebuilt` statement. The statement was read from the tag
    object whose signature the trust policy verified, and it names this package path and version:
-   a statement made for a sibling package or another version is never recorded.
+   a statement made for a sibling package or another version is never recorded. Only a line of
+   the signed message counts, cut where git cuts it: a statement appended after the signature is
+   never read, and a tag whose signature block could be read two ways (an indented or CRLF armor
+   line, text after the `-----END` line) is refused ([trust.md](trust.md#binding-a-signature-to-the-package)).
 2. The asset fits this build ([what qualifies](#what-qualifies)).
 3. The tag object is read again from the local git cache and its signature verified again, now,
    never from a [signature record](trust.md#verify-once): it still names the locked commit and
@@ -165,7 +168,10 @@ then attach the prebuilt jars to its GitHub release: gh release create v1.4.3 di
   `github.com/<owner>/<repo>` from the `origin` remote; for a package in a subdirectory, its
   directory is appended. When both are known they must be equal, case included, or the release
   is refused: the statement names one exact path, and consumers use it only when they lock that
-  same path, character for character. The remote URL is never printed.
+  same path, character for character. The remote URL is never printed. `--package <path>`
+  ([binding](trust.md#binding-a-signature-to-the-package)) counts as a declared path too, and the
+  tag names the path with an `ingot-package:` line as well, so consumers whose rule has
+  `bind = "message"` accept it.
 - Uploading is yours: `gh release create <tag> <files>`, or `gh release upload` for an existing
   release, or the web interface. Upload the two files with their names unchanged.
 

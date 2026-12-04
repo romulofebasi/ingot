@@ -124,6 +124,10 @@ For each package resolved from a tag:
    `VALIDSIG`, whose primary key fingerprint must be a signer of the rule. Exit code 0 alone is
    not enough. An expired or revoked OpenPGP key fails.
 
+Since ING-60, a tag whose armor lines end with a carriage return (CRLF) or that has text after its
+`-----END` line is refused, like any signature block that could be read two ways
+([details](#binding-a-signature-to-the-package)).
+
 A failure names the key that signed, when the signature says (`ssh:SHA256:...`, or the OpenPGP
 fingerprint or key id), the rule and where it is declared, and the signers it trusts:
 

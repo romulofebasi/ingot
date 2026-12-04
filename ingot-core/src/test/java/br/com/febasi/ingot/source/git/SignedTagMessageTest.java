@@ -72,12 +72,28 @@ class SignedTagMessageTest {
     }
 
     @Test
-    void theMessageEndsWhereTheLastSignatureStarts() {
-        byte[] object = ("object " + "1".repeat(40) + "\ntype commit\ntag v1\ntagger t <t@t> 0 +0000\n\nline one\n"
-                + "-----BEGIN PGP SIGNATURE-----\nquoted, signed\n-----END PGP SIGNATURE-----\nline two\n"
-                + "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n").getBytes(StandardCharsets.UTF_8);
+    void aStatementAppendedAfterTheSignatureIsNeverHandedOut() throws Exception {
+        assumeTrue(SigningKeys.sshAvailable(), "ssh-keygen is not installed");
+        try (SigningKeys keys = SigningKeys.in(tmp.resolve("keys"))) {
+            SigningKeys.SshKey alice = keys.ssh("alice");
+            GitFixture repo = GitFixture.create(tmp.resolve("repo"));
+            repo.manifest(GitFixture.packageManifest("money"));
+            String commit = repo.commit("first");
+            sign(repo, "v1.0.0", "money 1.0.0\n", alice);
+            // Whoever serves the tag appends a statement after the END line and an indented armor
+            // line: git still verifies alice's signature over the original payload.
+            String original = repo.git("cat-file", "tag", "v1.0.0");
+            Path forged = tmp.resolve("forged-tag");
+            java.nio.file.Files.writeString(forged, original + MARKER + "example.com/acme/money 1.0.0 attacker\n"
+                    + " -----BEGIN SSH SIGNATURE-----\n");
+            String oid = repo.git("hash-object", "-t", "tag", "-w", "--literally", forged.toString()).strip();
+            repo.git("update-ref", "refs/tags/v1.0.0", oid);
+            GitSource source = new GitSource(tmp.resolve("home"), new GitRunner(), w -> {});
+            PackageRef ref = new PackageRef("example.com/acme/money", repo.url(), "");
+            source.versions(ref);
+            source.materialize(ref, "1.0.0", commit);
 
-        assertEquals("line one\n-----BEGIN PGP SIGNATURE-----\nquoted, signed\n-----END PGP SIGNATURE-----\nline two\n",
-                GitSource.tagMessage(object));
+            assertTrue(source.signedTag(ref, "v1.0.0", commit, List.of(signer("alice", alice)), MARKER).isEmpty());
+        }
     }
 }

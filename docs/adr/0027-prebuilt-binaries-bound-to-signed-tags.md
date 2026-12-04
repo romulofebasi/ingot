@@ -57,6 +57,10 @@ ING-55) is still proposed.
    checking it: it is hashed, stored and put on a class path, exactly where a jar compiled from
    source would be.
 
+   Amended 2026-12-04 after the security review: the signed message is read with the one parser
+   that splits a tag object as git does (`TagVerifier.parse`, ING-60): a statement after the
+   signature is never part of it, and an ambiguous signature block is refused.
+
 2. **Trust on first use of an asset hash is rejected.** Recording whatever digest the host serves
    the first time would let a compromised host or account swap binaries before the first lock,
    with nothing in the lock to show it. A reproducible-build check (ING-55) is the other voucher

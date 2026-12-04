@@ -637,42 +637,20 @@ public final class GitSource implements PackageSource {
         if (o == null || !o.type().equals("tag")) {
             return Optional.empty();
         }
+        // The one parser that splits a tag object as git does (ING-60): an ambiguous or unsigned tag
+        // has no signed message, and nothing after the signature is ever part of it.
         TagVerifier.TagObject t = TagVerifier.parse(o.content());
         if (!t.type().equals("commit") || !t.object().equals(commit) || !t.tag().equals(tag)
-                || t.signature() == TagVerifier.Kind.NONE || t.signature() == TagVerifier.Kind.X509) {
+                || t.signature() == TagVerifier.Kind.NONE || t.signature() == TagVerifier.Kind.X509
+                || t.signature() == TagVerifier.Kind.AMBIGUOUS) {
             return Optional.empty();
         }
-        String message = tagMessage(o.content());
+        String message = t.signedMessage();
         if (message.lines().noneMatch(l -> l.startsWith(marker))) {
             return Optional.empty();
         }
         TagSignature s = TagVerifier.verify(git, mirror, o.oid(), t.signature(), allowed);
         return s.status() == TagSignature.Status.VERIFIED ? Optional.of(new SignedTag(s.signer(), message)) : Optional.empty();
-    }
-
-    private static final List<String> SIGNATURE_STARTS = List.of("-----BEGIN PGP SIGNATURE-----", "-----BEGIN PGP MESSAGE-----",
-            "-----BEGIN SSH SIGNATURE-----", "-----BEGIN SIGNED MESSAGE-----");
-
-    /**
-     * The message of a raw tag object: what follows its headers, up to the last line that starts a
-     * signature, which is where git splits the signed payload from its signature.
-     */
-    static String tagMessage(byte[] content) {
-        String text = new String(content, StandardCharsets.UTF_8);
-        int end = text.indexOf("\n\n");
-        if (end < 0) {
-            return "";
-        }
-        String body = text.substring(end + 2);
-        int cut = body.length();
-        int at = 0;
-        for (String line : body.split("\n", -1)) {
-            if (SIGNATURE_STARTS.contains(line.strip())) {
-                cut = at;
-            }
-            at += line.length() + 1;
-        }
-        return body.substring(0, Math.min(cut, body.length()));
     }
 
     /** Fetches the tag object {@code object} of {@code tag} alone into the mirror, holding its lock. */
