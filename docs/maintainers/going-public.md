@@ -21,7 +21,8 @@ need a person. Run them in order; each is safe to repeat.
       signing key (in [KEYS](../../KEYS)), a Gradle Plugin Portal account for
       `br.com.febasi.ingot`, and their secrets in the `release` environment
       ([RELEASING.md](../../RELEASING.md#secrets)).
-- [ ] **First publication** (v0.7.0): the Plugin Portal approves a new plugin once, which
+- [x] **First publication** (v0.9.0 on Central, v0.9.1 submitted to the Plugin Portal on
+      2026-12-04, `INGOT_PUBLISH=true`): the Plugin Portal approves a new plugin once, which
       can take a few days, so publish before the day and run the Publish smoke workflow
       ([RELEASING.md](../../RELEASING.md#after-the-release)). Artifacts published before the
       transfer keep the old repository in their POM SCM; GitHub redirects it.
@@ -66,8 +67,9 @@ need a person. Run them in order; each is safe to repeat.
    $ sh scripts/repo-settings.sh febasi-labs/ingot
    ```
 
-   Every line should say `ok`. Then allow publishing to Maven Central and the Gradle Plugin
-   Portal, which release tags only validate until this is set (RELEASING.md):
+   Every line should say `ok`. Publishing to Maven Central and the Gradle Plugin Portal is
+   already on (`INGOT_PUBLISH=true` since 2026-12-04); check that the variable moved with the
+   repository, and set it again if not (RELEASING.md):
 
    ```console
    $ gh variable set INGOT_PUBLISH --body true -R febasi-labs/ingot

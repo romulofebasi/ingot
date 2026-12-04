@@ -54,9 +54,10 @@ billing
 ```
 
 > [!NOTE]
-> Pre-release, private. v0.9.0 is the latest release, on GitHub only. The Gradle plugin and
-> the Maven extension are published to the Plugin Portal and Maven Central when the repository
-> goes public; until then, use them from a [local build](CONTRIBUTING.md#using-a-local-build).
+> Pre-release. v0.9.1 is the latest release. The Maven extension and the Gradle plugin are on
+> Maven Central; the Gradle Plugin Portal is reviewing the plugin, so until it is listed, add
+> `mavenCentral()` to `pluginManagement` ([install](docs/install.md#the-gradle-plugin)).
+> The source repository is still private.
 
 ## Why
 
@@ -167,7 +168,7 @@ timeline
 
 | Version | Theme | Status |
 | :-- | :-- | :-- |
-| v0.9.0 | Supply chain trust: signed tags, trust policy, verified semver | Released (GitHub only) |
+| v0.9.x | Supply chain trust: signed tags, trust policy, verified semver | Released |
 | v1.0.0 | Stable contracts, public organization, Maven Central and the Plugin Portal | Next |
 | v1.1.0 | Agents and everyday fixes: `ingot mcp`, local patches | Planned |
 | v1.2.0 | Organization scale: dependency index, verified binaries | Planned |
