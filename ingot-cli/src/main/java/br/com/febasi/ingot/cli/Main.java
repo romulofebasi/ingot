@@ -205,13 +205,35 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
-        PrintStream err = new PrintStream(System.err, true, StandardCharsets.UTF_8);
         java.io.Console console = System.console();
         boolean terminal = console != null && console.isTerminal();
-        int code = new Main(out, err, System.getenv(), Path.of("").toAbsolutePath(), new GitRunner(), terminal, Clock.systemUTC())
-                .run(args);
+        boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+        PrintStream out = new PrintStream(System.out, true, outputCharset(windows, terminal, System.getProperty("stdout.encoding")));
+        PrintStream err = new PrintStream(System.err, true, outputCharset(windows, terminal, System.getProperty("stderr.encoding")));
+        Map<String, String> env = System.getenv();
+        // A native binary hands its arguments to the JVM it starts in a file (JvmDelegate).
+        String[] delegated = args.length == 0 ? JvmDelegate.delegatedArgs(env) : null;
+        int code = new Main(out, err, env, Path.of("").toAbsolutePath(), new GitRunner(), terminal, Clock.systemUTC())
+                .run(delegated != null ? delegated : args);
         System.exit(code);
+    }
+
+    /**
+     * The encoding of the CLI's output: UTF-8, which files, pipes, the IDE plugin and the
+     * {@code --json} readers get on every system. A Windows console is the exception: it shows
+     * bytes in its own code page ({@code chcp}), which the JDK reports as {@code stdout.encoding},
+     * so there the output follows it and a path with an accented user name reads as typed.
+     * A console set to UTF-8 ({@code chcp 65001}) reports UTF-8.
+     */
+    static java.nio.charset.Charset outputCharset(boolean windows, boolean terminal, String consoleEncoding) {
+        if (windows && terminal && consoleEncoding != null) {
+            try {
+                return java.nio.charset.Charset.forName(consoleEncoding);
+            } catch (IllegalArgumentException e) {
+                // Unknown to this runtime: UTF-8 below.
+            }
+        }
+        return StandardCharsets.UTF_8;
     }
 
     private static final class UsageException extends RuntimeException {

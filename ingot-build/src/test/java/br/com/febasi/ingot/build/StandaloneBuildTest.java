@@ -238,6 +238,16 @@ class StandaloneBuildTest {
     }
 
     @Test
+    void runPassesArgumentsUnchangedWhateverTheyHold() throws Exception {
+        // ING-66: on Windows a command line is one string; quotes, a trailing backslash or an
+        // option-like argument must reach the program exactly as given.
+        application();
+        List<String> args = List.of("x y", "say \"hi\"", "", "-cp", "@file", "C:\\dir\\", "line\nbreak", "tab\there", "#hash");
+        assertEquals(0, standalone(app).run(StandaloneBuild.Options.DEFAULT, null, args), errors());
+        assertEquals("hello BRL 2 " + String.join(",", args), output().strip());
+    }
+
+    @Test
     void runWithoutAMainClassSaysHowToDeclareIt() throws Exception {
         manifest(app, "name = \"app\"", "", "");
         write(app, "src/main/java/app/Lib.java", Samples.type("app.Lib", ""));

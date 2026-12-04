@@ -4,6 +4,11 @@ import br.com.febasi.ingot.IngotException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,9 +28,12 @@ final class Processes {
 
     /**
      * Runs {@code java @argfile} in {@code dir}, where the argument file holds {@code jvmArgs},
-     * {@code -cp classpath} and {@code mainClass}, then {@code args} on the command line. The
-     * argument file keeps long class paths within every platform's command-line limit. Standard
-     * input is inherited; standard output and error are copied to {@code out} and {@code err}.
+     * {@code -cp classpath}, {@code mainClass} and then {@code args}, which the launcher passes
+     * to the program. The argument file keeps long class paths within every platform's
+     * command-line limit, and keeps the program's arguments exactly as given: on Windows a
+     * command line is one string that each program splits by its own rules, and quotes or a
+     * trailing backslash in an argument would not survive it. Standard input is inherited;
+     * standard output and error are copied to {@code out} and {@code err}.
      *
      * @return the exit code of the process
      */
@@ -35,16 +43,16 @@ final class Processes {
         file.add("-cp");
         file.add(String.join(java.io.File.pathSeparator, classpath.stream().map(p -> p.toAbsolutePath().toString()).toList()));
         file.add(mainClass);
+        file.addAll(args);
         StringBuilder text = new StringBuilder();
         file.forEach(a -> text.append(quote(a)).append('\n'));
         try {
             Files.createDirectories(argFile.getParent());
-            Files.writeString(argFile, text, StandardCharsets.UTF_8);
+            Files.write(argFile, argFileBytes(text.toString(), argFileCharset()));
         } catch (IOException e) {
             throw new IngotException("cannot write " + argFile + ": " + e.getMessage(), e);
         }
-        List<String> command = new ArrayList<>(List.of(java().toString(), "@" + argFile.toAbsolutePath()));
-        command.addAll(args);
+        List<String> command = List.of(java().toString(), "@" + argFile.toAbsolutePath());
         ProcessBuilder pb = new ProcessBuilder(command).directory(dir.toFile()).redirectInput(ProcessBuilder.Redirect.INHERIT);
         Process p;
         try {
@@ -60,7 +68,10 @@ final class Processes {
             e.join();
             return code;
         } catch (InterruptedException ex) {
-            p.destroy();
+            // The program's own processes too: on Windows nothing else would end them.
+            List<ProcessHandle> started = p.descendants().toList();
+            p.destroyForcibly();
+            started.forEach(ProcessHandle::destroyForcibly);
             Thread.currentThread().interrupt();
             throw new IngotException("interrupted while " + mainClass + " was running", ex);
         }
@@ -80,8 +91,41 @@ final class Processes {
         });
     }
 
-    /** An argument of a {@code java} argument file: quoted, with backslashes and quotes escaped. */
-    private static String quote(String arg) {
-        return "\"" + arg.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    /**
+     * The encoding the {@code java} launcher reads an argument file in: the system's native
+     * encoding (UTF-8 on macOS and Linux, the ANSI code page on Windows).
+     */
+    static Charset argFileCharset() {
+        try {
+            return Charset.forName(System.getProperty("native.encoding", "UTF-8"));
+        } catch (IllegalArgumentException e) {
+            return StandardCharsets.UTF_8;
+        }
+    }
+
+    /**
+     * {@code text} in {@code charset}, refusing a character the charset cannot hold: the
+     * launcher would read a different argument, a path that names another file.
+     */
+    static byte[] argFileBytes(String text, Charset charset) {
+        try {
+            ByteBuffer bytes = charset.newEncoder().onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT).encode(CharBuffer.wrap(text));
+            byte[] out = new byte[bytes.remaining()];
+            bytes.get(out);
+            return out;
+        } catch (CharacterCodingException e) {
+            throw new IngotException("cannot pass the class path and arguments to java: they hold a character that "
+                    + charset.displayName() + ", the encoding java reads them in on this system, cannot represent", e);
+        }
+    }
+
+    /**
+     * An argument of a {@code java} argument file: quoted, with backslashes and quotes escaped,
+     * and line breaks and tabs written as the escapes the launcher reads back.
+     */
+    static String quote(String arg) {
+        return "\"" + arg.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+                .replace("\t", "\\t") + "\"";
     }
 }
