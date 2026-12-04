@@ -253,8 +253,26 @@ try {
     # JAVA_HOME or PATH (docs/native-image.md).
     $standalone = Join-Path $tmp 'standalone'
     Write-Text (Join-Path $standalone 'ingot.toml') "[package]`nname = `"standalone`"`nmain = `"smoke.Main`"`n`n[dependencies]`n"
-    Write-Text (Join-Path $standalone 'src\main\java\smoke\Main.java') `
-        "package smoke;`npublic class Main { public static void main(String[] a) { System.out.println(`"standalone `" + String.join(`",`", a)); System.exit(a.length); } }`n"
+    # The program prints its arguments, and says so if it inherited the hand-off's variables.
+    # (native-smoke.sh also stops ingot with SIGTERM mid-run; Windows has no such signal.)
+    Write-Text (Join-Path $standalone 'src\main\java\smoke\Main.java') @'
+package smoke;
+public class Main {
+    public static void main(String[] a) throws Exception {
+        if (a.length == 2 && a[0].equals("sleep")) {
+            // Records this process and its parent, then waits to be stopped.
+            java.nio.file.Path tmp = java.nio.file.Path.of(a[1] + ".tmp");
+            java.nio.file.Files.writeString(tmp, ProcessHandle.current().pid() + " "
+                    + ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(0L) + "\n");
+            java.nio.file.Files.move(tmp, java.nio.file.Path.of(a[1]), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            Thread.sleep(600_000);
+        }
+        boolean leaked = System.getenv().keySet().stream().anyMatch(k -> k.toUpperCase().startsWith("INGOT_DELEGATED"));
+        System.out.println("standalone " + String.join(",", a) + (leaked ? " leaked INGOT_DELEGATED" : ""));
+        System.exit(a.length);
+    }
+}
+'@
     Expect (Ok @('-C', $standalone, 'build')) 'compiled standalone (1 source)' 'build'
     if (-not (Test-Path -LiteralPath (Join-Path $standalone 'build\libs\standalone.jar'))) { Fail 'build wrote no build/libs/standalone.jar' }
     Expect (Ok @('-C', $standalone, 'build', '--locked')) 'standalone is up to date' 'build (no-op)'

@@ -245,6 +245,7 @@ class StandaloneBuildTest {
         List<String> args = List.of("x y", "say \"hi\"", "", "-cp", "@file", "C:\\dir\\", "line\nbreak", "tab\there", "#hash");
         assertEquals(0, standalone(app).run(StandaloneBuild.Options.DEFAULT, null, args), errors());
         assertEquals("hello BRL 2 " + String.join(",", args), output().strip());
+        assertFalse(Files.exists(app.resolve("build/.ingot/run.args")), "the argument file is deleted once the program ends");
     }
 
     @Test

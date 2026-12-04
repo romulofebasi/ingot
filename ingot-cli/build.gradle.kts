@@ -89,6 +89,10 @@ graalvmNative {
                 nativeImageCapable = true
             }
         }
+        // SIGTERM and SIGINT run the shutdown hooks, as on a JVM: the JVM hand-off stops the
+        // delegated JVM and what it started from one (ING-66). Without it a signal ends the image
+        // without running them.
+        buildArgs.add("--install-exit-handlers")
         // Extra native-image flags, for example -PingotNativeArgs=-march=compatibility in CI.
         buildArgs.addAll(
             providers.gradleProperty("ingotNativeArgs")

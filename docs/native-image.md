@@ -58,14 +58,22 @@ whole command line to a JVM:
 - the JVM is `JAVA_HOME/bin/java`, or `java` on `PATH` (`java.exe` on Windows); it must be a
   JDK, since it compiles;
 - `ingot -C <dir> <command> <args>` runs there with the same standard streams and environment,
-  and its exit code is the binary's; `INGOT_DELEGATED=1` keeps it from delegating again;
-- the arguments travel in a temporary file that `INGOT_DELEGATED_ARGS` names, not on the
-  JVM's command line, so spaces, quotes and backslashes reach the command unchanged on every
-  system (a Windows command line is one string each program splits by its own rules); no
-  shell is involved;
+  and its exit code is the binary's;
+- the arguments travel in a temporary `ingot-args-*` file, not on the JVM's command line, so
+  spaces, quotes and backslashes reach the command unchanged on every system (a Windows command
+  line is one string each program splits by its own rules); no shell is involved. The system
+  property `ingot.delegated.args` names the file and marks the JVM as delegated, so it never
+  delegates again. It is a property, not an environment variable, so nothing the JVM starts
+  (the program of `ingot run`, a test JVM, git and its hooks) inherits it. The JVM reads only an
+  `ingot-args-*` file directly in the temporary directory (owned by the user, on macOS and
+  Linux) and deletes it once read;
 - if the binary is interrupted (Ctrl-C) or, on macOS and Linux, sent `SIGTERM`, the JVM and
   every process it started end with it, children included (Windows has no process group that
-  would reach them). A binary killed outright (`kill -9`, Task Manager) cannot clean up.
+  would reach them). The image is built with `--install-exit-handlers`, so these signals run
+  its shutdown hooks; `native-smoke.sh` stops `ingot run` with `SIGTERM` and checks that no JVM
+  is left. Windows has no `SIGTERM`: Ctrl-C in a console reaches every process attached to it,
+  and a binary ended with `TerminateProcess` (Task Manager, `Stop-Process`), like one killed
+  with `kill -9`, cannot clean up.
 
 The hand-off costs one JVM start-up (71 ms for `ingot --version` on the JVM launcher in the
 table below) on top of what the JVM distribution measures in

@@ -58,8 +58,12 @@ final class Processes {
         try {
             p = pb.start();
         } catch (IOException e) {
+            deleteQuietly(argFile);
             throw new IngotException("cannot start " + java() + ": " + e.getMessage(), e);
         }
+        // Stopping Ingot (Ctrl-C, SIGTERM) stops the program and what it started, so no JVM is left behind.
+        Thread hook = new Thread(() -> stop(p));
+        Runtime.getRuntime().addShutdownHook(hook);
         Thread o = pump(p.getInputStream(), out);
         Thread e = pump(p.getErrorStream(), err);
         try {
@@ -68,12 +72,31 @@ final class Processes {
             e.join();
             return code;
         } catch (InterruptedException ex) {
-            // The program's own processes too: on Windows nothing else would end them.
-            List<ProcessHandle> started = p.descendants().toList();
-            p.destroyForcibly();
-            started.forEach(ProcessHandle::destroyForcibly);
+            stop(p);
             Thread.currentThread().interrupt();
             throw new IngotException("interrupted while " + mainClass + " was running", ex);
+        } finally {
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException ex) {
+                // Already shutting down: the hook runs anyway.
+            }
+            deleteQuietly(argFile);
+        }
+    }
+
+    /** Ends {@code p} and every process it started: on Windows nothing else would end them. */
+    private static void stop(Process p) {
+        List<ProcessHandle> started = p.descendants().toList();
+        p.destroyForcibly();
+        started.forEach(ProcessHandle::destroyForcibly);
+    }
+
+    private static void deleteQuietly(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            // Under build/.ingot; the next run overwrites it.
         }
     }
 

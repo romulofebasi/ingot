@@ -212,7 +212,8 @@ public final class Main {
         PrintStream err = new PrintStream(System.err, true, outputCharset(windows, terminal, System.getProperty("stderr.encoding")));
         Map<String, String> env = System.getenv();
         // A native binary hands its arguments to the JVM it starts in a file (JvmDelegate).
-        String[] delegated = args.length == 0 ? JvmDelegate.delegatedArgs(env) : null;
+        String[] delegated = args.length == 0 ? JvmDelegate.delegatedArgs(System.getProperty(JvmDelegate.ARGS),
+                Path.of(System.getProperty("java.io.tmpdir")), System.getProperty("user.name")) : null;
         int code = new Main(out, err, env, Path.of("").toAbsolutePath(), new GitRunner(), terminal, Clock.systemUTC())
                 .run(delegated != null ? delegated : args);
         System.exit(code);
@@ -355,8 +356,6 @@ public final class Main {
     /** The class of ingot-build that runs them; the JVM distribution has it, the native image does not. */
     private static final String STANDALONE_COMMAND = "br.com.febasi.ingot.build.StandaloneCommand";
 
-    /** Set in the JVM that a native binary starts for a standalone command, so it never starts another. */
-    static final String DELEGATED = "INGOT_DELEGATED";
 
     /**
      * Runs a standalone build command with ingot-build when this process has it (the JVM

@@ -25,6 +25,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** ING-16: how a binary without ingot-build (the native image) finds the JVM jars it hands standalone commands to. */
 class JvmDelegateTest {
+    private static final String USER = System.getProperty("user.name");
+
     private static final boolean WINDOWS_HOST = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
 
     @TempDir
@@ -54,7 +56,7 @@ class JvmDelegateTest {
     @Test
     void aDelegatedJvmNeverDelegatesAgain() {
         IngotException e = assertThrows(IngotException.class,
-                () -> new JvmDelegate(Map.of(Main.DELEGATED, "1")).run(tmp, List.of("build")));
+                () -> new JvmDelegate(Map.of(), false, true).run(tmp, List.of("build")));
         assertTrue(e.getMessage().contains("needs ingot-build"), e.getMessage());
     }
 
@@ -110,17 +112,45 @@ class JvmDelegateTest {
     // ING-66: the arguments reach the JVM unchanged ------------------------------------------------
 
     @Test
-    void argumentsRoundTripThroughTheArgumentsFile() throws Exception {
+    void argumentsRoundTripThroughTheArgumentsFileWhichIsReadOnce() throws Exception {
         List<String> args = List.of("-C", "C:\\Users\\Jos\u00e9 Silva\\app\\", "run", "--", "say \"hi\"", "", "a\\\"b", "line\nbreak",
                 "%PATH%", "^&|<>", "\u4e2d\u6587");
         assertEquals(args, JvmDelegate.decode(JvmDelegate.encode(args)));
 
-        Path file = tmp.resolve("args.bin");
-        Files.write(file, JvmDelegate.encode(args));
-        assertArrayEquals(args.toArray(String[]::new),
-                JvmDelegate.delegatedArgs(Map.of(Main.DELEGATED, "1", JvmDelegate.ARGS, file.toString())));
-        assertNull(JvmDelegate.delegatedArgs(Map.of(JvmDelegate.ARGS, file.toString())), "only a delegated JVM reads the file");
-        assertNull(JvmDelegate.delegatedArgs(Map.of(Main.DELEGATED, "1")));
+        Path file = Files.write(tmp.resolve(JvmDelegate.ARGS_PREFIX + "1.bin"), JvmDelegate.encode(args));
+        assertArrayEquals(args.toArray(String[]::new), JvmDelegate.delegatedArgs(file.toString(), tmp, USER));
+        assertFalse(Files.exists(file), "the file is deleted once read, so nothing can replay it");
+        assertThrows(IngotException.class, () -> JvmDelegate.delegatedArgs(file.toString(), tmp, USER));
+        assertNull(JvmDelegate.delegatedArgs(null, tmp, USER), "a JVM that was not delegated reads no file");
+    }
+
+    @Test
+    void onlyAnIngotArgumentsFileInTheTemporaryDirectoryIsRead() throws Exception {
+        List<String> args = List.of("build");
+        Path other = Files.write(tmp.resolve("notes.bin"), JvmDelegate.encode(args));
+        assertThrows(IngotException.class, () -> JvmDelegate.delegatedArgs(other.toString(), tmp, USER));
+        assertTrue(Files.exists(other), "a file that is not Ingot's is never deleted");
+
+        Path elsewhere = Files.createDirectories(tmp.resolve("elsewhere"));
+        Path misplaced = Files.write(elsewhere.resolve(JvmDelegate.ARGS_PREFIX + "2.bin"), JvmDelegate.encode(args));
+        assertThrows(IngotException.class, () -> JvmDelegate.delegatedArgs(misplaced.toString(), tmp, USER));
+
+        if (!WINDOWS_HOST) {
+            Path foreign = Files.write(tmp.resolve(JvmDelegate.ARGS_PREFIX + "3.bin"), JvmDelegate.encode(args));
+            IngotException e = assertThrows(IngotException.class, () -> JvmDelegate.delegatedArgs(foreign.toString(), tmp, "someone-else"));
+            assertTrue(e.getMessage().contains("another user"), e.getMessage());
+        }
+        assertTrue(JvmDelegate.ownedBy("alice", "alice"));
+        assertFalse(JvmDelegate.ownedBy("Alice", "alice"));
+    }
+
+    @Test
+    void theDelegatedJvmGetsItsArgumentsFileAsAPropertySoItsChildrenNeverSeeIt() {
+        Path args = tmp.resolve(JvmDelegate.ARGS_PREFIX + "4.bin");
+        ProcessBuilder pb = JvmDelegate.command(tmp.resolve("java"), tmp.resolve("lib"), args);
+        assertTrue(pb.command().contains("-D" + JvmDelegate.ARGS + "=" + args), pb.command().toString());
+        assertEquals(Main.class.getName(), pb.command().getLast(), "no argument of the command is on the command line");
+        assertTrue(pb.environment().keySet().stream().noneMatch(k -> k.startsWith("INGOT_DELEGATED")), pb.environment().keySet().toString());
     }
 
     @Test
@@ -128,7 +158,7 @@ class JvmDelegateTest {
         assertThrows(IngotException.class, () -> JvmDelegate.decode("build".getBytes(StandardCharsets.UTF_8)));
         assertThrows(IngotException.class, () -> JvmDelegate.encode(List.of("a\0b")));
         IngotException e = assertThrows(IngotException.class,
-                () -> JvmDelegate.delegatedArgs(Map.of(Main.DELEGATED, "1", JvmDelegate.ARGS, tmp.resolve("missing").toString())));
+                () -> JvmDelegate.delegatedArgs(tmp.resolve(JvmDelegate.ARGS_PREFIX + "missing").toString(), tmp, USER));
         assertTrue(e.getMessage().contains("missing"), e.getMessage());
     }
 

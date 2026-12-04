@@ -22,34 +22,43 @@ import java.util.Optional;
  * {@code ../lib/ingot} relative to it. The JDK is {@code JAVA_HOME}, or {@code java} on
  * {@code PATH} ({@code java.exe} on Windows); it must be a JDK, since it compiles.
  *
- * <p>The command line of the JVM holds fixed strings only: {@code java -cp <lib>/* Main}. The
- * arguments of the command, which may hold spaces, quotes or characters outside the Windows
- * code page, travel in an arguments file named by {@link #ARGS}, so no platform's command-line
- * quoting can change them and nothing passes through a shell.
+ * <p>The command line of the JVM holds no argument of the command:
+ * {@code java -Dingot.delegated.args=<file> -cp <lib>/* Main}. The arguments, which may hold
+ * spaces, quotes or characters outside the Windows code page, travel in that file, so no
+ * platform's command-line quoting can change them and nothing passes through a shell. A system
+ * property, not an environment variable, names the file: nothing the delegated JVM starts (the
+ * program of {@code ingot run}, a test JVM, git and its hooks) inherits it, so a child that runs
+ * {@code ingot} never picks up the parent's command. The JVM deletes the file once it has read it.
  */
 final class JvmDelegate {
     private static final String BUILD_JAR = "ingot-build-";
 
-    /** Set in the delegated JVM to the file that holds its arguments ({@link #writeArgs}). */
-    static final String ARGS = "INGOT_DELEGATED_ARGS";
+    /** The system property that names the arguments file of a delegated JVM; set only in that JVM. */
+    static final String ARGS = "ingot.delegated.args";
+
+    /** The prefix of an arguments file; {@link #delegatedArgs} reads no other file. */
+    static final String ARGS_PREFIX = "ingot-args-";
 
     private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
 
     private final Map<String, String> env;
     private final boolean windows;
+    private final boolean delegated;
 
     JvmDelegate(Map<String, String> env) {
-        this(env, WINDOWS);
+        this(env, WINDOWS, System.getProperty(ARGS) != null);
     }
 
-    JvmDelegate(Map<String, String> env, boolean windows) {
+    /** @param delegated whether this process is itself a delegated JVM, which must never delegate again */
+    JvmDelegate(Map<String, String> env, boolean windows, boolean delegated) {
         this.env = env;
         this.windows = windows;
+        this.delegated = delegated;
     }
 
     /** Runs {@code ingot -C dir <args>} on the JVM and returns its exit code. */
     int run(Path dir, List<String> args) {
-        if ("1".equals(env.get(Main.DELEGATED))) {
+        if (delegated) {
             throw new IngotException("ingot " + args.getFirst() + " needs ingot-build, and this JVM does not have it on its class path");
         }
         Path binary = binary().orElse(null);
@@ -64,19 +73,20 @@ final class JvmDelegate {
         delegated.addAll(args);
         Path argsFile;
         try {
-            argsFile = Files.createTempFile("ingot-args-", ".bin");
+            argsFile = Files.createTempFile(ARGS_PREFIX, ".bin");
             Files.write(argsFile, encode(delegated));
         } catch (IOException e) {
             throw new IngotException("cannot write the arguments of the JVM: " + e.getMessage(), e);
         }
-        ProcessBuilder pb = new ProcessBuilder(java.toString(), "-cp", wildcardClassPath(lib.toString(), File.separatorChar),
-                Main.class.getName()).inheritIO();
-        pb.environment().put(Main.DELEGATED, "1");
-        pb.environment().put(ARGS, argsFile.toString());
+        ProcessBuilder pb = command(java, lib, argsFile).inheritIO();
         try {
             Process p = pb.start();
-            // A parent that is stopped (Ctrl-C, a SIGTERM) takes the JVM and what it started with it.
-            Thread stop = new Thread(() -> stop(p.toHandle(), STOP_GRACE_MILLIS));
+            // A parent that is stopped (Ctrl-C, a SIGTERM; the native image installs the signal
+            // handlers, --install-exit-handlers) takes the JVM and what it started with it.
+            Thread stop = new Thread(() -> {
+                stop(p.toHandle(), STOP_GRACE_MILLIS);
+                deleteQuietly(argsFile);
+            });
             Runtime.getRuntime().addShutdownHook(stop);
             try {
                 return p.waitFor();
@@ -93,11 +103,25 @@ final class JvmDelegate {
             Thread.currentThread().interrupt();
             throw new IngotException("interrupted", e);
         } finally {
-            try {
-                Files.deleteIfExists(argsFile);
-            } catch (IOException e) {
-                // A temporary file; the system cleans it up.
-            }
+            deleteQuietly(argsFile);
+        }
+    }
+
+    /**
+     * The delegated JVM: {@code java -Dingot.delegated.args=<file> -cp <lib>/* Main}, with the
+     * environment of this process. Nothing Ingot-specific goes into the environment, so nothing
+     * leaks into the processes that JVM starts.
+     */
+    static ProcessBuilder command(Path java, Path lib, Path argsFile) {
+        return new ProcessBuilder(java.toString(), "-D" + ARGS + "=" + argsFile, "-cp",
+                wildcardClassPath(lib.toString(), File.separatorChar), Main.class.getName());
+    }
+
+    private static void deleteQuietly(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            // A temporary file; the system cleans it up.
         }
     }
 
@@ -135,17 +159,46 @@ final class JvmDelegate {
         started.forEach(ProcessHandle::destroyForcibly);
     }
 
-    /** The arguments of a delegated JVM, read from the file {@link #ARGS} names, or {@code null} when it names none. */
-    static String[] delegatedArgs(Map<String, String> env) {
-        String file = env.get(ARGS);
-        if (!"1".equals(env.get(Main.DELEGATED)) || file == null || file.isEmpty()) {
+    /**
+     * The arguments of a delegated JVM, read from the file that {@code argsFile} (the value of
+     * the {@link #ARGS} property) names, or {@code null} when it names none. Only an
+     * {@code ingot-args-*} file directly in {@code tmpDir} and owned by {@code user} is read, and
+     * it is deleted right after, so it cannot be read twice.
+     */
+    static String[] delegatedArgs(String argsFile, Path tmpDir, String user) {
+        if (argsFile == null || argsFile.isEmpty()) {
             return null;
         }
+        Path file;
         try {
-            return decode(Files.readAllBytes(Path.of(file))).toArray(String[]::new);
-        } catch (IOException | InvalidPathException e) {
-            throw new IngotException("cannot read the arguments of this JVM from " + file + ": " + e.getMessage(), e);
+            file = Path.of(argsFile);
+        } catch (InvalidPathException e) {
+            throw new IngotException("not an arguments file of Ingot: " + argsFile, e);
         }
+        try {
+            Path real = file.toRealPath();
+            if (!real.getFileName().toString().startsWith(ARGS_PREFIX) || !real.getParent().equals(tmpDir.toRealPath())
+                    || !Files.isRegularFile(real)) {
+                throw new IngotException("not an arguments file of Ingot: " + argsFile);
+            }
+            // A shared temporary directory (/tmp) holds other users' files. Windows has no shared
+            // one (%TEMP% is in the user's profile), and a file an elevated administrator creates
+            // belongs to BUILTIN\Administrators there, so the owner is checked on POSIX only.
+            boolean posix = real.getFileSystem().supportedFileAttributeViews().contains("posix");
+            if (posix && !ownedBy(Files.getOwner(real).getName(), user)) {
+                throw new IngotException("the arguments file " + argsFile + " belongs to another user");
+            }
+            byte[] bytes = Files.readAllBytes(real);
+            Files.delete(real);
+            return decode(bytes).toArray(String[]::new);
+        } catch (IOException e) {
+            throw new IngotException("cannot read the arguments of this JVM from " + argsFile + ": " + e.getMessage(), e);
+        }
+    }
+
+    /** Whether a POSIX file owner is {@code user}; names are case-sensitive there. */
+    static boolean ownedBy(String owner, String user) {
+        return owner.equals(user);
     }
 
     /** UTF-8, each argument followed by a NUL, which no argument of any operating system can hold. */

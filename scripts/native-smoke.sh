@@ -175,8 +175,25 @@ step "build, build (no-op), run, package, test (standalone mode on a JDK)"
 # JAVA_HOME or PATH (docs/native-image.md); the JVM launcher runs them itself.
 mkdir -p "$tmp/standalone/src/main/java/smoke"
 printf '[package]\nname = "standalone"\nmain = "smoke.Main"\n\n[dependencies]\n' > "$tmp/standalone/ingot.toml"
-printf 'package smoke;\npublic class Main { public static void main(String[] a) { System.out.println("standalone " + String.join(",", a)); System.exit(a.length); } }\n' \
-    > "$tmp/standalone/src/main/java/smoke/Main.java"
+# The program prints its arguments, and says so if it inherited the hand-off's variables.
+cat > "$tmp/standalone/src/main/java/smoke/Main.java" <<'JAVA'
+package smoke;
+public class Main {
+    public static void main(String[] a) throws Exception {
+        if (a.length == 2 && a[0].equals("sleep")) {
+            // Records this process and its parent, then waits to be stopped.
+            java.nio.file.Path tmp = java.nio.file.Path.of(a[1] + ".tmp");
+            java.nio.file.Files.writeString(tmp, ProcessHandle.current().pid() + " "
+                    + ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(0L) + "\n");
+            java.nio.file.Files.move(tmp, java.nio.file.Path.of(a[1]), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            Thread.sleep(600_000);
+        }
+        boolean leaked = System.getenv().keySet().stream().anyMatch(k -> k.toUpperCase().startsWith("INGOT_DELEGATED"));
+        System.out.println("standalone " + String.join(",", a) + (leaked ? " leaked INGOT_DELEGATED" : ""));
+        System.exit(a.length);
+    }
+}
+JAVA
 expect "$("$bin" -C "$tmp/standalone" build)" "compiled standalone (1 source)" "build"
 [ -f "$tmp/standalone/build/libs/standalone.jar" ] || fail "build wrote no build/libs/standalone.jar"
 expect "$("$bin" -C "$tmp/standalone" build --locked)" "standalone is up to date" "build (no-op)"
@@ -191,6 +208,31 @@ out=$("$bin" -C "$tmp/standalone" run -- 'two words' 'say "hi"' 'C:\dir\' 2>/dev
 [ "$out" = 'standalone two words,say "hi",C:\dir\' ] || fail "run printed \"$out\", expected the arguments unchanged"
 expect "$("$bin" -C "$tmp/standalone" package)" "wrote build/dist/standalone.jar" "package"
 expect "$("$bin" -C "$tmp/standalone" test)" "no tests" "test"
+
+step "SIGTERM during a standalone command leaves no JVM behind (ING-66)"
+# The program records its own process id and its parent's (the JVM that ingot started, or
+# ingot itself on the JVM launcher), then sleeps; ingot is stopped as a terminal or a CI
+# runner would stop it, and both processes must end.
+pids="$tmp/run.pids"
+"$bin" -C "$tmp/standalone" run -- sleep "$pids" >/dev/null 2>&1 &
+ingot=$!
+i=0
+while [ ! -s "$pids" ]; do
+    i=$((i + 1)); [ "$i" -le 600 ] || { kill -KILL "$ingot" 2>/dev/null; fail "the program of ingot run never started"; }
+    sleep 0.1
+done
+kill -TERM "$ingot"
+wait "$ingot" || true
+read -r program parent < "$pids"
+i=0
+while kill -0 "$program" 2>/dev/null || kill -0 "$parent" 2>/dev/null; do
+    i=$((i + 1))
+    if [ "$i" -gt 100 ]; then
+        kill -KILL "$program" "$parent" 2>/dev/null || true
+        fail "processes $program and $parent outlived ingot after SIGTERM"
+    fi
+    sleep 0.1
+done
 
 step "api-diff, release (ING-51, on a JDK like the standalone build)"
 # Both build the versions they compare, so the native binary hands them to the same JVM.
