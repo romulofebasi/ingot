@@ -42,8 +42,8 @@ ingot-cache/
   digest of a lock that holds only that package's `[[package]]` entry
   ([`lock` digest](bundle.md#ingotprovenance)), and its record names the same digest.
 - An **output entry** is an entry of the [output cache](store.md#compiled-outputs), named by its
-  key: the SHA-256 of the recipe, the JDK, the options, and the commit and content hash of the
-  package and of everything it compiles against. The record names the JDK identity that entered
+  key: the SHA-256 of the recipe, the JDK, the options, the package's `module` name, and the
+  commit and content hash of the package and of everything it compiles against. The record names the JDK identity that entered
   the key (`compiler`, written since this version), so the importer can compute the key again.
 - Nothing else belongs in the directory. `store export` refuses to write into a directory with
   anything else in it; `store import` skips a stray file or a misnamed entry with a warning, since

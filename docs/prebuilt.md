@@ -163,6 +163,11 @@ then attach the prebuilt jars to its GitHub release: gh release create v1.4.3 di
 - The jar is compiled from `HEAD` as committed (exported from git, not the working tree), with
   binary mode's recipe, against the versions of the package's committed `ingot.lock`: the
   versions a consumer selects when nothing else raises them.
+- Its manifest is binary mode's: it names `[package] module` as `Automatic-Module-Name` when the
+  package has no `module-info.java` ([manifest](manifest.md#package)). The attribute is part of
+  the jar's bytes, so its `jar=` digest differs from that of a jar built by an earlier Ingot,
+  which did not write it: a statement made by such a release still qualifies (same recipe), and
+  its jar has no module name until the next release is published with `--prebuilt`.
 - The tag message gets one more line, which the signature covers:
 
   ```text

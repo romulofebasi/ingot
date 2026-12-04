@@ -99,7 +99,7 @@ final class PrebuiltRelease {
             OutputCache cache = new OutputCache(home, w -> err.println("warning: " + w));
             Map<String, Output> plan = cache.plan(r.resolution(), r.sources(), r.lockfile());
             String release = Optional.ofNullable(manifest.pkg().java()).orElse(PackageInfo.DEFAULT_JAVA);
-            return Prebuilt.build(path, version, release, dir, compile.packages(), plan, cache);
+            return Prebuilt.build(path, version, release, manifest.pkg().module(), dir, compile.packages(), plan, cache);
         } finally {
             ApiBuilds.deleteQuietly(tmp, w -> err.println("warning: " + w));
         }

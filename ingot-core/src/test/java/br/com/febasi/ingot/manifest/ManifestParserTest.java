@@ -172,6 +172,9 @@ class ManifestParserTest {
             unknown pkg key   | [package]\\nname = "x"\\nversoin = "1"          | ingot.toml:3:1: unknown key "versoin" in [package] (expected one of description, java, license, main, module, name, provides, transport)
             bad name          | [package]\\nname = "Money"                         | ingot.toml:2:8: name must be lowercase letters, digits and '-', starting with a letter
             bad java          | [package]\\nname = "x"\\njava = "25.0"             | ingot.toml:3:8: java must be a release number such as "25"
+            module dash       | [package]\\nname = "x"\\nmodule = "com.acme-money"  | ingot.toml:3:10: module must be a Java module name such as com.acme.money
+            module keyword    | [package]\\nname = "x"\\nmodule = "com.acme.class"  | ingot.toml:3:10: module must be a Java module name such as com.acme.money
+            module underscore | [package]\\nname = "x"\\nmodule = "com._.money"     | ingot.toml:3:10: module must be a Java module name such as com.acme.money
             array as dep      | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = ["1"] | ingot.toml:4:20: expected a string, an inline table or a version, found an array
             v prefix          | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = "v1.0.0" | ingot.toml:4:20: write the version without the v ("1.0.0"), or use { tag = "v1.0.0" }
             not semver        | [package]\\nname = "x"\\n[dependencies]\\n"github.com/a/b" = "^1.0" | ingot.toml:4:20: "^1.0" is not a semantic version (expected MAJOR.MINOR.PATCH, for example 1.4.0)

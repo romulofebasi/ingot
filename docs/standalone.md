@@ -83,14 +83,17 @@ build/
 ```
 
 A workspace root without a `src/` directory builds nothing itself; its members do. Jars are
-written with sorted entries and a fixed time, and `Main-Class` when `[package] main` is set, so
-the same sources on the same JDK give the same bytes. Add `build/` to `.gitignore`.
+written with sorted entries and a fixed time, `Main-Class` when `[package] main` is set, and
+`Automatic-Module-Name` when `[package] module` is set and the package has no `module-info.java`
+(the thin jar of `ingot package` too, not the fat one), so the same sources on the same JDK give
+the same bytes. Add `build/` to `.gitignore`.
 
 ## Incremental builds
 
 A package is compiled again only when its fingerprint changes. The fingerprint is a SHA-256 over:
 
-- the recipe: the JDK's vendor and version, the javac options, `--release`, the main class;
+- the recipe: the JDK's vendor and version, the javac options, `--release`, the main class,
+  the module name;
 - every file of `src/main/java` and `src/main/resources`, by relative name and content;
 - every class path entry by path, size and modification time.
 

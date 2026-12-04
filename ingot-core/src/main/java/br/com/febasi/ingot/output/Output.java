@@ -43,10 +43,14 @@ import java.util.Map;
  *     as {@code ingot.lock} pins it (lock order); in the key, so outputs compiled by other
  *     processor bytes never share an entry. Empty while the path is not pinned: such an output
  *     is compiled but never stored ({@link OutputCache#store})
+ * @param moduleName the package's JPMS module name, its {@code [package] module} key (ING-75):
+ *     the jar's manifest names it as {@code Automatic-Module-Name} unless the jar has a
+ *     {@code module-info.class}. In the key; empty when the package declares none
  */
 public record Output(String key, String path, String version, String commit, String group, String name, String release,
         Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven, String compiler,
-        List<String> kinds, List<String> processors, List<String> processorOptions, List<String> processorJars) {
+        List<String> kinds, List<String> processors, List<String> processorOptions, List<String> processorJars,
+        String moduleName) {
     public Output {
         dependencies = List.copyOf(dependencies);
         closure = List.copyOf(closure);
@@ -56,6 +60,15 @@ public record Output(String key, String path, String version, String commit, Str
         processors = List.copyOf(processors);
         processorOptions = List.copyOf(processorOptions);
         processorJars = List.copyOf(processorJars);
+        moduleName = moduleName == null ? "" : moduleName;
+    }
+
+    /** An output without a module name. */
+    public Output(String key, String path, String version, String commit, String group, String name, String release,
+            Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven, String compiler,
+            List<String> kinds, List<String> processors, List<String> processorOptions, List<String> processorJars) {
+        this(key, path, version, commit, group, name, release, sources, dependencies, closure, trees, maven, compiler, kinds,
+                processors, processorOptions, processorJars, "");
     }
 
     /** An output with processors whose path is not pinned yet. */
@@ -141,6 +154,9 @@ public record Output(String key, String path, String version, String commit, Str
         if (!compiler.isEmpty()) {
             fields.put("compiler", compiler);
         }
+        if (!moduleName.isEmpty()) {
+            fields.put("module", moduleName);
+        }
         fields.forEach((f, v) -> line(sb, f, v));
         dependencies.forEach(v -> line(sb, "dependency", v));
         closure.forEach(v -> line(sb, "closure", v));
@@ -186,7 +202,7 @@ public record Output(String key, String path, String version, String commit, Str
         return new Output(field(single, "key"), field(single, "path"), field(single, "version"), field(single, "commit"),
                 field(single, "group"), field(single, "name"), field(single, "release"), Path.of(field(single, "sources")),
                 lists.get("dependency"), lists.get("closure"), lists.get("tree"), lists.get("maven"), single.getOrDefault("compiler", ""), lists.get("kind"),
-                lists.get("processor"), lists.get("processor-option"), lists.get("processor-jar"));
+                lists.get("processor"), lists.get("processor-option"), lists.get("processor-jar"), single.getOrDefault("module", ""));
     }
 
     private static String field(Map<String, String> fields, String name) {

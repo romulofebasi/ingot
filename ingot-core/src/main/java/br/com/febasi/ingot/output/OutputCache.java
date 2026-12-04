@@ -51,8 +51,8 @@ import java.util.stream.Stream;
  *
  * <p>The key ({@link #plan}) covers what the class files depend on: the recipe version, the
  * JDK that compiles, the options and {@code --release}, the package's commit and content hash,
- * and the same for every package of its closure, plus the Maven artifacts of the closure. A
- * package compiled against another version of a dependency is another entry.
+ * and the same for every package of its closure, plus the Maven artifacts of the closure and
+ * the package's module name, which its jar's manifest carries. A package compiled against another version of a dependency is another entry.
  */
 public final class OutputCache {
     /** Where entries live, relative to the Ingot home. */
@@ -208,12 +208,18 @@ public final class OutputCache {
             for (String j : processorJars) {
                 key.add("processor-jar " + j);
             }
+            // ING-75: the jar's manifest names the module (Automatic-Module-Name). Absent without
+            // a module, so every key of a package without one is as before.
+            String module = p.manifest().pkg().module();
+            if (module != null) {
+                key.add("module " + module);
+            }
             String coordinate = Output.coordinate(p.path());
             int colon = coordinate.indexOf(':');
             out.put(p.path(), new Output(sha256(String.join("\n", key) + "\n"), p.path(), p.version(), p.commit(),
                     coordinate.substring(0, colon), coordinate.substring(colon + 1), release(p),
                     sources.get(p.path()).directory().toAbsolutePath().normalize(), dependencies, List.copyOf(closure), trees,
-                    List.copyOf(artifacts), compiler, kinds, processors, processorOptions, processorJars));
+                    List.copyOf(artifacts), compiler, kinds, processors, processorOptions, processorJars, module));
         }
         return out;
     }
