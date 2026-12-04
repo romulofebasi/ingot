@@ -173,6 +173,7 @@ each is in [build customization](docs/build-customization.md).
 | **Git is the registry** | The repository path is the name, semver tags are the versions. Packages in monorepo subdirectories and multi-package workspaces. [Manifest](docs/manifest.md) |
 | **Private by default** | Reads with the git credentials you already have. No tokens in build files. |
 | **Reproducible** | [Minimal version selection](docs/adr/0003-minimal-version-selection.md): the same manifest resolves to the same versions next year. The lock records commit and content hash, so a moved tag fails. [Lockfile](docs/lockfile.md) |
+| **Signed and trusted** | Tags verified against your trust policy (SSH and OpenPGP), the signer recorded in the lock, and a changed signer never accepted silently. [Trust](docs/trust.md) |
 | **Your build, unchanged** | Gradle plugin and Maven extension; Maven artifacts stay with Maven. [Install](docs/install.md) |
 | **Standalone and native** | `ingot build`, `test`, `run`, `package` without build scripts; a native CLI that needs no JVM to start. [Standalone](docs/standalone.md) |
 | **Every editor** | IntelliJ, Eclipse, VS Code and NetBeans through the bridges; `ingot ide sync` and `ingot lsp` for the rest; a JSON Schema for `ingot.toml`. [IDE integration](docs/ide-integration.md) |

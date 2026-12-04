@@ -10,6 +10,7 @@ import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.lock.ProcessorLockEntry;
 import br.com.febasi.ingot.lock.ProcessorPath;
 import br.com.febasi.ingot.processor.Processors;
+import br.com.febasi.ingot.manifest.BuildInfo;
 import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestEdit;
@@ -27,6 +28,7 @@ import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
 import br.com.febasi.ingot.source.TaggedVersion;
 import br.com.febasi.ingot.source.VerifiedTree;
+import br.com.febasi.ingot.trust.TrustPolicy;
 import br.com.febasi.ingot.version.Requirement;
 import br.com.febasi.ingot.version.Version;
 import java.io.IOException;
@@ -93,6 +95,9 @@ public final class Workspace {
     private Manifest manifest;
     private List<Member> members;
     private Manifest combined;
+    private TagTrust trust;
+    /** Signer changes acknowledged with {@code --accept-signer}, by package path (ADR-0022). */
+    private Map<String, String> acceptedSigners = Map.of();
 
     /**
      * A member of a workspace (ADR-0016): a package of this repository in its own
@@ -138,6 +143,27 @@ public final class Workspace {
 
     public Optional<Lockfile> lockfile() {
         return Lockfile.read(dir);
+    }
+
+    /**
+     * Acknowledges changes of signer (ADR-0022, docs/trust.md#signer-changes) for the next
+     * {@link #lock} with {@code refresh}: for each package path, the signer it may now have
+     * ({@code ssh:SHA256:...}, {@code openpgp:<fingerprint>}, or {@code none} when it loses its
+     * signer). A change not acknowledged exactly this way fails the command.
+     *
+     * @return this workspace
+     */
+    public Workspace acceptSigners(Map<String, String> accepted) {
+        this.acceptedSigners = Map.copyOf(accepted);
+        return this;
+    }
+
+    /** The trust policy of the root manifest, read once ({@link TrustPolicy#load}). */
+    private TagTrust trust() {
+        if (trust == null) {
+            trust = new TagTrust(TrustPolicy.load(manifest().trust(), dir), m -> Parallel.warn(warnings, m));
+        }
+        return trust;
     }
 
     /**
@@ -285,7 +311,8 @@ public final class Workspace {
         }
         sameRevision(deps, dev);
         // The root keeps its [maven-repositories]: the standalone Maven resolution reads them from here.
-        return new Manifest(root.source(), root.pkg(), deps, dev, root.workspace(), root.mavenRepositories());
+        return new Manifest(root.source(), root.pkg(), deps, dev, root.workspace(), root.mavenRepositories(), BuildInfo.EMPTY,
+                Map.of(), root.trust());
     }
 
     /** The package paths of the members. */
@@ -404,7 +431,12 @@ public final class Workspace {
         if (locked && existing.isEmpty()) {
             throw new IngotException("there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first");
         }
+        if (!acceptedSigners.isEmpty() && (!refresh || locked)) {
+            throw new IngotException("--accept-signer needs --refresh and cannot be combined with --locked: a change of signer is"
+                    + " accepted only after the hosts were read again (docs/trust.md#signer-changes)");
+        }
         PackageSource source = bundles ? commandSource(existing, locked, refresh) : this.source;
+        TagTrust trust = trust();
         register();
         if (!refresh && existing.isPresent()) {
             Optional<PackageSource> cache = answeredByCache(existing.get(), source);
@@ -423,16 +455,22 @@ public final class Workspace {
         Map<String, Materialized> sources = new LinkedHashMap<>();
         List<LockEntry> entries = new ArrayList<>();
         List<ResolvedPackage> packages = res.packages();
-        try (Batch<Materialized> batch = parallel.start(packages, p -> p.ref().url(), p -> {
+        try (Batch<Signed> batch = parallel.start(packages, p -> p.ref().url(), p -> {
             Optional<LockEntry> same = existing.flatMap(l -> l.find(p.path())).filter(e -> sameTree(e, p));
             PackageSource from = outcome.settled().contains(p.path()) ? cache : source;
-            return same.flatMap(e -> source.verifiedTree(p.ref(), p.version(), p.commit(), e.hash()))
+            Materialized tree = same.flatMap(e -> source.verifiedTree(p.ref(), p.version(), p.commit(), e.hash()))
                     .map(VerifiedTree::tree)
                     .orElseGet(() -> from.materialize(p.ref(), p.version(), p.commit()));
+            // A package read from its host is verified again: its tag may have been signed anew. A settled one
+            // is answered from the cache, where the record of its locked signer spares the check.
+            String recorded = from == cache && cache != source ? same.filter(e -> e.tag().equals(p.tag() == null ? "" : p.tag()))
+                    .map(LockEntry::signer).orElse("") : "";
+            return new Signed(tree, signer(trust, from, source, p, recorded));
         })) {
             for (int i = 0; i < packages.size(); i++) {
                 ResolvedPackage p = packages.get(i);
-                Materialized m = batch.get(i);
+                Signed signed = batch.get(i);
+                Materialized m = signed.tree();
                 existing.flatMap(l -> l.find(p.path())).ifPresent(e -> {
                     if (sameTree(e, p) && !e.hash().equals(m.hash())) {
                         throw mismatch(p.path(), p.commit(), e.hash(), m.hash());
@@ -440,8 +478,12 @@ public final class Workspace {
                 });
                 sources.put(p.path(), m);
                 entries.add(new LockEntry(p.path(), p.version(), p.ref().url(), p.ref().subdir(), p.tag() == null ? "" : p.tag(),
-                        p.commit(), m.hash(), p.dependencies()));
+                        p.commit(), m.hash(), p.dependencies(), signed.signer()));
             }
+        }
+        if (!locked) {
+            // With --locked a changed signer is a changed entry, and fails as an out-of-date lock below.
+            trust.checkChanges(existing.map(Lockfile::entries).orElse(List.of()), entries, acceptedSigners, refresh);
         }
         // The Maven section belongs to ingot-maven-resolver (ING-34); it is kept as it is. The
         // processor section (ADR-0020) is written by the builds that resolve processor paths; only
@@ -506,14 +548,18 @@ public final class Workspace {
         Optional<PackageSource> offline = refresh ? Optional.empty() : source.offline();
         register();
         List<Materialized> out = new ArrayList<>();
+        TagTrust trust = trust();
         try (Batch<Materialized> batch = parallel.start(lock.entries(), LockEntry::source, e -> {
             PackageRef ref = e.ref();
             Optional<VerifiedTree> known = refresh ? Optional.empty() : recorded(source, e);
-            if (known.isPresent()) {
-                return known.get().tree();
+            PackageSource from = known.isPresent() ? null
+                    : offline.isPresent() && source.cached(ref, e.commit()) ? offline.get() : source;
+            Materialized tree = known.isPresent() ? known.get().tree() : verified(from, e);
+            if (!trust.off()) {
+                // A tree answered by its record is checked from the cache, never the network.
+                trust.enforce(from != null ? from : offline.orElse(source), e);
             }
-            PackageSource from = offline.isPresent() && source.cached(ref, e.commit()) ? offline.get() : source;
-            return verified(from, e);
+            return tree;
         })) {
             for (int i = 0; i < batch.size(); i++) {
                 out.add(batch.get(i));
@@ -612,7 +658,10 @@ public final class Workspace {
     private LockResult fromLock(Lockfile lock, PackageSource cache, boolean materialize) {
         Map<String, Materialized> sources = new LinkedHashMap<>();
         List<ResolvedPackage> packages = new ArrayList<>();
+        TagTrust trust = trust();
         try (Batch<VerifiedTree> batch = parallel.start(lock.entries(), LockEntry::source, e -> {
+            // The recorded signer is enforced from the cache, without the network (ADR-0022).
+            trust.enforce(cache, e);
             Optional<VerifiedTree> known = recorded(cache, e);
             if (known.isPresent()) {
                 return known.get();
@@ -1081,6 +1130,20 @@ public final class Workspace {
         manifest = null;
         members = null;
         combined = null;
+        trust = null;
+    }
+
+    /** A tree materialized for the lock and the signer to record for its tag. */
+    private record Signed(Materialized tree, String signer) {}
+
+    /**
+     * The signer to record for {@code p}, checked through {@code from}. A settled package is
+     * checked from the cache; when the cache lacks its tag object (a mirror written before
+     * ING-50), the host is asked for it.
+     */
+    private static String signer(TagTrust trust, PackageSource from, PackageSource online, ResolvedPackage p, String recorded) {
+        return trust.check(from, from == online ? null : online, p.ref(), p.version(), p.tag() == null ? "" : p.tag(), p.commit(),
+                recorded);
     }
 
     private static boolean declares(Manifest m, String path) {
@@ -1166,6 +1229,9 @@ public final class Workspace {
             Optional<LockEntry> old = before.find(e.path());
             if (old.isEmpty()) {
                 notes.add("adds " + e.path() + " " + e.version());
+            } else if (!old.get().equals(e) && old.get().equals(e.withSigner(old.get().signer()))) {
+                notes.add("changes the signer of " + e.path() + " from " + (old.get().signer().isEmpty() ? "none" : old.get().signer())
+                        + " to " + (e.signer().isEmpty() ? "none" : e.signer()));
             } else if (!old.get().equals(e)) {
                 notes.add("changes " + e.path() + " " + old.get().version() + " to " + e.version());
             }

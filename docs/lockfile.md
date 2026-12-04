@@ -60,6 +60,7 @@ package in `ingot.lock` carries the same kind of stamp.
 | `tag` | The tag the version came from (`lib/v1.2.0` for a package in `lib`). Empty for `rev`. |
 | `commit` | The full commit id the tag pointed at. |
 | `hash` | `sha256:` content hash of the tree at that commit. |
+| `signer` | The key that signed the tag, `ssh:SHA256:...` or `openpgp:<fingerprint>`, when a [trust policy](trust.md) verified it. Written only then; absent otherwise. |
 | `dependencies` | Package paths this version requires, sorted. Maven coordinates are not listed. |
 | `maven-inputs`, `[[maven]]` | Maven artifacts resolved for standalone mode; see [Maven artifacts](#maven-artifacts). Absent in other modes. |
 | `[[processor]]` | Annotation processor jars of packages that declare processors; see [Annotation processors](#annotation-processors). Absent without them. |
@@ -209,6 +210,7 @@ build such a package; upgrade every machine and CI job before adding the first o
 | A package is no longer needed | Removes it | Fails: the lock is out of date |
 | A locked tag now points at another commit | **Fails**, naming both commits | **Fails** |
 | Fetched content does not match `hash` | **Fails** | **Fails** |
+| The tag's signer differs from `signer` ([trust policy](trust.md#signer-changes)) | **Fails** unless `--refresh --accept-signer` | **Fails** |
 
 With the [fast path](#the-fast-path) and [settled packages](#settled-packages), a moved
 tag is detected the next time that package's git host is consulted (at the latest by

@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.manifest;
 
+import br.com.febasi.ingot.trust.TrustInfo;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,11 +17,14 @@ import java.util.Optional;
  * @param build the {@code [build]} table: the annotation processors this package's sources need (ADR-0020)
  * @param allowedProcessors {@code [allow-processors]}: for each package path, the processors
  *     ({@code group:artifact}) it may run; only the root manifest's table counts (ADR-0020)
+ * @param trust {@code [trust]}, {@code [trust-signers]} and {@code [trust-packages]}: whom the
+ *     project trusts to sign the tags it locks; only the root manifest's count (ADR-0022)
  */
 public record Manifest(String source, PackageInfo pkg, List<Dependency> dependencies, List<Dependency> devDependencies,
         WorkspaceInfo workspace, List<MavenRepository> mavenRepositories, BuildInfo build,
-        Map<String, List<String>> allowedProcessors) {
+        Map<String, List<String>> allowedProcessors, TrustInfo trust) {
     public Manifest {
+        trust = trust == null ? TrustInfo.NONE : trust;
         dependencies = List.copyOf(dependencies);
         devDependencies = List.copyOf(devDependencies);
         mavenRepositories = mavenRepositories == null ? List.of() : List.copyOf(mavenRepositories);
@@ -30,6 +34,13 @@ public record Manifest(String source, PackageInfo pkg, List<Dependency> dependen
             allowedProcessors.forEach((k, v) -> allowed.put(k, List.copyOf(v)));
         }
         allowedProcessors = java.util.Collections.unmodifiableMap(allowed);
+    }
+
+    /** A manifest without trust declarations. */
+    public Manifest(String source, PackageInfo pkg, List<Dependency> dependencies, List<Dependency> devDependencies,
+            WorkspaceInfo workspace, List<MavenRepository> mavenRepositories, BuildInfo build,
+            Map<String, List<String>> allowedProcessors) {
+        this(source, pkg, dependencies, devDependencies, workspace, mavenRepositories, build, allowedProcessors, TrustInfo.NONE);
     }
 
     /** A manifest without {@code [build]} or {@code [allow-processors]}. */

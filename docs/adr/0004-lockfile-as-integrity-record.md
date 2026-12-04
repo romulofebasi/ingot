@@ -15,6 +15,7 @@ With MVS the versions are reproducible from manifests alone (ADR-0003). What is 
 ## Decision
 
 1. `ingot.lock` records, per package: path, version, source URL, tag, full commit id, content hash and sorted dependency paths.
+   Amended 2026-12-04 (ING-50): with a trust policy, an entry also records the `signer` of its tag, written only for a verified tag, so `lock-version` stays `1`; a change of signer is accepted only with `--refresh` and an explicit acknowledgment ([ADR-0022](./0022-signed-tags-and-trust-policy.md), [trust.md](../trust.md)).
 2. The content hash is SHA-256 over the sorted list of `path NUL hex(sha256(content)) LF`, independent of the git object format.
    Amended 2026-11-30 (ING-21): for a package in a repository subdirectory the tree is that subdirectory, with paths relative to it, so the hash still covers exactly what is built; such an entry records `subdir`, written only for it, so every other entry and `lock-version = 1` are unchanged ([ADR-0016](./0016-subdirectory-packages-and-workspaces.md)).
 3. A tag that points at a different commit than the lock records is always an error. Accepting it requires deleting the entry by hand.

@@ -28,6 +28,7 @@ grouped by what you are doing.
 | :-- | :-- |
 | [Lockfile](lockfile.md) | The `ingot.lock` format, the hallmark and the verification rules |
 | [Security model](security.md) | What Ingot protects against, what it does not, and the git binary it runs |
+| [Signed tags](trust.md) | The trust policy, recorded signers and signer changes |
 | [Freshness](freshness.md) | `ingot outdated`, `ingot update` and update hints |
 | [Why](why.md) | `ingot why` and `why-not`: the requirement chain behind each version |
 | [SBOM and licenses](sbom.md) | `ingot sbom` (CycloneDX, SPDX), `ingot licenses` and license policies |

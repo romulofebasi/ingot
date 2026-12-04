@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/romulofebasi/ingot/main/schemas/ingot.trust-1.schema.json",
+  "title": "Ingot trust policy file",
+  "description": "An organization trust policy (ADR-0022, docs/trust.md#organization-policy-files), included by a root ingot.toml under [trust] policy and pinned by its SHA-256. Unknown keys are errors.",
+  "type": "object",
+  "required": [
+    "trust-version"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "trust-version": {
+      "description": "The format version; this schema describes 1.",
+      "const": 1
+    },
+    "trust-signers": {
+      "$ref": "ingot.toml.schema.json#/$defs/trustSigners"
+    },
+    "trust-packages": {
+      "$ref": "ingot.toml.schema.json#/$defs/trustPackages"
+    }
+  }
+}

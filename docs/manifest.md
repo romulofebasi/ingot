@@ -298,6 +298,34 @@ name = "billing"
   them. The language server reports a package you have not allowed and completes the
   `[allow-processors]` line for it.
 
+## Signed tags: `[trust]`
+
+The root manifest can require that every locked tag is signed by a key it trusts. The signer
+is recorded in `ingot.lock`, and a change of signer is never accepted silently
+([signed tags and the trust policy](trust.md), [ADR-0022](adr/0022-signed-tags-and-trust-policy.md)):
+
+```toml
+[package]
+name = "billing"
+
+[dependencies]
+"github.com/acme/money-java" = "1.4.0"
+
+[trust]
+mode = "report"
+
+[trust-signers]
+alice = { ssh = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDFul54dNrhPnaqJywvaAmfnu6tfolqgROJCAj98supF alice@acme.com" }
+
+[trust-packages]
+"github.com/acme" = ["alice"]
+```
+
+`[trust]` takes `mode` (`off`, `report` or `require`, default `require`) and `policy`, an
+organization policy file pinned by hash. `[trust-signers]` names SSH and OpenPGP keys;
+`[trust-packages]` maps a package path, a path prefix or `*` to the signers that may sign it,
+or to `"unsigned"`. Only the root manifest's tables count. [trust.md](trust.md) has every rule.
+
 ## `[workspace]`
 
 A repository that holds several packages can build them together. Its root manifest lists

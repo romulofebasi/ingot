@@ -41,7 +41,11 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
         List<ProcessorPath> processorPaths) {
     public static final String FILE_NAME = "ingot.lock";
     public static final int FORMAT = 1;
-    private static final Set<String> KEYS = Set.of("path", "version", "source", "subdir", "tag", "commit", "hash", "dependencies");
+    private static final Set<String> KEYS = Set.of("path", "version", "source", "subdir", "tag", "commit", "hash", "signer",
+            "dependencies");
+    /** A recorded signer (ADR-0022): an SSH key fingerprint or a full OpenPGP fingerprint. */
+    private static final java.util.regex.Pattern SIGNER = java.util.regex.Pattern.compile(
+            "ssh:SHA256:[A-Za-z0-9+/]{43}|openpgp:([0-9A-F]{40}|[0-9A-F]{64})");
     private static final Set<String> MAVEN_KEYS = Set.of("artifact", "version", "scope", "repository", "hash", "dependencies");
     private static final Set<String> PROCESSOR_KEYS = Set.of("package", "artifact", "version", "hash");
     private static final Set<String> PROCESSOR_PATH_KEYS = Set.of("package", "processors", "digest");
@@ -98,6 +102,10 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
         lines.sort(Comparator.naturalOrder());
         StringBuilder sb = new StringBuilder(INPUTS_DOMAIN);
         lines.forEach(sb::append);
+        if (root.trust().declared()) {
+            // Only with trust declarations (ADR-0022), so the digest of every earlier lock is unchanged.
+            sb.append(root.trust().canonical());
+        }
         sb.append(packages(new Lockfile(entries).entries()));
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(sb.toString().getBytes(StandardCharsets.UTF_8));
@@ -205,6 +213,11 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
             field(sb, "tag", e.tag());
             field(sb, "commit", e.commit());
             field(sb, "hash", e.hash());
+            if (!e.signer().isEmpty()) {
+                // Written only for a tag a trust policy verified (ADR-0022): every other entry is
+                // byte for byte what Ingot 0.8 wrote.
+                field(sb, "signer", e.signer());
+            }
             list(sb, "dependencies", e.dependencies());
         }
         return sb.toString();
@@ -327,9 +340,14 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
                 throw new TomlException(t.entry("subdir").valuePosition(), "subdir: " + problem);
             }
         }
+        String signer = optional(t, "signer");
+        if (!signer.isEmpty() && !SIGNER.matcher(signer).matches()) {
+            throw new TomlException(t.entry("signer").valuePosition(),
+                    "signer must be ssh:SHA256:<fingerprint> or openpgp:<full fingerprint>; regenerate the file with `ingot lock`");
+        }
         return new LockEntry(required(t, "path", "package"), required(t, "version", "package"), required(t, "source", "package"),
                 subdir, optional(t, "tag"), required(t, "commit", "package"), required(t, "hash", "package"),
-                strings(t, "dependencies"));
+                strings(t, "dependencies"), signer);
     }
 
     private static MavenLockEntry mavenEntry(TomlTable t) {
