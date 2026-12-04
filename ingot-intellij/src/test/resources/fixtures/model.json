@@ -1,0 +1,103 @@
+{
+  "schema": "ingot.model/1",
+  "root": {
+    "name": "billing",
+    "module": "com.acme.billing",
+    "java": "25",
+    "directory": "/work/billing",
+    "dependencies": ["github.com/acme/money-java", "github.com/acme/mono/lib"],
+    "devDependencies": ["github.com/acme/test-kit"],
+    "maven": [
+      { "coordinate": "com.fasterxml.jackson.core:jackson-databind", "version": "2.18.2", "scope": "main", "providedBy": null },
+      { "coordinate": "com.acme:money", "version": "1.2.0", "scope": "main", "providedBy": "github.com/acme/money-java" }
+    ],
+    "aFieldFromALaterVersion": { "ignored": [1, 2.5, true, null] }
+  },
+  "packages": [
+    {
+      "path": "github.com/acme/decimal-java",
+      "name": "decimal-java",
+      "module": "com.acme.decimal",
+      "java": "25",
+      "version": "0.9.0",
+      "tag": "v0.9.0",
+      "commit": "5be27d4f0c1a2b3c4d5e6f708192a3b4c5d6e7f8",
+      "hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "source": "https://github.com/acme/decimal-java.git",
+      "directory": null,
+      "dependencies": [],
+      "maven": [],
+      "provides": []
+    },
+    {
+      "path": "github.com/acme/mono/lib",
+      "name": "lib",
+      "java": "25",
+      "version": "1.2.0",
+      "tag": "lib/v1.2.0",
+      "commit": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432",
+      "source": "https://github.com/acme/mono.git",
+      "subdir": "lib",
+      "directory": null,
+      "dependencies": ["github.com/acme/decimal-java"],
+      "maven": [],
+      "provides": []
+    },
+    {
+      "path": "github.com/acme/money-java",
+      "name": "money-java",
+      "module": "com.acme.money",
+      "java": "25",
+      "version": "1.4.2",
+      "tag": "v1.4.2",
+      "commit": "a91f3c0b2d4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a",
+      "hash": "sha256:41d7000000000000000000000000000000000000000000000000000000009b3c",
+      "source": "https://github.com/acme/money-java.git",
+      "directory": null,
+      "dependencies": ["github.com/acme/decimal-java", "github.com/acme/servlet-api"],
+      "dependencyKinds": { "github.com/acme/servlet-api": { "kind": "compile-only" } },
+      "maven": [
+        { "coordinate": "org.slf4j:slf4j-simple", "version": "2.0.16", "scope": "main", "providedBy": null, "kind": "runtime-only" }
+      ],
+      "provides": ["maven:com.acme:money"]
+    },
+    {
+      "path": "github.com/acme/servlet-api",
+      "name": "servlet-api",
+      "java": "25",
+      "version": "4.0.0",
+      "tag": "v4.0.0",
+      "commit": "0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b",
+      "source": "https://github.com/acme/servlet-api.git",
+      "directory": null,
+      "dependencies": [],
+      "maven": [],
+      "provides": []
+    },
+    {
+      "path": "github.com/acme/test-kit",
+      "name": "test-kit",
+      "java": "25",
+      "version": "3.1.0",
+      "tag": "v3.1.0",
+      "commit": "c3d2e1f00112233445566778899aabbccddeeff0",
+      "source": "https://github.com/acme/test-kit.git",
+      "directory": null,
+      "dependencies": [],
+      "maven": [],
+      "provides": []
+    }
+  ],
+  "members": [
+    {
+      "path": "github.com/acme/billing/api",
+      "name": "billing-api",
+      "java": "25",
+      "subdir": "api",
+      "directory": "/work/billing/api",
+      "dependencies": ["github.com/acme/money-java"],
+      "devDependencies": [],
+      "maven": []
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+<idea-plugin>
+    <id>br.com.febasi.ingot</id>
+    <name>Ingot</name>
+    <vendor url="https://github.com/romulofebasi/ingot">Febasi</vendor>
+    <description><![CDATA[
+<p>Ingot is a git-native dependency layer for the JVM. This plugin shows the project's Ingot
+graph and keeps <code>ingot.lock</code> in view:</p>
+<ul>
+  <li>A dependency graph tool window: packages, versions, commits, git or Maven, and why a version was selected.</li>
+  <li>Notifications when <code>ingot.lock</code> no longer matches <code>ingot.toml</code>, or a locked tag moved.</li>
+  <li>Add Dependency from Git: list a repository's version tags, write the dependency and lock.</li>
+  <li>Editing support for <code>ingot.toml</code> through <code>ingot lsp</code>, in IDEs with the LSP API.</li>
+</ul>
+<p>Everything comes from the <code>ingot</code> command, which must be installed. The plugin never
+resolves on its own, runs nothing in untrusted projects, and contacts git hosts only when you ask.</p>
+]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends optional="true" config-file="ingot-lsp.xml">com.intellij.modules.lsp</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="Ingot" anchor="right" icon="AllIcons.Nodes.PpLib"
+                    factoryClass="br.com.febasi.ingot.intellij.ui.IngotToolWindowFactory"/>
+        <notificationGroup id="Ingot" displayType="BALLOON"/>
+        <applicationConfigurable parentId="tools" id="br.com.febasi.ingot.settings" displayName="Ingot"
+                                 instance="br.com.febasi.ingot.intellij.settings.IngotConfigurable"/>
+        <postStartupActivity implementation="br.com.febasi.ingot.intellij.IngotStartup"/>
+    </extensions>
+
+    <projectListeners>
+        <listener class="br.com.febasi.ingot.intellij.ManifestWatcher"
+                  topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
+    </projectListeners>
+
+    <actions>
+        <group id="Ingot.Menu" text="Ingot" popup="true">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+            <action id="Ingot.AddDependency" class="br.com.febasi.ingot.intellij.actions.AddDependencyAction"
+                    text="Add Dependency from Git..." description="Pick a git package and version, add it to ingot.toml and run ingot lock"
+                    icon="AllIcons.General.Add"/>
+            <action id="Ingot.Lock" class="br.com.febasi.ingot.intellij.actions.SimpleActions$Lock"
+                    text="Run ingot lock" description="Resolve and write ingot.lock" icon="AllIcons.Actions.Execute"/>
+            <action id="Ingot.CheckUpdates" class="br.com.febasi.ingot.intellij.actions.SimpleActions$CheckUpdates"
+                    text="Check for Updates" description="Compare every locked package with its git host (ingot outdated)"
+                    icon="AllIcons.Actions.CheckOut"/>
+            <action id="Ingot.Refresh" class="br.com.febasi.ingot.intellij.actions.SimpleActions$Refresh"
+                    text="Refresh Graph" description="Read the lock state and the graph again, offline"
+                    icon="AllIcons.Actions.Refresh"/>
+        </group>
+    </actions>
+</idea-plugin>

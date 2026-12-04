@@ -119,7 +119,7 @@ latest release, or run `scripts/install.sh`, which checks it against `SHA256SUMS
 | **Signed and trusted** | Tags verified against your trust policy (SSH and OpenPGP), the signer recorded in the lock, and a changed signer never accepted silently. [Trust](docs/trust.md) |
 | **Nothing to install** | The Gradle plugin and the Maven extension come from Maven Central with Ingot inside; your build stays as it is, Maven artifacts stay with Maven, and the CLI is optional. [Install](docs/install.md) |
 | **Standalone and native** | `ingot build`, `test`, `run`, `package` without build scripts; a native CLI that needs no JVM to start. [Standalone](docs/standalone.md) |
-| **Every editor** | IntelliJ, Eclipse, VS Code and NetBeans through the bridges; `ingot ide sync` and `ingot lsp` for the rest; a JSON Schema for `ingot.toml`. [IDE integration](docs/ide-integration.md) |
+| **Every editor** | IntelliJ, Eclipse, VS Code and NetBeans through the bridges; `ingot ide sync` and `ingot lsp` for the rest; a JSON Schema for `ingot.toml`; an IntelliJ plugin with the dependency graph. [IDE integration](docs/ide-integration.md) |
 | **Fast and offline** | No network when the lock answers, one copy of each file on disk, parallel git per host, compiled packages reused across projects. [Benchmarks](docs/benchmarks.md) |
 | **CI without credentials** | Vendoring, verified bundles and a trusted export for pull-request builds; shared caches. [CI recipes](docs/ci.md) |
 | **Stay current** | `ingot outdated`, `ingot update`, and a daily one-line hint that never phones home. [Freshness](docs/freshness.md) |

@@ -1,0 +1,6 @@
+<!-- Loaded only when the IDE has the IntelliJ Platform LSP API (com.intellij.modules.lsp). -->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <platform.lsp.integrationProvider implementation="br.com.febasi.ingot.intellij.lsp.IngotLspIntegrationProvider"/>
+    </extensions>
+</idea-plugin>

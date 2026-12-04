@@ -22,6 +22,7 @@ grouped by what you are doing.
 | [Maven artifacts in standalone mode](maven-artifacts.md) | `ingot-maven-resolver`, mediation, `provides`, repositories, credentials, the `[[maven]]` lock section |
 | [Build customization](build-customization.md) | Where scopes, exclusions, shading, ProGuard, signing and other build steps live in each mode |
 | [IDE integration](ide-integration.md) | IntelliJ, Eclipse, VS Code and others: bridges, `ingot ide sync`, `ingot lsp` |
+| [IntelliJ plugin](intellij-plugin.md) | The dependency graph tool window, lock notifications and Add Dependency from Git |
 
 ## Lock, verify and trust
 

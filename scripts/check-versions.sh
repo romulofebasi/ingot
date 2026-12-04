@@ -24,6 +24,7 @@ check .github/workflows/native.yml "$(major "$(sed -n 's/^ *java-version: *//p' 
 check .github/workflows/release.yml "$(major "$(sed -n 's/^ *java-version: *//p' .github/workflows/release.yml | sort -u)")"
 check .github/workflows/publish-dry-run.yml "$(major "$(sed -n 's/^ *java-version: *//p' .github/workflows/publish-dry-run.yml | sort -u)")"
 check .github/workflows/publish-smoke.yml "$(major "$(sed -n 's/^ *java-version: *//p' .github/workflows/publish-smoke.yml | sort -u)")"
+check .github/workflows/intellij.yml "$(major "$(sed -n 's/^ *java-version: *//p' .github/workflows/intellij.yml)")"
 
 [ "$status" = 0 ] && printf 'check-versions: Java %s everywhere\n' "$expected"
 exit "$status"

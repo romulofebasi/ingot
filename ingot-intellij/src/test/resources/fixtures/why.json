@@ -1,0 +1,27 @@
+{
+  "schema": "ingot.why/1",
+  "path": "github.com/acme/decimal-java",
+  "status": "selected",
+  "version": "0.9.0",
+  "commit": "5be27d4f0c1a2b3c4d5e6f708192a3b4c5d6e7f8",
+  "lock": "current",
+  "decisive": {
+    "by": "package", "package": "github.com/acme/money-java", "version": "1.4.2", "selected": true,
+    "file": "github.com/acme/money-java@a91f3c0b2d4e/ingot.toml", "line": 9,
+    "requires": "github.com/acme/decimal-java", "requirement": "0.9.0", "kind": "compile", "effect": "decisive"
+  },
+  "chain": [
+    {
+      "by": "root", "package": null, "version": null, "selected": true, "file": "ingot.toml", "line": 7,
+      "requires": "github.com/acme/money-java", "requirement": "1.4.0", "kind": "compile", "effect": "satisfied"
+    },
+    {
+      "by": "package", "package": "github.com/acme/money-java", "version": "1.4.2", "selected": true,
+      "file": "github.com/acme/money-java@a91f3c0b2d4e/ingot.toml", "line": 9,
+      "requires": "github.com/acme/decimal-java", "requirement": "0.9.0", "kind": "compile", "effect": "decisive"
+    }
+  ],
+  "others": [],
+  "replaces": [],
+  "providedBy": null
+}

@@ -29,7 +29,7 @@ flowchart TB
 | 1. Schema | v0.4.0 | Completion, hover docs and validation in `ingot.toml` | None (SchemaStore) |
 | 2. `ide sync` | v0.4.0 | Standalone Ingot projects open in any jdt.ls editor and IntelliJ | None |
 | 3. `ingot lsp` | v0.4.0 | Version completion from real git tags, lock drift, quick fixes | A few lines of client config |
-| 3. IntelliJ plugin | v1.0.0 | Dependency graph, "add from git" action, notifications | Not applicable |
+| 3. IntelliJ plugin | v1.0.0 | Dependency graph, "add from git" action, lock notifications ([IntelliJ plugin](intellij-plugin.md)) | Not applicable |
 
 ## Tier 0: through Gradle and Maven
 
@@ -351,27 +351,8 @@ Without writing a plugin, install LSP4IJ and add a server under Settings, Langua
 Frameworks, Language Servers: command `ingot lsp`, and a file name pattern mapping for
 `ingot.toml` (language TOML).
 
-A plugin built on the IntelliJ Platform LSP API registers the same command:
-
-```kotlin
-class IngotLspSupport : LspServerSupportProvider {
-    override fun fileOpened(project: Project, file: VirtualFile, starter: LspServerSupportProvider.LspServerStarter) {
-        if (file.name == "ingot.toml") starter.ensureServerStarted(IngotLspDescriptor(project))
-    }
-}
-
-private class IngotLspDescriptor(project: Project) : ProjectWideLspServerDescriptor(project, "Ingot") {
-    override fun isSupportedFile(file: VirtualFile) = file.name == "ingot.toml"
-    override fun createCommandLine() = GeneralCommandLine("ingot", "lsp")
-}
-```
-
-```xml
-<depends>com.intellij.modules.lsp</depends>
-<extensions defaultExtensionNs="com.intellij">
-  <platform.lsp.serverSupportProvider implementation="IngotLspSupport"/>
-</extensions>
-```
+The [Ingot plugin](intellij-plugin.md) registers `ingot lsp` for `ingot.toml` through the
+IntelliJ Platform LSP API, in IDEs that have it.
 
 ### Neovim
 
@@ -459,9 +440,10 @@ Then keep Taplo next to it in `settings.json`:
 
 ### The IntelliJ plugin
 
-The IntelliJ plugin (v1.0.0) adds what LSP cannot express: a dependency graph tool
-window, actions such as "Add dependency from git URL", and notifications when the lock
-drifts after a `git pull`.
+The IntelliJ plugin adds what LSP cannot express: a dependency graph tool window, an "Add
+Dependency from Git" action, and notifications when the lock drifts after a `git pull`. It
+reads everything from the CLI (`ingot model`, `ingot why`, `ingot outdated`, `ingot lsp`) and
+never resolves on its own. Features, setup and how it is built: [IntelliJ plugin](intellij-plugin.md).
 
 ## Design rules for every integration
 

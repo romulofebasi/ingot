@@ -27,6 +27,7 @@ sh scripts/check-versions.sh       # Java pin consistency
 sh scripts/bench.sh --quick        # benchmarks, never part of check (docs/benchmarks.md)
 sh scripts/compare.sh              # comparison with Maven and Gradle, speed and setup cost
 ./gradlew :ingot-cli:nativeSmokeTest  # native image + smoke test (GraalVM, not part of check)
+./gradlew -p ingot-intellij check verifyPlugin  # IntelliJ plugin, a separate build (docs/intellij-plugin.md)
 ```
 
 A new resource, reflective call or proxy reachable from the CLI needs an entry in
