@@ -52,11 +52,20 @@ reflective code that the image would have to describe. So the image does not con
 the image, the compiler would not. When the class is absent, the native binary hands the
 whole command line to a JVM:
 
-- the JVM jars are the `lib/` directory next to the binary (the release archive's layout) or
-  `../lib/ingot` relative to it (where `scripts/install.sh` and the Homebrew formula put them);
-- the JVM is `JAVA_HOME/bin/java`, or `java` on `PATH`; it must be a JDK, since it compiles;
+- the JVM jars are the `lib/` directory next to the binary (the release archive's layout, which
+  `scripts/install.ps1` and Scoop keep) or `../lib/ingot` relative to it (where
+  `scripts/install.sh` and the Homebrew formula put them);
+- the JVM is `JAVA_HOME/bin/java`, or `java` on `PATH` (`java.exe` on Windows); it must be a
+  JDK, since it compiles;
 - `ingot -C <dir> <command> <args>` runs there with the same standard streams and environment,
-  and its exit code is the binary's; `INGOT_DELEGATED=1` keeps it from delegating again.
+  and its exit code is the binary's; `INGOT_DELEGATED=1` keeps it from delegating again;
+- the arguments travel in a temporary file that `INGOT_DELEGATED_ARGS` names, not on the
+  JVM's command line, so spaces, quotes and backslashes reach the command unchanged on every
+  system (a Windows command line is one string each program splits by its own rules); no
+  shell is involved;
+- if the binary is interrupted (Ctrl-C) or, on macOS and Linux, sent `SIGTERM`, the JVM and
+  every process it started end with it, children included (Windows has no process group that
+  would reach them). A binary killed outright (`kill -9`, Task Manager) cannot clean up.
 
 The hand-off costs one JVM start-up (71 ms for `ingot --version` on the JVM launcher in the
 table below) on top of what the JVM distribution measures in
@@ -143,7 +152,19 @@ The continuous benchmarks are ING-24 and ING-26.
 
 ## Platforms
 
-Release archives are built for macOS arm64 and x64 and Linux x64 and arm64 on GitHub-hosted
-runners (`.github/workflows/native.yml`). Linux builds run on Ubuntu 22.04 and need glibc
-2.35 or newer. Windows x64 is planned for v1.0.0 ([ADR-0028](adr/0028-windows-support.md)). Every platform needs `git` on `PATH` at run time,
+Release archives are built for macOS arm64 and x64, Linux x64 and arm64, and, from v1.0.0,
+Windows x64 on GitHub-hosted runners (`.github/workflows/native.yml`). Linux builds run on
+Ubuntu 22.04 and need glibc 2.35 or newer. Every platform needs `git` on `PATH` at run time,
 as the JVM distribution does.
+
+Windows x64 ([ADR-0028](adr/0028-windows-support.md), ING-66):
+
+- the archive is `ingot-<version>-windows-x64.zip`, with `ingot.exe` and `lib/` in the same
+  layout as the other archives; `native-image` builds it with the MSVC toolchain, so a local
+  build needs Visual Studio or its Build Tools with the C++ workload;
+- the JVM hand-off looks for `java.exe` in `JAVA_HOME\bin`, then on `Path`;
+- the smoke test is `scripts/native-smoke.ps1`, the PowerShell twin of `native-smoke.sh`, which
+  `nativeSmokeTest` runs on Windows;
+- output to a pipe or a file is UTF-8 as everywhere else; output to a Windows console follows
+  the console's code page (`chcp`), so a console set to UTF-8 (`chcp 65001`) gets UTF-8;
+- Windows on Arm64 runs the x64 binary under emulation: GraalVM has no Windows Arm64 target.

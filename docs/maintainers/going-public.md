@@ -89,6 +89,8 @@ need a person. Run them in order; each is safe to repeat.
    - febasi-standards: the `ING` prefix row points to `febasi-labs/ingot`.
    - febasi-web-lp: the Ingot page links the public repository; the badges keep working.
    - Homebrew tap `febasi-labs/homebrew-tap` with the formula of the latest release.
+   - Scoop bucket `febasi-labs/scoop-bucket` with the manifest of the latest release
+     (`ingot.json`, [RELEASING.md](../../RELEASING.md#scoop-bucket)).
    - Announcement with the positioning, verbatim: **Git-native dependencies for the JVM.
      Drop-in for Gradle and Maven.**
 

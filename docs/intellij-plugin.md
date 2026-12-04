@@ -52,8 +52,10 @@ The executable is, in order: the path in Settings, Tools, Ingot (used alone when
 wrong path is reported instead of replaced), the first `ingot` on the `PATH` of your login
 shell, `$INGOT_INSTALL_DIR`, `~/.local/bin` (where `scripts/install.sh` installs), then the
 Homebrew prefixes (`/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`).
-On Windows only `ingot.exe` is accepted: a `.bat` or `.cmd` runs through `cmd.exe`, which
-would parse the arguments as a command line.
+On Windows the Homebrew prefixes are replaced by `%LOCALAPPDATA%\Programs\ingot` (where
+`scripts/install.ps1` installs) and the Scoop shims (`%SCOOP%\shims`, or `~\scoop\shims`), and
+only `ingot.exe` is accepted: a `.bat` or `.cmd` runs through `cmd.exe`, which would parse
+the arguments as a command line.
 
 - The command runs with a fixed argument list, without a shell, in the project directory, with
   the environment of your login shell (so `INGOT_HOME`, `INGOT_GIT` and git's credential
