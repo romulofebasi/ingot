@@ -12,7 +12,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** ING-45: writes below a tree never follow a link, whoever planted it, on every file system. */
+/**
+ * ING-45: writes below a tree never follow a link, whoever planted it, on every file system. ING-65: a
+ * tree with a name Windows cannot hold is refused on every system alike.
+ */
 class SafeTreeTest {
     @TempDir
     Path tmp;
@@ -91,5 +94,37 @@ class SafeTreeTest {
         assertThrows(IngotException.class, () -> SafeTree.checkFolding(List.of("src/A.java", "src/a.java"), "the tree"));
         assertThrows(IngotException.class, () -> SafeTree.checkFolding(List.of("Lib", "lib/x"), "the tree"));
         SafeTree.checkFolding(List.of("src/a/One.java", "src/a/Two.java", "src/b.java"), "the tree");
+    }
+
+    @Test
+    void namesWindowsCannotHoldAreRefusedOnEverySystemWithOneMessage() {
+        List<String> refused = List.of("CON", "con", "src/Con.java", "aux.txt", "a/NUL", "nul.tar.gz", "PRN", "com1", "COM9.log",
+                "lpt1", "LPT9.x", "COM¹", "lpt².txt", "COM0", "CONIN$", "conout$.txt", "NUL .txt", "a/b.", "a./b",
+                "trailing ", "a/b:stream", "x<y", "x>y", "q\"uote", "pi|pe", "what?", "star*", "tab\tname", "bell\u0007");
+        for (String p : refused) {
+            IngotException e = assertThrows(IngotException.class, () -> SafeTree.checkFolding(List.of("ok.txt", p), "the tree"), p);
+            assertTrue(e.getMessage().startsWith("the tree has the path "), e.getMessage());
+            assertTrue(e.getMessage().contains("which Windows cannot hold; a tree with it is refused on every system"),
+                    e.getMessage());
+        }
+    }
+
+    @Test
+    void theMessageNamesThePathAndWhyItIsRefused() {
+        IngotException e = assertThrows(IngotException.class,
+                () -> SafeTree.checkFolding(List.of("src/main/resources/aux.properties"), "example.com/acme/lib at commit 1a2b3c"));
+        assertEquals("example.com/acme/lib at commit 1a2b3c has the path src/main/resources/aux.properties, whose name"
+                + " aux.properties is the reserved device name aux, which Windows cannot hold; a tree with it is refused on every"
+                + " system (docs/security.md#names-windows-cannot-hold)", e.getMessage());
+        IngotException control = assertThrows(IngotException.class, () -> SafeTree.checkFolding(List.of("a\u0001b"), "the tree"));
+        assertTrue(control.getMessage().contains("the path a\\u0001b, whose name a\\u0001b has a control character"),
+                control.getMessage());
+    }
+
+    @Test
+    void namesThatOnlyResembleReservedOnesAreKept() {
+        SafeTree.checkFolding(List.of("console/Main.java", "auxiliary.txt", "nullable/X.java", "COM10", "lpt10.txt", "com",
+                "CON_x", "a.CON", "prn-docs/a.md", "x.y.z", ".gitignore", ".hidden/a", "a b/c d.txt", "café/über.txt",
+                "COM⁴"), "the tree");
     }
 }
