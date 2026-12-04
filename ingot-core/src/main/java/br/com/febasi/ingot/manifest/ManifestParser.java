@@ -386,7 +386,8 @@ public final class ManifestParser {
         check(pkg, "name", NAME.matcher(name).matches(), "name must be lowercase letters, digits and '-', starting with a letter");
         String module = string(pkg, "module");
         if (module != null) {
-            check(pkg, "module", MODULE.matcher(module).matches(), "module must be a Java module name such as com.acme.money");
+            check(pkg, "module", MODULE.matcher(module).matches() && moduleName(module),
+                    "module must be a Java module name such as com.acme.money");
         }
         String java = string(pkg, "java");
         if (java != null) {
@@ -417,6 +418,20 @@ public final class ManifestParser {
         }
         return new PackageInfo(name, module, java == null ? PackageInfo.DEFAULT_JAVA : java,
                 string(pkg, "description"), string(pkg, "license"), provides, transport, main);
+    }
+
+    /**
+     * Whether the JDK accepts {@code name} as a module name: no segment is a reserved word such
+     * as {@code class} or {@code _}. A jar whose {@code Automatic-Module-Name} it refuses cannot be
+     * on a module path at all (ING-75).
+     */
+    private static boolean moduleName(String name) {
+        try {
+            java.lang.module.ModuleDescriptor.newAutomaticModule(name);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private static void check(TomlTable t, String key, boolean ok, String message) {

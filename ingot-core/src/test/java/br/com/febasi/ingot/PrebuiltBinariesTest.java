@@ -84,7 +84,7 @@ class PrebuiltBinariesTest {
     /** Builds the jar of HEAD as `ingot release --prebuilt` does and publishes it on the host. */
     private Prebuilt.Published publish(String path, String version) {
         OutputCache publisher = new OutputCache(tmp.resolve("publisher-home"), w -> {});
-        Prebuilt.Published p = Prebuilt.build(path, version, "25", money.directory(), List.of(), Map.of(), publisher);
+        Prebuilt.Published p = Prebuilt.build(path, version, "25", null, money.directory(), List.of(), Map.of(), publisher);
         host.put("v" + version + "/" + Prebuilt.jarName(MONEY, version), p.jar());
         host.put("v" + version + "/" + Prebuilt.sourcesName(MONEY, version), p.sources());
         return p;

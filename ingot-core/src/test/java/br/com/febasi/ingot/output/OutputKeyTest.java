@@ -35,15 +35,20 @@ class OutputKeyTest {
 
     /** One package of the build list, with the fields the key may depend on. */
     private record Pkg(String path, String version, String commit, String hash, String java, List<String> deps,
-            List<String> maven, String dir) {
+            List<String> maven, String dir, String module) {
+        Pkg(String path, String version, String commit, String hash, String java, List<String> deps, List<String> maven, String dir) {
+            this(path, version, commit, hash, java, deps, maven, dir, null);
+        }
+
         Pkg with(String field, String value) {
             return switch (field) {
-                case "version" -> new Pkg(path, value, commit, hash, java, deps, maven, dir);
-                case "commit" -> new Pkg(path, version, value, hash, java, deps, maven, dir);
-                case "hash" -> new Pkg(path, version, commit, value, java, deps, maven, dir);
-                case "java" -> new Pkg(path, version, commit, hash, value, deps, maven, dir);
-                case "maven" -> new Pkg(path, version, commit, hash, java, deps, List.of(value), dir);
-                case "dir" -> new Pkg(path, version, commit, hash, java, deps, maven, value);
+                case "version" -> new Pkg(path, value, commit, hash, java, deps, maven, dir, module);
+                case "commit" -> new Pkg(path, version, value, hash, java, deps, maven, dir, module);
+                case "hash" -> new Pkg(path, version, commit, value, java, deps, maven, dir, module);
+                case "java" -> new Pkg(path, version, commit, hash, value, deps, maven, dir, module);
+                case "maven" -> new Pkg(path, version, commit, hash, java, deps, List.of(value), dir, module);
+                case "dir" -> new Pkg(path, version, commit, hash, java, deps, maven, value, module);
+                case "module" -> new Pkg(path, version, commit, hash, java, deps, maven, dir, value);
                 default -> throw new IllegalArgumentException(field);
             };
         }
@@ -76,7 +81,7 @@ class OutputKeyTest {
                 deps.add(f.length > 1 ? new MavenDependency(gav[0], gav[1], gav[2], kind(f[1])) : new MavenDependency(gav[0], gav[1], gav[2]));
             }
             String name = p.path().substring(p.path().lastIndexOf('/') + 1);
-            Manifest manifest = new Manifest("", new PackageInfo(name, null, p.java(), null, null, List.of()), deps, List.of());
+            Manifest manifest = new Manifest("", new PackageInfo(name, p.module(), p.java(), null, null, List.of()), deps, List.of());
             resolved.add(new ResolvedPackage(new PackageRef(p.path(), "file:///" + name), p.version(), "v" + p.version(), p.commit(),
                     manifest, paths.stream().sorted().toList()));
             sources.put(p.path(), new Materialized(Path.of(p.dir()), p.hash()));
@@ -124,6 +129,19 @@ class OutputKeyTest {
         }
         assertNotEquals(before, key(change(BASE, "maven", "com.acme:helper:1.0.1"), APP), "a Maven artifact of the closure");
         assertNotEquals(before, plan("JDK 25.0.2", base()).get(APP).key(), "the JDK");
+    }
+
+    @Test
+    void theModuleNameEntersTheKeyOfItsPackageOnly() {
+        // ING-75: the name is written into the jar's manifest, so another name is another jar.
+        String before = key(base(), LIB);
+        String named = key(change(LIB, "module", "com.acme.lib"), LIB);
+        assertNotEquals(before, named);
+        assertNotEquals(named, key(change(LIB, "module", "com.acme.library"), LIB));
+        assertEquals(named, key(change(LIB, "module", "com.acme.lib"), LIB));
+        assertEquals("com.acme.lib", plan("JDK 25.0.1", change(LIB, "module", "com.acme.lib")).get(LIB).moduleName());
+        assertEquals("", plan("JDK 25.0.1", base()).get(LIB).moduleName());
+        assertEquals(key(base(), BASE), key(change(LIB, "module", "com.acme.lib"), BASE), "a package lib depends on");
     }
 
     @Test

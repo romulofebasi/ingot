@@ -155,6 +155,31 @@ class StandaloneBuildTest {
     }
 
     @Test
+    void aPackageWithAModuleNamesItsAutomaticModuleInItsJars() throws Exception {
+        // ING-75: a modular consumer can require the jar by the name [package] module declares.
+        manifest(app, "name = \"app\"\nmodule = \"com.acme.app\"\nmain = \"app.App\"", "", "");
+        write(app, "src/main/java/app/App.java", Samples.type("app.App", "public static void main(String[] args) {}"));
+
+        standalone(app).build(StandaloneBuild.Options.DEFAULT);
+        Path jar = app.resolve("build/libs/app.jar");
+        StandaloneBuild.Packaged thin = standalone(app).pack(StandaloneBuild.Options.DEFAULT, null, false);
+
+        for (Path j : List.of(jar, thin.jar())) {
+            try (JarFile f = new JarFile(j.toFile())) {
+                assertEquals("com.acme.app", f.getManifest().getMainAttributes().getValue("Automatic-Module-Name"), j.toString());
+                assertEquals("app.App", f.getManifest().getMainAttributes().getValue("Main-Class"));
+            }
+            assertEquals("com.acme.app", java.lang.module.ModuleFinder.of(j).findAll().iterator().next().descriptor().name());
+        }
+
+        manifest(app, "name = \"app\"\nmodule = \"com.acme.application\"\nmain = \"app.App\"", "", "");
+        assertEquals(1, standalone(app).build(StandaloneBuild.Options.DEFAULT).compiled(), "the module name is an input of the jar");
+        try (JarFile f = new JarFile(jar.toFile())) {
+            assertEquals("com.acme.application", f.getManifest().getMainAttributes().getValue("Automatic-Module-Name"));
+        }
+    }
+
+    @Test
     void anUnchangedBuildIsSkippedAndEveryInputChangeCompilesAgain() throws Exception {
         application();
         standalone(app).build(StandaloneBuild.Options.DEFAULT);

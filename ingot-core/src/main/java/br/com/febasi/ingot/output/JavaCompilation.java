@@ -96,7 +96,28 @@ final class JavaCompilation {
         for (Path p : files(root.resolve(JAVA))) {
             sourcesJar.putIfAbsent(relative(root.resolve(JAVA), p), read(p));
         }
-        return new Jars(zip(jar), zip(sourcesJar));
+        // ING-75: a jar that is not an explicit module takes its name from [package] module, so a
+        // modular consumer can require it; an explicit module names itself in module-info.class.
+        String automatic = jar.containsKey(MODULE_INFO) ? "" : o.moduleName();
+        return new Jars(zip(jar, manifest(automatic)), zip(sourcesJar));
+    }
+
+    /**
+     * The manifest of a jar: {@code Manifest-Version}, {@code Created-By} and, when
+     * {@code automaticModuleName} is not empty, {@code Automatic-Module-Name}, in that order.
+     * A line longer than 72 bytes continues on the next one, after a space (the JAR file
+     * specification); a module name is ASCII.
+     */
+    static byte[] manifest(String automaticModuleName) {
+        StringBuilder sb = new StringBuilder("Manifest-Version: 1.0\r\nCreated-By: Ingot\r\n");
+        if (!automaticModuleName.isEmpty()) {
+            String line = "Automatic-Module-Name: " + automaticModuleName;
+            sb.append(line, 0, Math.min(72, line.length())).append("\r\n");
+            for (int i = 72; i < line.length(); i += 71) {
+                sb.append(' ').append(line, i, Math.min(i + 71, line.length())).append("\r\n");
+            }
+        }
+        return sb.append("\r\n").toString().getBytes(StandardCharsets.UTF_8);
     }
 
     /** The options of a package that runs processors: {@link #OPTIONS} with {@code -proc:full}, then each {@code -A}. */
@@ -156,6 +177,11 @@ final class JavaCompilation {
             };
             List<String> options = new ArrayList<>(List.of("--release", o.release()));
             options.addAll(options(o));
+            if (module) {
+                // javac compiles a module-info.java only from a source path: the package's own
+                // tree, whose every source is on the command line already.
+                options.set(options.indexOf("-sourcepath") + 1, o.sources().resolve(JAVA).toString());
+            }
             StringWriter notes = new StringWriter();
             Boolean ok = javac.getTask(notes, memory, diagnostics, options, null, standard.getJavaFileObjectsFromPaths(sources))
                     .call();
@@ -271,12 +297,18 @@ final class JavaCompilation {
     }
 
     private static final String MANIFEST = "META-INF/MANIFEST.MF";
+    private static final String MODULE_INFO = "module-info.class";
+
+    /** {@link #zip(SortedMap, byte[])} with the plain manifest, which names no module. */
+    static byte[] zip(SortedMap<String, byte[]> files) {
+        return zip(files, manifest(""));
+    }
 
     /**
-     * A jar with a manifest first, a directory entry for every parent, entries sorted and every
-     * time fixed: the bytes depend on the content only.
+     * A jar with {@code manifest} first, a directory entry for every parent, entries sorted and
+     * every time fixed: the bytes depend on the content only.
      */
-    static byte[] zip(SortedMap<String, byte[]> files) {
+    static byte[] zip(SortedMap<String, byte[]> files, byte[] manifest) {
         SortedMap<String, byte[]> all = new TreeMap<>(files);
         all.remove(MANIFEST);
         TreeSet<String> directories = new TreeSet<>();
@@ -289,7 +321,7 @@ final class JavaCompilation {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
             entry(zip, "META-INF/", null);
-            entry(zip, MANIFEST, "Manifest-Version: 1.0\r\nCreated-By: Ingot\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+            entry(zip, MANIFEST, manifest);
             SortedMap<String, byte[]> entries = new TreeMap<>();
             directories.forEach(d -> entries.put(d, null));
             entries.putAll(all);

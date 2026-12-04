@@ -37,7 +37,7 @@ setup.
 | Key | Required | Meaning |
 | :-- | :-- | :-- |
 | `name` | yes | Short name: lowercase letters, digits and `-`, starting with a letter. Used for display and generated project names. |
-| `module` | no | JPMS module name (or `Automatic-Module-Name`), for example `com.acme.money`. |
+| `module` | no | JPMS module name, for example `com.acme.money`; each segment a Java identifier that is not a reserved word (`class`, `_`). When the package has no `module-info.java`, every jar Ingot compiles from it (binary mode, `ingot build`, prebuilt jars) names it as `Automatic-Module-Name`, so a modular consumer can `requires com.acme.money;`. With a `module-info.java` the module names itself and the manifest is unchanged. |
 | `java` | no | Java release the package targets, as `javac --release`. Default `25`. |
 | `description` | no | One sentence. |
 | `license` | no | SPDX expression. |

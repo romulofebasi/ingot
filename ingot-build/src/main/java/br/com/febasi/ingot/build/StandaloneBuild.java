@@ -532,6 +532,9 @@ public final class StandaloneBuild {
         Fingerprint f = new Fingerprint().line("main").line("compiler " + Javac.compilerId())
                 .line("options " + String.join(" ", options)).line("main-class " + u.main())
                 .tree("java", u.src("main", "java")).tree("resources", u.src("main", "resources")).classpath("compile", classpath);
+        if (u.manifest().pkg().module() != null) {
+            f.line("module " + u.manifest().pkg().module());
+        }
         String fingerprint = f.hex();
         Path classes = u.classes("main");
         if (upToDate(u.state("main"), fingerprint, u.jar(), classes)) {
@@ -544,11 +547,22 @@ public final class StandaloneBuild {
         compileInto(u.label() + " (main)", u, sources, classpath, classes, options, u.src("main", "resources"));
         Map<String, String> attributes = new LinkedHashMap<>();
         attributes.put("Main-Class", u.main());
+        attributes.put("Automatic-Module-Name", automaticModuleName(u, classes));
         Jars.write(u.jar(), Jars.jar(Jars.files(classes), Jars.manifest(attributes)));
         remember(u.state("main"), fingerprint);
         progress.printf(Locale.ROOT, "compiled %s (%d %s) in %.2fs%n", u.label(), sources.size(), sources.size() == 1 ? "source" : "sources",
                 (System.nanoTime() - start) / 1e9);
         return true;
+    }
+
+    /**
+     * The {@code Automatic-Module-Name} of {@code u}'s jar (ING-75): its {@code [package] module},
+     * unless {@code classes} holds a {@code module-info.class}, which names the module itself;
+     * {@code null} without a module.
+     */
+    private static String automaticModuleName(Unit u, Path classes) {
+        String module = u.manifest().pkg().module();
+        return module == null || Files.exists(classes.resolve("module-info.class"), LinkOption.NOFOLLOW_LINKS) ? null : module;
     }
 
     /** Recreates {@code classes}, compiles {@code sources} into it and copies {@code resources} next to them. */
@@ -826,6 +840,8 @@ public final class StandaloneBuild {
             names.add("lib/" + name);
         }
         attributes.put("Class-Path", String.join(" ", names));
+        // The thin jar holds the unit's classes only, so it is the same module; a fat jar merges others and names none.
+        attributes.put("Automatic-Module-Name", automaticModuleName(u, u.classes("main")));
         SortedMap<String, byte[]> files = new TreeMap<>(Jars.files(u.classes("main")));
         Path jar = dist.resolve(u.name() + ".jar");
         Jars.write(jar, Jars.jar(files, Jars.manifest(attributes)));

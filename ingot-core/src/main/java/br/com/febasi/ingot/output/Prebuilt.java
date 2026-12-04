@@ -153,11 +153,13 @@ public final class Prebuilt {
      * selects the versions of {@code plan} (the package's own lock): against the jars of
      * {@code closure}, which the output cache compiles first when it lacks them.
      *
+     * @param module the package's {@code [package] module}, or {@code null}: the jar names it as
+     *     {@code Automatic-Module-Name} as binary mode does (ING-75), so it is part of the jar's digest
      * @param closure the packages of its compile class path ({@code Classpaths.rootCompile})
      * @throws IngotException when a package of the closure needs Maven artifacts to compile
      */
-    public static Published build(String path, String version, String release, Path directory, List<String> closure,
-            Map<String, Output> plan, OutputCache cache) {
+    public static Published build(String path, String version, String release, String module, Path directory,
+            List<String> closure, Map<String, Output> plan, OutputCache cache) {
         List<Path> classpath = new ArrayList<>();
         for (String c : closure) {
             Output d = plan.get(c);
@@ -171,7 +173,8 @@ public final class Prebuilt {
         String coordinate = Output.coordinate(path);
         int colon = coordinate.indexOf(':');
         Output self = new Output("0".repeat(64), path, version, "", coordinate.substring(0, colon), coordinate.substring(colon + 1),
-                release, directory, List.of(), List.copyOf(closure), List.of(), List.of(), "");
+                release, directory, List.of(), List.copyOf(closure), List.of(), List.of(), "", List.of(), List.of(), List.of(), List.of(),
+                module);
         JavaCompilation.Jars jars = JavaCompilation.compile(self, classpath);
         Statement s = new Statement(path, version, release, OutputCache.RECIPE, closure(closure, plan), sha256(jars.jar()),
                 sha256(jars.sources()));
