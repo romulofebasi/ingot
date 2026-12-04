@@ -1,0 +1,40 @@
+{
+  "schema": "ingot.outdated/1",
+  "checked": "2026-11-30T12:00:00Z",
+  "packages": [
+    {
+      "path": "github.com/acme/decimal-java",
+      "source": "https://github.com/acme/decimal-java.git",
+      "direct": false,
+      "requirement": null,
+      "locked": {"version": "0.9.0", "tag": "v0.9.0", "commit": "5be27d4f0c1a2b3c4d5e6f708192a3b4c5d6e7f8", "date": null},
+      "compatible": null,
+      "latest": null,
+      "drift": {"kind": "moved", "tag": "v0.9.0", "locked": "5be27d4f0c1a2b3c4d5e6f708192a3b4c5d6e7f8", "host": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"},
+      "error": null
+    },
+    {
+      "path": "github.com/acme/money-java",
+      "source": "https://github.com/acme/money-java.git",
+      "direct": true,
+      "requirement": "1.4.0",
+      "locked": {"version": "1.4.2", "tag": "v1.4.2", "commit": "a91f3c0b2d4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a", "date": "2026-10-02T09:12:44Z"},
+      "compatible": {"version": "1.5.0", "tag": "v1.5.0", "commit": "c3d2e1f00112233445566778899aabbccddeeff0", "date": null},
+      "latest": {"version": "2.0.0", "tag": "v2.0.0", "commit": "0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b", "date": null},
+      "drift": null,
+      "error": null
+    },
+    {
+      "path": "github.com/acme/test-kit",
+      "source": "https://github.com/acme/test-kit.git",
+      "direct": true,
+      "requirement": "3.1.0",
+      "locked": {"version": "3.1.0", "tag": "v3.1.0", "commit": "c3d2e1f00112233445566778899aabbccddeeff0", "date": null},
+      "compatible": null,
+      "latest": null,
+      "drift": null,
+      "error": null
+    }
+  ],
+  "summary": {"packages": 3, "updates": 1, "compatible": 1, "major": 1, "moved": 1, "deleted": 0, "errors": 0}
+}

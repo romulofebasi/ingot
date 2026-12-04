@@ -257,6 +257,26 @@ Environment `release`, set once by a maintainer:
 | `SIGNING_KEY`, `SIGNING_PASSWORD` | The ASCII-armored secret key above and its passphrase |
 | `GRADLE_PUBLISH_KEY`, `GRADLE_PUBLISH_SECRET` | Gradle Plugin Portal API key of the Febasi account |
 
+## IntelliJ plugin
+
+The IntelliJ plugin ([docs/intellij-plugin.md](docs/intellij-plugin.md)) takes its version from
+`gradle.properties`, so `release.sh` versions it with the rest. It is not published yet: the
+IntelliJ plugin workflow (`intellij.yml`) builds the zip and runs the Plugin Verifier on every
+change to `ingot-intellij/`, and users install the zip from disk.
+
+Publication to the JetBrains Marketplace is
+[ING-64](https://github.com/romulofebasi/ingot/issues/135). It needs the maintainer's JetBrains
+account and these steps, none of which exist yet:
+
+1. Create the Febasi vendor profile and upload the first version by hand; the Marketplace
+   requires the first upload through its web page.
+2. Add release secrets: a plugin signing certificate chain and key (`CERTIFICATE_CHAIN`,
+   `PRIVATE_KEY`, `PRIVATE_KEY_PASSWORD`) and a Marketplace token (`PUBLISH_TOKEN`).
+3. In `release.yml`, after the gate: `./gradlew -p ingot-intellij verifyPlugin signPlugin
+   publishPlugin`, configured with `intellijPlatform { signing { ... } publishing { ... } }` from
+   those secrets, the `default` channel for a final version and a pre-release channel for
+   `-rc.N`.
+
 ## Notes
 
 - `release.yml` checks out with `fetch-depth: 0`
