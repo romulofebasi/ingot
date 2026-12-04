@@ -111,7 +111,8 @@ $ ingot init --yes
   the root alone.
 - **What it does not do.** It never edits dependencies, and it never edits a file whose
   shape it does not know (a computed `plugins` block, a block on one line): it prints the
-  snippet to add and where instead. With `--yes` it refuses a tracked file with uncommitted
+  snippet to add and where instead, applies the other files, and exits with 1 so a script
+  or CI job notices. With `--yes` it refuses a tracked file with uncommitted
   changes unless `--force`. JitPack coordinates and Gradle `sourceControl` blocks get a hint
   with the matching `ingot.toml` line, not an edit.
 - **Again.** Run twice, it reports "nothing to change". `--mode gradle|maven|standalone`

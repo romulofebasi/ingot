@@ -249,7 +249,8 @@ class InitTest {
                 """;
         Path dir = project("computed", Map.of("settings.gradle.kts", settings));
         Run r = run(dir, "--yes");
-        assertEquals(0, r.code(), r.err());
+        assertEquals(1, r.code(), "a build file left for a manual edit fails the command: " + r.out());
+        assertTrue(r.out().contains("\napplied 1 file; 1 build file needs the edit shown above by hand\n"), r.out());
         assertTrue(r.out().contains("not edited: settings.gradle.kts, because its plugins block has a line that is not a plain plugin"
                 + " declaration"), r.out());
         assertTrue(r.out().contains("\n    plugins {\n        id(\"br.com.febasi.ingot\") version \"" + version + "\"\n    }\n"), r.out());
@@ -264,6 +265,7 @@ class InitTest {
         String settings = "plugins { id(\"com.acme.conventions\") version \"2.1.0\" }\n";
         Path dir = project("oneline", Map.of("settings.gradle.kts", settings));
         Run r = run(dir, "--yes");
+        assertEquals(1, r.code());
         assertTrue(r.out().contains("because its plugins block is on one line"), r.out());
         assertEquals(settings, read(dir.resolve("settings.gradle.kts")));
     }
@@ -443,7 +445,11 @@ class InitTest {
     @Test
     void anUnknownExtensionsShapeIsNotEdited() throws Exception {
         Path dir = project("selfclosing", Map.of("pom.xml", POM, ".mvn/extensions.xml", "<extensions/>\n"));
+        Run dry = run(dir);
+        assertEquals(1, dry.code(), "a dry run with a refused file fails too");
+        assertTrue(dry.out().contains("dry run: 2 files would change; 1 build file needs the edit shown above by hand;"), dry.out());
         Run r = run(dir, "--yes");
+        assertEquals(1, r.code());
         assertTrue(r.out().contains("not edited: .mvn/extensions.xml, because it has no closing </extensions> tag"), r.out());
         assertTrue(r.out().contains("    <extension>\n      <groupId>br.com.febasi.ingot</groupId>\n"), r.out());
         assertEquals("<extensions/>\n", read(dir.resolve(".mvn/extensions.xml")));
@@ -474,7 +480,7 @@ class InitTest {
     }
 
     @Test
-    void anExistingManifestKeepsItsErrorUnlessTheBuildNeedsSetup() throws Exception {
+    void anExistingManifestGetsOnlyTheBuildSetup() throws Exception {
         Path dir = project("existing", Map.of("ingot.toml", "[package]\nname = \"existing\"\n", "pom.xml", POM));
         Run r = run(dir);
         assertEquals(0, r.code(), r.err());
@@ -484,9 +490,9 @@ class InitTest {
 
         Path standalone = project("standalone", Map.of("ingot.toml", "[package]\nname = \"standalone\"\n",
                 "src/main/java/App.java", "class App {}\n"));
-        Run error = run(standalone);
-        assertEquals(1, error.code());
-        assertEquals("error: " + standalone.resolve("ingot.toml") + " already exists\n", error.err());
+        Run again = run(standalone);
+        assertEquals(0, again.code(), again.err());
+        assertTrue(again.out().startsWith("nothing to change: " + standalone + " has an ingot.toml\n"), again.out());
     }
 
     @Test

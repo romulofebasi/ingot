@@ -246,7 +246,8 @@ class MainTest {
         assertTrue(text.contains("name = \"my-app\""), text);
         assertEquals(0, run(dir, "resolve").code(), "the generated manifest resolves");
         Run again = run(dir, "init", "--yes");
-        assertEquals(1, again.code());
-        assertTrue(again.err().endsWith("ingot.toml already exists\n"), again.err());
+        assertEquals(0, again.code(), again.err());
+        assertTrue(again.out().startsWith("nothing to change: "), again.out());
+        assertEquals(text, Files.readString(dir.resolve("ingot.toml")), "the manifest is kept");
     }
 }

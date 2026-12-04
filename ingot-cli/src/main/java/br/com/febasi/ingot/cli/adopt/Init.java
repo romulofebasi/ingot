@@ -84,7 +84,10 @@ public final class Init {
         this.doctor = doctor;
     }
 
-    /** Runs {@code ingot init} in {@code dir}; failures the user can act on are {@link IngotException}s. */
+    /**
+     * Runs {@code ingot init} in {@code dir}: 0, or 1 when a build file is left for a manual edit
+     * (the other files are still applied). Failures the user can act on are {@link IngotException}s.
+     */
     public int run(Path dir, Options o) {
         BuildMode mode = o.mode() != null ? o.mode() : BuildMode.detect(dir);
         Detection d = Detection.read(dir, mode);
@@ -95,10 +98,8 @@ public final class Init {
         buildFiles(dir, d, o, changes, manuals);
         if (hasManifest) {
             if (changes.isEmpty() && manuals.isEmpty()) {
-                if (mode == BuildMode.STANDALONE || mode == BuildMode.NONE) {
-                    throw new IngotException(dir.resolve(ManifestParser.FILE_NAME) + " already exists");
-                }
-                out.println("nothing to change: " + dir + " is set up for " + mode.label() + " with Ingot");
+                out.println("nothing to change: " + dir + (mode == BuildMode.GRADLE || mode == BuildMode.MAVEN
+                        ? " is set up for " + mode.label() + " with Ingot" : " has an " + ManifestParser.FILE_NAME));
                 doctor(dir);
                 return 0;
             }
@@ -128,16 +129,21 @@ public final class Init {
         for (Change c : changes) {
             out.println(String.format(Locale.ROOT, "%-" + width + "s  %s", c.file(), c.summary()));
         }
+        long refused = manuals.stream().filter(m -> !m.file().equals(ManifestParser.FILE_NAME)).count();
+        String manual = refused == 0 ? "" : "; " + refused + (refused == 1 ? " build file needs" : " build files need")
+                + " the edit shown above by hand";
         if (changes.isEmpty()) {
-            out.println("nothing to change automatically");
+            out.println("nothing to change automatically" + manual);
         } else if (o.yes()) {
             apply(dir, changes, o.force());
+            out.println("applied " + changes.size() + (changes.size() == 1 ? " file" : " files") + manual);
         } else {
             out.println("dry run: " + changes.size() + (changes.size() == 1 ? " file" : " files")
-                    + " would change; run `ingot init --yes` with the same options to apply");
+                    + " would change" + manual + "; run `ingot init --yes` with the same options to apply");
         }
         doctor(dir);
-        return 0;
+        // A build file left for a manual edit fails the command, so a script or CI job notices it.
+        return refused == 0 ? 0 : 1;
     }
 
     private void header(Detection d, boolean chosen) {
