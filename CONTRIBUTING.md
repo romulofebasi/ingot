@@ -78,6 +78,12 @@ also runs the `Adopt e2e` workflow: `sh scripts/adopt-e2e.sh` sets up a Gradle a
 project with `ingot init --yes` and builds them with this checkout's plugin and extension. It
 needs Maven 3.9 on `PATH` and is not part of `check`.
 
+The `Touchstone e2e` workflow checks the public path weekly: `sh scripts/touchstone-e2e.sh
+[version]` locks and builds a consumer of the reference package
+[touchstone](https://github.com/romulofebasi/ingot-touchstone) anonymously, with a released
+CLI, plugin and extension ([ADR-0030](docs/adr/0030-public-reference-package.md)). When
+touchstone releases, the versions in that script and in the docs move with it.
+
 ## Using a local build
 
 To try a change of the Gradle plugin or the Maven extension in another project before it is
