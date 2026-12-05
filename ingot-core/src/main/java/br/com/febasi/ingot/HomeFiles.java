@@ -11,6 +11,8 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Deletes and renames under {@code INGOT_HOME} that survive a short-lived lock (ING-65, ADR-0028
@@ -148,14 +150,44 @@ public final class HomeFiles {
         return views.contains("dos") && !views.contains("posix");
     }
 
+    /** Whether a volume that refuses the mark was already reported in this process. */
+    private static final AtomicBoolean MARK_REFUSED = new AtomicBoolean();
+
     /**
      * Sets the DOS read-only mark on {@code file}, a file Ingot has just written and not yet made
      * visible, where the mark stands in for POSIX modes ({@link #marks}); elsewhere does nothing.
-     * Links are not followed.
+     * Links are not followed. Best effort: a volume that refuses the attribute (some NAS, SMB or
+     * WebDAV drives) leaves the file writable, as before ING-88, and {@code warnings} hears about
+     * it once per process, with the volume named. Returns whether the file is marked.
      */
-    public static void markReadOnly(Path file) throws IOException {
-        if (marks(file)) {
-            DISK.readOnly(file, true);
+    public static boolean markReadOnly(Path file, Consumer<String> warnings) {
+        return markReadOnly(file, warnings, DISK, MARK_REFUSED);
+    }
+
+    static boolean markReadOnly(Path file, Consumer<String> warnings, Disk disk, AtomicBoolean refused) {
+        if (!disk.marks(file)) {
+            return false;
+        }
+        try {
+            disk.readOnly(file, true);
+            return true;
+        } catch (IOException | RuntimeException e) {
+            if (refused.compareAndSet(false, true)) {
+                warnings.accept("cannot mark files read-only on the volume " + volume(file) + " (" + e.getMessage() + "); Ingot"
+                        + " goes on without the mark, so its files there can be written through (docs/store.md#windows)."
+                        + " This is shown once per process.");
+            }
+            return false;
+        }
+    }
+
+    /** The volume of {@code file} for a message: its root and, when known, its file system type. */
+    private static String volume(Path file) {
+        Path root = file.toAbsolutePath().getRoot();
+        try {
+            return root + " (" + Files.getFileStore(file.toAbsolutePath().getParent()).type() + ")";
+        } catch (IOException | RuntimeException e) {
+            return String.valueOf(root);
         }
     }
 
@@ -180,11 +212,28 @@ public final class HomeFiles {
      * Ingot writes), retrying a transient lock on Windows like {@link #deleteIfExists}. Where the
      * file carries the DOS read-only mark, the mark is cleared on that file only, and only when
      * Ingot owns it ({@link #owned}); {@code sharing} names the store entry that may be another
-     * link of the same record, which is marked read-only again after the delete. The steps are
-     * those of {@link #deleteClearingReadOnly} (docs/store.md#windows).
+     * link of the same record, which is marked read-only again after the delete. It is asked once,
+     * however many attempts the delete takes. The steps are those of
+     * {@link #deleteClearingReadOnly} (docs/store.md#windows).
      */
     public static boolean deleteOwned(Path owner, Path file, Sharing sharing) throws IOException {
-        return retrying("delete", file, () -> deleteClearingReadOnly(owner, file, sharing, DISK), WINDOWS, Thread::sleep);
+        Sharing once = once(sharing);
+        return retrying("delete", file, () -> deleteClearingReadOnly(owner, file, once, DISK), WINDOWS, Thread::sleep);
+    }
+
+    /** {@code sharing}, asked at most once successfully: its answer is kept for the next attempts. */
+    static Sharing once(Sharing sharing) {
+        return new Sharing() {
+            private Optional<Path> found;
+
+            @Override
+            public Optional<Path> of(Path file) throws IOException {
+                if (found == null) {
+                    found = sharing.of(file);
+                }
+                return found;
+            }
+        };
     }
 
     /**
@@ -196,7 +245,7 @@ public final class HomeFiles {
     }
 
     static boolean clearReadOnly(Path owner, Path file, Disk disk) throws IOException {
-        if (!disk.marks(file) || !disk.exists(file) || !readOnly(file, disk) || !owned(owner, file, disk)) {
+        if (!disk.marks(file) || !disk.exists(file) || !readOnly(file, disk) || owned(owner, file, disk) != null) {
             return false;
         }
         disk.readOnly(file, false);
@@ -209,13 +258,15 @@ public final class HomeFiles {
      * <ol>
      *   <li>Delete. Where nothing is marked (POSIX, or a file without the mark) this is all.
      *   <li>On access denied, go on only if the mark is used here, the file has it, and Ingot owns
-     *       the file; otherwise fail, with a message that says the mark was left in place.
+     *       the file; otherwise fail, with a message that says why the mark was left in place.
      *   <li>Ask {@code sharing} for the store entry that may share the record, while the file can
      *       still be read. Not finding one does not stop the delete.
      *   <li>Clear the mark on the file, which clears it on every link of its record.
      *   <li>Delete again. If that fails, mark the file again before reporting the failure.
      *   <li>In every case, mark the entry of step 3 again if it still exists, which marks every
-     *       other link of the record.
+     *       other link of the record. A failure there never hides the outcome of step 5: it is
+     *       added to that failure as suppressed, or dropped when the delete succeeded (the entry
+     *       gets its mark back when it is next used).
      * </ol>
      */
     static boolean deleteClearingReadOnly(Path owner, Path file, Sharing sharing, Disk disk) throws IOException {
@@ -225,8 +276,9 @@ public final class HomeFiles {
             if (!disk.marks(file) || !readOnly(file, disk)) {
                 throw e;
             }
-            if (!owned(owner, file, disk)) {
-                throw new MarkKept(file, owner, e);
+            String foreign = owned(owner, file, disk);
+            if (foreign != null) {
+                throw new MarkKept(file, foreign, e);
             }
             Optional<Path> other;
             try {
@@ -235,8 +287,10 @@ public final class HomeFiles {
                 other = Optional.empty();
             }
             disk.readOnly(file, false);
+            Exception failure = null;
+            boolean deleted = false;
             try {
-                return disk.delete(file);
+                deleted = disk.delete(file);
             } catch (IOException | RuntimeException failed) {
                 try {
                     if (disk.exists(file)) {
@@ -245,21 +299,33 @@ public final class HomeFiles {
                 } catch (IOException | RuntimeException restore) {
                     failed.addSuppressed(restore);
                 }
-                throw failed;
-            } finally {
+                failure = failed;
+            }
+            try {
                 if (other.isPresent() && disk.exists(other.get())) {
                     disk.readOnly(other.get(), true);
                 }
+            } catch (IOException | RuntimeException remark) {
+                if (failure != null) {
+                    failure.addSuppressed(remark);
+                }
             }
+            if (failure instanceof IOException io) {
+                throw io;
+            }
+            if (failure instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            return deleted;
         }
     }
 
-    /** A read-only file outside the directories Ingot owns: never retried, and its mark is left alone. */
+    /** A read-only file Ingot does not own: never retried, and its mark is left alone. */
     static final class MarkKept extends AccessDeniedException {
         private static final long serialVersionUID = 1L;
 
-        MarkKept(Path file, Path owner, AccessDeniedException cause) {
-            super(file.toString(), null, "it is marked read-only and is not inside " + owner
+        MarkKept(Path file, String why, AccessDeniedException cause) {
+            super(file.toString(), null, "it is marked read-only and " + why
                     + ", so Ingot leaves the mark alone; clear it yourself if the file should go");
             initCause(cause);
         }
@@ -274,21 +340,30 @@ public final class HomeFiles {
     }
 
     /**
-     * Whether Ingot owns {@code file} for the purpose of clearing its mark: its normalized path is
+     * Null when Ingot owns {@code file} for the purpose of clearing its mark: its normalized path is
      * strictly inside {@code owner}, it is not itself a link, and its directory, with links and
-     * junctions resolved, is inside {@code owner} resolved the same way.
+     * junctions resolved, is inside {@code owner} resolved the same way. Otherwise the reason it
+     * does not, for {@link MarkKept}.
      */
-    static boolean owned(Path owner, Path file, Disk disk) {
+    static String owned(Path owner, Path file, Disk disk) {
         Path o = owner.toAbsolutePath().normalize();
         Path f = file.toAbsolutePath().normalize();
-        if (!f.startsWith(o) || f.equals(o) || disk.link(f)) {
-            return false;
+        if (!f.startsWith(o) || f.equals(o)) {
+            return "is not inside " + o;
         }
+        if (disk.link(f)) {
+            return "is a symbolic link or a junction, which Ingot never follows";
+        }
+        Path real;
         try {
-            return disk.real(f.getParent()).startsWith(disk.real(o));
+            real = disk.real(f.getParent());
+            if (real.startsWith(disk.real(o))) {
+                return null;
+            }
         } catch (IOException | RuntimeException e) {
-            return false;
+            return "its directory cannot be resolved (" + e.getMessage() + ")";
         }
+        return "its directory resolves through a link or a junction to " + real + ", outside " + o;
     }
 
     /**

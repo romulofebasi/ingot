@@ -112,7 +112,9 @@ shared by every hard link, and Windows also refuses to delete a marked file or r
 
 1. Where the `dos` view exists and the `posix` view does not, Ingot sets the DOS read-only mark on
    every store entry, every tree file and every file of a compiled output, right after writing it
-   and before it is renamed into view. Where POSIX modes exist nothing changes.
+   and before it is renamed into view. Where POSIX modes exist nothing changes. Marking is best
+   effort: a volume that refuses the attribute (some NAS, SMB or WebDAV drives) keeps working as
+   before, with one warning per process.
 2. Every delete or replace path that may meet a marked file clears the mark on that file only, and
    only when Ingot owns it: inside `INGOT_HOME` or a project directory Ingot writes, not itself a
    link, and with its directory still inside once links and junctions are resolved. Before

@@ -2,8 +2,8 @@ package br.com.febasi.ingot.store;
 
 import br.com.febasi.ingot.HomeFiles;
 import br.com.febasi.ingot.IngotException;
-import br.com.febasi.ingot.hash.ContentHash;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
@@ -22,10 +22,13 @@ import java.nio.file.attribute.DosFileAttributes;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -143,7 +146,7 @@ public final class Store {
     private final Set<Path> created = ConcurrentHashMap.newKeySet();
 
     public Store(Path root, Mode mode, Consumer<String> warnings) {
-        this(root, mode, warnings, defaultOps());
+        this(root, mode, warnings, defaultOps(warnings));
     }
 
     Store(Path root, Mode mode, Consumer<String> warnings, Ops ops) {
@@ -174,13 +177,18 @@ public final class Store {
     }
 
     static Ops defaultOps() {
+        return defaultOps(w -> {});
+    }
+
+    /** The real file operations; {@code warnings} hears once per process about a volume that refuses the read-only mark. */
+    static Ops defaultOps(Consumer<String> warnings) {
         return new Ops() {
             @Override
             public void write(Path file, byte[] content, boolean executable) throws IOException {
                 if (!file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
                     Files.write(file, content, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
                     // Windows (ING-88): the DOS mark, set before the file is renamed into view.
-                    HomeFiles.markReadOnly(file);
+                    HomeFiles.markReadOnly(file, warnings);
                     return;
                 }
                 // Created with its final mode: one system call less than a chmod after the write.
@@ -260,7 +268,7 @@ public final class Store {
                 apply(l, entry, target);
                 if (l == Link.CLONE && executable) {
                     // A clone carries the entry's mode, read-only and never executable.
-                    readOnly(target, true);
+                    readOnly(target, true, warnings);
                 }
                 return l;
             } catch (FileAlreadyExistsException e) {
@@ -313,7 +321,7 @@ public final class Store {
                         : a instanceof DosFileAttributes d && !d.isReadOnly()) {
                     // Someone made the entry writable or executable; clones would inherit that,
                     // and on Windows the mark is also that of every tree linked to the entry.
-                    readOnly(entry, false);
+                    readOnly(entry, false, warnings);
                 }
                 return entry;
             }
@@ -331,34 +339,48 @@ public final class Store {
                 ops.write(tmp, content, false);
             }
             directory(entry.getParent());
-            if (a == null && holds(entry, content)) {
-                // Another writer published it meanwhile; replacing it would only race with its readers.
-                return entry;
+            if (a == null ? publishNew(tmp, entry, content) : replace(tmp, entry)) {
+                tmp = null;
             }
-            if (a != null) {
-                // Windows refuses to rename over a read-only file: the damaged entry loses its mark.
-                HomeFiles.clearReadOnly(root, entry);
-            }
-            try {
-                try {
-                    HomeFiles.move(tmp, entry, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException e) {
-                    HomeFiles.move(tmp, entry, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } catch (AccessDeniedException e) {
-                // On Windows another writer may have published the entry, read-only, since it was checked.
-                if (a != null || !holds(entry, content)) {
-                    throw e;
-                }
-                return entry;
-            }
-            tmp = null;
         } finally {
             if (tmp != null) {
                 HomeFiles.deleteOwned(root, tmp);
             }
         }
         return entry;
+    }
+
+    /**
+     * Renames {@code tmp} to {@code entry}, which did not exist when it was checked, without
+     * replacing an entry another writer published meanwhile: that one holds the same bytes, and
+     * replacing it would only race with its readers, or on Windows wait out the retries on its
+     * read-only mark. Returns false when such an entry is kept, so {@code tmp} is left to delete.
+     * A rename without {@code REPLACE_EXISTING} within one directory is still a single rename, so
+     * a name under {@code sha256/} only ever holds complete content.
+     */
+    private boolean publishNew(Path tmp, Path entry, byte[] content) throws IOException {
+        try {
+            Files.move(tmp, entry);
+            return true;
+        } catch (FileAlreadyExistsException | AccessDeniedException e) {
+            if (holds(entry, content)) {
+                return false;
+            }
+            // A transient lock on Windows, or an entry that differs: the replacing rename, with retries.
+        }
+        return replace(tmp, entry);
+    }
+
+    /** Renames {@code tmp} over {@code entry}, which may exist and differ from its digest (a damaged entry). */
+    private boolean replace(Path tmp, Path entry) throws IOException {
+        // Windows refuses to rename over a read-only file: the damaged entry loses its mark.
+        HomeFiles.clearReadOnly(root, entry);
+        try {
+            HomeFiles.move(tmp, entry, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            HomeFiles.move(tmp, entry, StandardCopyOption.REPLACE_EXISTING);
+        }
+        return true;
     }
 
     /**
@@ -417,11 +439,11 @@ public final class Store {
 
     /**
      * Read-only for everyone; executable for everyone when asked. Without POSIX modes (Windows)
-     * the DOS read-only mark is set instead, and nothing is executable (ING-88).
+     * the DOS read-only mark is set instead, best effort, and nothing is executable (ING-88).
      */
-    static void readOnly(Path file, boolean executable) throws IOException {
+    static void readOnly(Path file, boolean executable, Consumer<String> warnings) throws IOException {
         if (!file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-            HomeFiles.markReadOnly(file);
+            HomeFiles.markReadOnly(file, warnings);
             return;
         }
         Files.setPosixFilePermissions(file, executable ? EXECUTABLE : READ_ONLY);
@@ -470,8 +492,25 @@ public final class Store {
                 || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             return Optional.empty();
         }
-        Path entry = entry(ContentHash.fileDigest(Files.readAllBytes(file)));
+        Path entry = entry(digest(file));
         return Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS) ? Optional.of(entry) : Optional.empty();
+    }
+
+    /** {@code hex(sha256(content))} of {@code file}, read as a stream: a tree file may be large. */
+    private static String digest(Path file) throws IOException {
+        MessageDigest md;
+        try {
+            md = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("every JDK provides SHA-256", e);
+        }
+        try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] buffer = new byte[64 * 1024];
+            for (int n; (n = in.read(buffer)) > 0; ) {
+                md.update(buffer, 0, n);
+            }
+        }
+        return HexFormat.of().formatHex(md.digest());
     }
 
     /** The Ingot home this store belongs to, inside which Ingot may clear the mark of a tree file it removes. */

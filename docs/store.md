@@ -329,22 +329,44 @@ that is evicted or found changed, a unit's build output) goes through one rule:
 2. On "access denied", go on only if the file carries the mark and Ingot owns it: its path is
    inside `INGOT_HOME` (or the project directory Ingot is writing), it is not itself a symbolic
    link or junction, and its directory, with links and junctions resolved, is still inside. Ingot
-   never follows a link to clear a mark. Otherwise the delete fails with a message that says the
-   mark was left in place.
+   never follows a link to clear a mark. Otherwise the delete fails at once, without retries,
+   with a message that says why the mark was left in place: the file is outside, it is a link or
+   a junction, or its directory resolves to somewhere outside.
 3. For a tree file, read it and find the store entry of its content, which may be another link of
-   the same record.
+   the same record. This is done once per delete, however many times a locked file is retried.
 4. Clear the mark on the file being removed. On NTFS this clears it on every link of the record.
 5. Delete it. If that fails, put the mark back on the file before reporting the failure.
 6. Whether or not step 5 succeeded, set the mark again on the entry of step 3 if it still exists,
-   which marks again every other tree linked to it.
+   which marks again every other tree linked to it. If that fails, the failure never replaces the
+   outcome of step 5: it is attached to the delete's own failure, or dropped when the delete
+   succeeded.
 
 Windows has no link count that Java can read without native code, so Ingot does not ask whether
 other links remain; it marks the entry again in every case, which is harmless when the entry is
 the only name left. An entry that `store prune` removes is held by no remaining tree, so it has
-no other link to restore. Between steps 4 and 6 the other links are writable for the duration of
-one delete. One case is not restored: a tree linked to an old copy of an entry that Ingot has
-since written again (a damaged entry, see [hard links](#hard-links)) loses its mark when that tree
-or that copy is removed; it already differs from its lock, and `--verify` reports it.
+no other link to restore.
+
+Where the other links of a record stay writable:
+
+- **Between steps 4 and 6**, for the duration of one delete. Nothing checks that window: a process
+  that writes through another link exactly then is not stopped.
+- **When step 3 cannot find the entry** (the file cannot be read, or the entry was removed
+  meanwhile), or when step 6 cannot set the mark: the other links stay unmarked until the entry
+  is next used to make a tree, which marks it again.
+- **A tree linked to an old copy of an entry** that Ingot has since written again (a damaged
+  entry, see [hard links](#hard-links)) loses its mark when that tree or that copy is removed; it
+  already differs from its lock.
+
+`ingot lock --verify` and `ingot fetch --verify` hash every tree again, so a write through a link
+in any of these cases is reported.
+
+**A volume that refuses the mark.** Some network drives (NAS, SMB or WebDAV) refuse to set the
+attribute. Marking is best effort: the file stays writable there, as before ING-88, and Ingot
+warns once per process, naming the volume. Nothing else changes.
+
+**Two writers of one new entry.** When another process publishes an entry between this process's
+check and its rename, the rename does not replace it: the entry holds the same bytes and is
+already read-only, so this process keeps it and deletes its own temporary copy, with no retries.
 
 **Deleting `INGOT_HOME` by hand.** Explorer asks about each read-only file. Use
 `Remove-Item -Recurse -Force $env:USERPROFILE\.ingot` in PowerShell, or `attrib -R /S /D` on the

@@ -149,7 +149,7 @@ class WindowsReadOnlyTest {
         // What a process killed while it wrote a tree leaves behind: marked files in a .tmp- directory.
         Path stale = Files.createDirectories(home.resolve("src/example.com/acme/.tmp-123"));
         Path leftover = Files.writeString(stale.resolve("Rounding.java"), "partial");
-        HomeFiles.markReadOnly(leftover);
+        assertTrue(HomeFiles.markReadOnly(leftover, w -> {}));
 
         StoreMaintenance.Pruned pruned = StoreMaintenance.prune(source(Store.Mode.HARDLINK), Instant.now().plusSeconds(5));
         assertEquals(1, pruned.trees());
@@ -167,7 +167,7 @@ class WindowsReadOnlyTest {
     void aMarkedOutputIsRemovedByPrune() throws IOException {
         Path entry = Files.createDirectories(home.resolve(OutputCache.DIRECTORY).resolve("a".repeat(64)).resolve("repo"));
         Path jar = Files.writeString(entry.resolve("decimal-1.0.0.jar"), "jar");
-        HomeFiles.markReadOnly(jar);
+        assertTrue(HomeFiles.markReadOnly(jar, w -> {}));
 
         OutputCache.Removed removed = new OutputCache(home, w -> {}).retain(Set.of(), Instant.now().plusSeconds(5));
         assertEquals(1, removed.entries(), "an entry whose record cannot be read goes, its marked jar included");
@@ -179,7 +179,7 @@ class WindowsReadOnlyTest {
         lock(project("a", "1.0.0"), Store.Mode.HARDLINK);
         Path app = tmp.resolve("a");
         Path notes = Files.writeString(app.resolve("notes.txt"), "mine");
-        HomeFiles.markReadOnly(notes);
+        assertTrue(HomeFiles.markReadOnly(notes, w -> {}));
 
         for (Path p : List.of(notes, home.resolve("..").resolve("a").resolve("notes.txt"))) {
             assertThrows(AccessDeniedException.class, () -> HomeFiles.deleteOwned(home, p), p.toString());
@@ -189,6 +189,40 @@ class WindowsReadOnlyTest {
         assertFalse(HomeFiles.clearReadOnly(home, notes));
         assertTrue(readOnly(notes));
         Files.setAttribute(notes, "dos:readonly", false);
+    }
+
+    @Test
+    void aJunctionInsideTheHomeNeverLeadsIngotToClearAMarkOutside() throws Exception {
+        Path outside = Files.createDirectories(tmp.resolve("project/lib"));
+        Path jar = Files.writeString(outside.resolve("money-1.0.jar"), "jar");
+        assertTrue(HomeFiles.markReadOnly(jar, w -> {}));
+        Path junction = Files.createDirectories(home.resolve("src")).resolve("junction");
+        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), outside.toString())
+                .redirectErrorStream(true).start();
+        String said = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(0, mklink.waitFor(), said);
+
+        Path through = junction.resolve("money-1.0.jar");
+        AccessDeniedException e = assertThrows(AccessDeniedException.class, () -> HomeFiles.deleteOwned(home, through));
+        assertTrue(e.getMessage().contains("resolves through a link or a junction"), e.getMessage());
+        assertFalse(HomeFiles.clearReadOnly(home, through));
+        assertTrue(readOnly(jar), "the file behind the junction keeps its mark");
+        assertTrue(Files.exists(jar));
+        Files.setAttribute(jar, "dos:readonly", false);
+    }
+
+    @Test
+    void aCopyOfAMarkedOutputInABuildDirectoryIsWritableAgain() throws IOException {
+        Path jar = Files.writeString(Files.createDirectories(home.resolve(OutputCache.DIRECTORY).resolve("x")).resolve("decimal.jar"),
+                "jar");
+        assertTrue(HomeFiles.markReadOnly(jar, w -> {}));
+        Path copy = Files.copy(jar, Files.createDirectories(tmp.resolve("app/build/dist/lib")).resolve("decimal.jar"));
+        assertTrue(readOnly(copy), "on Windows Files.copy carries the DOS attributes into the copy");
+
+        HomeFiles.clearCopiedMark(copy);
+        assertFalse(readOnly(copy));
+        Files.delete(copy);
+        assertTrue(readOnly(jar), "the cached output keeps its own mark");
     }
 
     private static void deleteProject(Path root) throws IOException {

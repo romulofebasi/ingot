@@ -204,7 +204,7 @@ class StoreTest {
         writable(a);
         Files.writeString(a, "edited\n");
         // The tool that wrote put the mark back: on Windows a rename cannot replace a marked file.
-        Store.readOnly(a, false);
+        Store.readOnly(a, false, w -> {});
 
         Path b = target("v2/Money.java");
         assertEquals(Store.Link.HARDLINK, s.place(MONEY, MONEY_DIGEST, b, false));
@@ -350,6 +350,48 @@ class StoreTest {
                 defaults.link(entry, target);
             }
         };
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Store.Mode.class, names = {"CLONE", "HARDLINK"})
+    void aSecondWriterOfANewEntryKeepsTheOneAnotherWriterPublishedWithoutWaiting(Store.Mode mode) throws IOException {
+        Path first = target("v1/Money.java");
+        Store.Ops defaults = Store.defaultOps();
+        AtomicInteger writes = new AtomicInteger();
+        Store.Ops racing = new Store.Ops() {
+            @Override
+            public void write(Path file, byte[] content, boolean executable) throws IOException {
+                defaults.write(file, content, executable);
+                if (writes.getAndIncrement() == 0) {
+                    // Another process publishes the same entry, read-only, between this write and its rename.
+                    store(mode).place(content, MONEY_DIGEST, first, false);
+                }
+            }
+
+            @Override
+            public void clone(Path entry, Path target) throws IOException {
+                defaults.clone(entry, target);
+            }
+
+            @Override
+            public void link(Path entry, Path target) throws IOException {
+                defaults.link(entry, target);
+            }
+        };
+        Store s = store(mode, racing);
+        Path second = target("v2/Money.java");
+        long started = System.nanoTime();
+        assertEquals(mode == Store.Mode.CLONE ? Store.Link.CLONE : Store.Link.HARDLINK, s.place(MONEY, MONEY_DIGEST, second, false));
+        long millis = (System.nanoTime() - started) / 1_000_000;
+
+        assertTrue(millis < 1000, "no retries against the other writer's read-only entry: " + millis + " ms");
+        if (mode == Store.Mode.HARDLINK) {
+            assertTrue(Files.isSameFile(s.entry(MONEY_DIGEST), first), "the entry the other writer published is kept, not replaced");
+        }
+        assertArrayEquals(MONEY, Files.readAllBytes(second));
+        assertTrue(readOnly(s.entry(MONEY_DIGEST)));
+        assertEquals(new Store.Usage(1, MONEY.length, 0), s.usage(), "the temporary file of the second writer is removed");
+        assertTrue(warnings.isEmpty(), warnings.toString());
     }
 
     @ParameterizedTest

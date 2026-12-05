@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -113,6 +114,8 @@ class HomeFilesTest {
         final Set<Path> links = new HashSet<>();
         final Map<Path, Path> real = new HashMap<>();
         final Set<Path> held = new HashSet<>();
+        /** Names whose record refuses to be marked, as some NAS, SMB and WebDAV drives do. */
+        final Set<Path> refused = new HashSet<>();
         boolean marks = true;
 
         boolean[] file(Path p, boolean readOnly) {
@@ -160,6 +163,9 @@ class HomeFilesTest {
             boolean[] record = names.get(file);
             if (record == null) {
                 throw new NoSuchFileException(file.toString());
+            }
+            if (value && refused.contains(file)) {
+                throw new FileSystemException(file.toString(), null, "The request is not supported");
             }
             record[0] = value;
         }
@@ -227,9 +233,11 @@ class HomeFilesTest {
         for (Path outside : List.of(tmp.toAbsolutePath().resolve("project/Money.java"),
                 home().resolve("../project/Money.java"), home())) {
             boolean[] record = disk.file(outside, true);
-            assertThrows(AccessDeniedException.class, () -> HomeFiles.deleteClearingReadOnly(home(), outside, f -> {
-                throw new AssertionError("not asked");
-            }, disk), outside.toString());
+            AccessDeniedException e = assertThrows(AccessDeniedException.class, () -> HomeFiles.deleteClearingReadOnly(home(),
+                    outside, f -> {
+                        throw new AssertionError("not asked");
+                    }, disk), outside.toString());
+            assertTrue(e.getMessage().contains("is not inside " + home()), e.getMessage());
             assertTrue(record[0], outside + " keeps its mark");
             assertTrue(disk.exists(outside));
         }
@@ -240,7 +248,9 @@ class HomeFilesTest {
         Path link = home().resolve("src/t/link.java");
         boolean[] linkRecord = disk.file(link, true);
         disk.links.add(link);
-        assertThrows(AccessDeniedException.class, () -> HomeFiles.deleteClearingReadOnly(home(), link, f -> Optional.empty(), disk));
+        AccessDeniedException e = assertThrows(AccessDeniedException.class,
+                () -> HomeFiles.deleteClearingReadOnly(home(), link, f -> Optional.empty(), disk));
+        assertTrue(e.getMessage().contains("is a symbolic link or a junction"), e.getMessage());
         assertTrue(linkRecord[0]);
 
         // A junction under the home that points at a project: the name is inside, the file is not.
@@ -248,7 +258,10 @@ class HomeFilesTest {
         disk.real.put(junction, tmp.toAbsolutePath().resolve("project"));
         Path through = junction.resolve("Money.java");
         boolean[] record = disk.file(through, true);
-        assertThrows(AccessDeniedException.class, () -> HomeFiles.deleteClearingReadOnly(home(), through, f -> Optional.empty(), disk));
+        e = assertThrows(AccessDeniedException.class,
+                () -> HomeFiles.deleteClearingReadOnly(home(), through, f -> Optional.empty(), disk));
+        assertTrue(e.getMessage().contains("resolves through a link or a junction to " + tmp.toAbsolutePath().resolve("project")),
+                e.getMessage());
         assertTrue(record[0]);
     }
 
@@ -305,16 +318,78 @@ class HomeFilesTest {
     }
 
     @Test
+    void anEntryThatRefusesItsMarkNeverHidesTheOutcomeOfTheDelete() throws Exception {
+        Path entry = home().resolve("store/sha256/ab/cdef");
+        Path tree = home().resolve("src/t/Rounding.java");
+        disk.file(entry, true);
+        disk.link(tree, entry);
+        disk.refused.add(entry);
+        assertTrue(HomeFiles.deleteClearingReadOnly(home(), tree, f -> Optional.of(entry), disk), "the delete succeeded");
+        assertFalse(disk.exists(tree));
+
+        Path other = home().resolve("src/u/Rounding.java");
+        disk.link(other, entry);
+        disk.readOnly(other, true);
+        disk.held.add(other);
+        FileSystemException e = assertThrows(FileSystemException.class,
+                () -> HomeFiles.deleteClearingReadOnly(home(), other, f -> Optional.of(entry), disk));
+        assertTrue(e.getMessage().contains("being used by another process"), "the delete's own failure: " + e.getMessage());
+        assertEquals(1, e.getSuppressed().length, "the refused mark rides along");
+        assertTrue(e.getSuppressed()[0].getMessage().contains("not supported"), e.getSuppressed()[0].getMessage());
+    }
+
+    @Test
+    void aVolumeThatRefusesTheMarkIsReportedOnceAndNeverFailsAWrite() throws Exception {
+        List<String> warnings = new ArrayList<>();
+        AtomicBoolean reported = new AtomicBoolean();
+        Path a = home().resolve("store/tmp/entry-1.tmp");
+        Path b = home().resolve("store/tmp/entry-2.tmp");
+        disk.file(a, false);
+        disk.file(b, false);
+        disk.refused.add(a);
+        disk.refused.add(b);
+
+        assertFalse(HomeFiles.markReadOnly(a, warnings::add, disk, reported));
+        assertFalse(HomeFiles.markReadOnly(b, warnings::add, disk, reported));
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.get(0).contains("cannot mark files read-only on the volume " + a.getRoot()), warnings.get(0));
+        assertTrue(warnings.get(0).contains("not supported"), warnings.get(0));
+
+        Path c = home().resolve("store/tmp/entry-3.tmp");
+        boolean[] record = disk.file(c, false);
+        assertTrue(HomeFiles.markReadOnly(c, warnings::add, disk, reported));
+        assertTrue(record[0]);
+        disk.marks = false;
+        assertFalse(HomeFiles.markReadOnly(c, warnings::add, disk, reported), "where modes are used, nothing is marked");
+        assertEquals(1, warnings.size());
+    }
+
+    @Test
+    void theEntryOfAFileIsLookedUpOnceAcrossTheAttemptsOfOneDelete() throws Exception {
+        Path entry = home().resolve("store/sha256/ab/cdef");
+        AtomicInteger asked = new AtomicInteger();
+        HomeFiles.Sharing once = HomeFiles.once(f -> {
+            asked.incrementAndGet();
+            return Optional.of(entry);
+        });
+        Path tree = home().resolve("src/t/Rounding.java");
+        for (int attempt = 0; attempt < 3; attempt++) {
+            assertEquals(Optional.of(entry), once.of(tree));
+        }
+        assertEquals(1, asked.get());
+    }
+
+    @Test
     void onWindowsAReadOnlyFileUnderTheOwnerIsDeletedAndOneOutsideIsLeftAlone() throws Exception {
         assumeTrue(HomeFiles.marks(tmp), "the DOS read-only mark is used where POSIX modes are absent");
         Path owned = Files.createDirectories(tmp.resolve("home")).resolve("decimal-1.0.jar");
         Files.writeString(owned, "jar");
-        HomeFiles.markReadOnly(owned);
+        assertTrue(HomeFiles.markReadOnly(owned, w -> {}));
         assertTrue(HomeFiles.deleteOwned(tmp.resolve("home"), owned));
         assertFalse(Files.exists(owned));
 
         Path outside = Files.writeString(tmp.resolve("money-1.0.jar"), "jar");
-        HomeFiles.markReadOnly(outside);
+        assertTrue(HomeFiles.markReadOnly(outside, w -> {}));
         assertThrows(AccessDeniedException.class, () -> HomeFiles.deleteOwned(tmp.resolve("home"), outside));
         assertThrows(AccessDeniedException.class, () -> HomeFiles.deleteIfExists(outside), "a plain delete never clears the mark");
         assertEquals(Boolean.TRUE, Files.getAttribute(outside, "dos:readonly"));

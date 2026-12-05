@@ -497,14 +497,14 @@ public final class OutputCache {
                 + "-" + Long.toHexString(ThreadLocalRandom.current().nextLong()));
     }
 
-    private static void write(Path file, byte[] content) throws IOException {
+    private void write(Path file, byte[] content) throws IOException {
         Files.createDirectories(file.getParent());
         Files.write(file, content);
         if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("r--r--r--"));
         } else {
-            // Windows (ING-88): every project of the machine reads the entry in place.
-            HomeFiles.markReadOnly(file);
+            // Windows (ING-88): every project of the machine reads the entry in place. Best effort.
+            HomeFiles.markReadOnly(file, warnings);
         }
     }
 
