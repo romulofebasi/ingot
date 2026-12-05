@@ -115,10 +115,20 @@ class SafeTreeTest {
                 () -> SafeTree.checkFolding(List.of("src/main/resources/aux.properties"), "example.com/acme/lib at commit 1a2b3c"));
         assertEquals("example.com/acme/lib at commit 1a2b3c has the path src/main/resources/aux.properties, whose name"
                 + " aux.properties is the reserved device name aux, which Windows cannot hold; a tree with it is refused on every"
-                + " system (docs/security.md#names-windows-cannot-hold)", e.getMessage());
+                + " system (ADR-0028, docs/security.md#names-windows-cannot-hold)", e.getMessage());
         IngotException control = assertThrows(IngotException.class, () -> SafeTree.checkFolding(List.of("a\u0001b"), "the tree"));
         assertTrue(control.getMessage().contains("the path a\\u0001b, whose name a\\u0001b has a control character"),
                 control.getMessage());
+    }
+
+    @Test
+    void eightDotThreeShortNamesAreRefusedOnEverySystem() {
+        for (String p : List.of("GIT~1", "src/LONGDI~1/A.java", "PROGRA~12.TXT", "a/b~3", "x~0.tar.gz")) {
+            IngotException e = assertThrows(IngotException.class, () -> SafeTree.checkFolding(List.of(p), "the tree"), p);
+            assertTrue(e.getMessage().contains("has the form of an 8.3 short name, which Windows may resolve to another file;"
+                    + " a tree with it is refused on every system (ADR-0028"), e.getMessage());
+        }
+        SafeTree.checkFolding(List.of("backup~", "notes.txt~", "a~b", "~1", "x~1y", "v1.0~rc1"), "the tree");
     }
 
     @Test

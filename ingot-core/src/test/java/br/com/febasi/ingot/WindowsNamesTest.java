@@ -76,7 +76,8 @@ class WindowsNamesTest {
         IngotException e = refused("1.1.0");
         assertTrue(e.getMessage().contains(LIB + " at commit "), e.getMessage());
         assertTrue(e.getMessage().contains("has the path src/main/resources/aux.properties, whose name aux.properties is the"
-                + " reserved device name aux, which Windows cannot hold; a tree with it is refused on every system"), e.getMessage());
+                + " reserved device name aux, which Windows cannot hold; a tree with it is refused on every system (ADR-0028"),
+                e.getMessage());
         assertEquals(List.of(), written(), "nothing of the tree was written");
         assertTrue(Files.notExists(app.resolve("ingot.lock")), "nothing is locked");
     }
