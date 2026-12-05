@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.gradle;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.output.ClasspathPins;
 import br.com.febasi.ingot.output.CompileClasspath;
 import br.com.febasi.ingot.output.Output;
@@ -138,6 +139,15 @@ public abstract class StoreOutput extends DefaultTask {
             OutputCache cache = new OutputCache(Path.of(getHome().get()), w -> getLogger().warn("ingot: warning: " + w));
             CompileClasspath classpath = classpath(cache, bindings);
             Output actual = OutputCache.effective(o, classpath.lines());
+            Lockfile lock = Lockfile.read(Path.of(getRootDirectory().get())).orElse(new Lockfile(List.of()));
+            if (getLocked().get() && !lock.classpath(o.path()).isEmpty() && !OutputCache.pinnedBy(actual, lock)) {
+                throw new GradleException("ingot: ingot.lock records another class path for " + o.path() + " " + o.version()
+                        + " than the one Gradle resolves now (" + lock.classpath(o.path()).stream().map(e -> e.artifact() + ":"
+                        + e.version()).toList() + " recorded, " + OutputCache.pins(actual).stream().map(e -> e.artifact() + ":"
+                        + e.version()).toList() + " resolved). Nothing compiled against its output. The lock is out of date:"
+                        + " update ingot.lock by building once without -Pingot.locked=true, then review and commit its"
+                        + " [[classpath]] entries (docs/lockfile.md#class-paths-of-compiled-packages).");
+            }
             if (!consumed.isEmpty() && actual.key().equals(consumed)) {
                 record(actual, bindings);
                 mark();
@@ -192,13 +202,17 @@ public abstract class StoreOutput extends DefaultTask {
         return classpath;
     }
 
-    /** Records the class path of {@code effective}: in {@code ingot.lock} unless locked, and for this checkout in the Ingot home. */
+    /**
+     * Records the class path of {@code effective}: in {@code ingot.lock} unless locked, and for this
+     * checkout in the Ingot home only while the lock records the same Maven artifacts (ADR-0032
+     * rule 5), so a locked build of a package the lock records nothing for writes no record.
+     */
     private void record(Output effective, Path bindings) throws IOException {
-        if (!getLocked().get() && ClasspathPins.record(Path.of(getRootDirectory().get()), effective)) {
-            getLogger().lifecycle("ingot: recorded the class path of " + effective.path() + " in "
-                    + Path.of(getRootDirectory().get()).resolve("ingot.lock"));
+        Path root = Path.of(getRootDirectory().get());
+        if (!getLocked().get() && ClasspathPins.record(root, effective)) {
+            getLogger().lifecycle("ingot: recorded the class path of " + effective.path() + " in " + root.resolve("ingot.lock"));
         }
-        if (!effective.classpath().isEmpty()) {
+        if (!effective.classpath().isEmpty() && Lockfile.read(root).filter(l -> OutputCache.pinnedBy(effective, l)).isPresent()) {
             Output planned = decode(getOutput().get());
             ClasspathBindings.write(bindings, planned, effective.classpath());
         }

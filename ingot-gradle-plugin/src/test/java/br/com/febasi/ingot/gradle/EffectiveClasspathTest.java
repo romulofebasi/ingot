@@ -238,10 +238,43 @@ class EffectiveClasspathTest {
 
         Path ci = consumer("ci", true);
         Files.writeString(ci.resolve("ingot.lock"), at < 0 ? lock : lock.substring(0, at) + "\n");
+        List<String> records = records(home);
         for (int run = 1; run <= 2; run++) {
             BuildResult r = gradle(ci, home, "run", "-Pingot.locked=true").build();
             assertTrue(r.getOutput().contains("compiled against helper 2"), r.getOutput());
             assertNotNull(r.task(":ingot:rates:compileJava"), "run " + run + ": built as a project, no record trusted\n" + r.getOutput());
+            assertEquals(records, records(home), "run " + run + ": a locked build without [[classpath]] writes no record");
+        }
+    }
+
+    @Test
+    void aLockedBuildNeverTrustsARecordThatDisagreesWithTheLock() throws Exception {
+        Path home = tmp.resolve("home");
+        Path raised = consumer("raised", true);
+        Path plain = consumer("plain", false);
+        assertCompiledAgainst(2, raised, home);
+        assertCompiledAgainst(1, plain, home);
+        String planned = plannedKey(plain, home);
+        List<String> raisedLines = recordedClasspath(home, "2");
+        try (Stream<Path> dirs = Files.list(home.resolve("bindings"))) {
+            for (Path d : dirs.toList()) {
+                Files.writeString(d.resolve(planned), "ingot.classpath/1\n" + String.join("\n", raisedLines) + "\n");
+            }
+        }
+
+        BuildResult r = gradle(plain, home, "run", "-Pingot.locked=true").build();
+
+        assertTrue(r.getOutput().contains("compiled against helper 1"), "the lock's key, not the record's:\n" + r.getOutput());
+    }
+
+    /** The class path records of every checkout in {@code home}. */
+    private static List<String> records(Path home) throws IOException {
+        Path bindings = home.resolve("bindings");
+        if (!Files.isDirectory(bindings)) {
+            return List.of();
+        }
+        try (Stream<Path> s = Files.walk(bindings)) {
+            return s.filter(Files::isRegularFile).map(p -> bindings.relativize(p).toString()).sorted().toList();
         }
     }
 

@@ -200,7 +200,9 @@ hash = "sha256:9b1d...07aa"
 The fields are those of `[[processor]]`; entries are sorted by package, artifact and version.
 
 - `ingotCompile` and `ingotCheck` write them in a build without `ingot.locked`, as a build
-  writes processor entries; a locked build never changes them. Commit them with the lock.
+  writes processor entries; a locked build never changes them, and fails on every run while
+  the class path Gradle resolves differs from them, until the lock is updated. Commit them with
+  the lock.
 - They are a key, not a trust decision: the plugin checks them against the class path Gradle
   resolves before anything compiles against the output they name (`ingotCheck`), so an edited or
   stale entry makes a build fail once and record the class path Gradle resolves, never run other

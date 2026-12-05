@@ -12,8 +12,16 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
+import java.util.zip.ZipFile;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -32,12 +40,16 @@ import java.util.stream.Stream;
  *   <li>{@code file sha256:<hex>}: anything else, such as a project of the host build or a file
  *       added to the class path by hand, by the SHA-256 of its content (a file, or a directory
  *       tree: every regular file's relative path and SHA-256, sorted). Neither its path nor its
- *       name enters the key.
+ *       name enters the key;
+ *   <li>{@code order <n> <hex>}: only when two entries provide the same class, so that
+ *       {@code javac} reads the one that comes first: each such entry, by the SHA-256 of its
+ *       line, numbered in the order the host gave.
  * </ul>
  *
- * The lines are sorted: {@code package} lines first, then {@code maven}, then {@code file}, each
- * group in plain string order ({@link #ORDER}). The files keep the order the host gave, for
- * {@code javac}. An entry that does not exist is left out of both: it adds nothing to a compile.
+ * The lines are sorted: {@code package} lines first, then {@code maven}, then {@code file}, then
+ * {@code order}, each group in plain string order ({@link #ORDER}). The files keep the order the
+ * host gave, for {@code javac}. Without a class in two entries the order plays no part, so the key
+ * {@code ingot.lock} gives ({@link OutputCache#pinned}) is the key the host computes. An entry that does not exist is left out of both: it adds nothing to a compile.
  * The host passes the class path it resolved; Ingot never resolves it again (ADR-0006).
  */
 public final class CompileClasspath {
@@ -48,7 +60,7 @@ public final class CompileClasspath {
 
     /** Every line a class path may hold; anything else is refused before it names a file or a key. */
     static final Pattern LINE = Pattern.compile("package [^\\s/\\\\]+ [0-9a-f]{64}|maven [^\\s/\\\\]+ [^\\s/\\\\]+ " + HASH
-            + "|file " + HASH);
+            + "|file " + HASH + "|order [0-9]+ [0-9a-f]{64}");
 
     /** The canonical order of the lines: package, maven, file, then string order. */
     static final Comparator<String> ORDER = Comparator.comparingInt(CompileClasspath::rank).thenComparing(Comparator.naturalOrder());
@@ -57,7 +69,7 @@ public final class CompileClasspath {
     private final List<String> lines = new ArrayList<>();
 
     private static int rank(String line) {
-        return line.startsWith("package ") ? 0 : line.startsWith("maven ") ? 1 : 2;
+        return line.startsWith("package ") ? 0 : line.startsWith("maven ") ? 1 : line.startsWith("file ") ? 2 : 3;
     }
 
     /** A Maven artifact; its file is hashed here. */
@@ -130,7 +142,60 @@ public final class CompileClasspath {
 
     /** The lines that enter the effective key, in canonical order. */
     public List<String> lines() {
-        return canonical(lines);
+        List<String> all = new ArrayList<>(lines);
+        all.addAll(order());
+        return canonical(all);
+    }
+
+    /**
+     * {@code order} lines for the entries that provide a class another entry provides too, in the
+     * order the host gave; none when every class comes from one entry.
+     */
+    private List<String> order() {
+        Map<String, Integer> first = new HashMap<>();
+        Set<Integer> shared = new TreeSet<>();
+        for (int i = 0; i < files.size(); i++) {
+            for (String name : classes(files.get(i))) {
+                Integer owner = first.putIfAbsent(name, i);
+                if (owner != null && owner != i) {
+                    shared.add(owner);
+                    shared.add(i);
+                }
+            }
+        }
+        List<String> out = new ArrayList<>();
+        int n = 0;
+        for (int i : shared) {
+            out.add("order " + n++ + " " + OutputCache.sha256(lines.get(i)));
+        }
+        return out;
+    }
+
+    /** The class names an entry provides: {@code .class} entries outside {@code META-INF}, but {@code module-info}. */
+    private static Set<String> classes(Path entry) {
+        Set<String> out = new HashSet<>();
+        try {
+            if (Files.isDirectory(entry)) {
+                try (Stream<Path> walk = Files.walk(entry)) {
+                    walk.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS))
+                            .map(p -> entry.relativize(p).toString().replace(p.getFileSystem().getSeparator(), "/"))
+                            .filter(CompileClasspath::isClass).forEach(out::add);
+                }
+            } else if (Files.isRegularFile(entry)) {
+                try (ZipFile zip = new ZipFile(entry.toFile())) {
+                    zip.stream().map(ZipEntry::getName).filter(CompileClasspath::isClass).forEach(out::add);
+                }
+            }
+        } catch (ZipException e) {
+            // Not an archive: javac reads no class from it.
+        } catch (IOException | UncheckedIOException e) {
+            throw new IngotException("cannot read the class path entry " + entry + ": " + e.getMessage(), e);
+        }
+        return out;
+    }
+
+    private static boolean isClass(String name) {
+        return name.endsWith(".class") && !name.startsWith("META-INF/") && !name.endsWith("module-info.class");
     }
 
     /** {@code lines} in canonical order, each checked against the format. */

@@ -327,6 +327,16 @@ public final class OutputCache {
         }
     }
 
+    /**
+     * Whether {@code lock} records exactly the Maven artifacts of {@code effective}'s class path
+     * ({@code [[classpath]]} of its package, and at least one): a class path recorded on a machine
+     * stands for the package only then (ADR-0032 rule 5).
+     */
+    public static boolean pinnedBy(Output effective, Lockfile lock) {
+        List<ClasspathLockEntry> recorded = lock.classpath(effective.path());
+        return !recorded.isEmpty() && recorded.equals(pins(effective).stream().sorted(ClasspathLockEntry.ORDER).toList());
+    }
+
     /** The {@code [[classpath]]} entries that record the Maven artifacts of {@code effective}'s class path. */
     public static List<ClasspathLockEntry> pins(Output effective) {
         List<ClasspathLockEntry> out = new ArrayList<>();

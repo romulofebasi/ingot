@@ -365,18 +365,38 @@ unaffected: their class path is fixed by the lock.
   `ingot.lock` (`[[classpath]]`, [lockfile.md](lockfile.md#class-paths-of-compiled-packages),
   not in a locked build) and the whole class path for this checkout under
   `$INGOT_HOME/bindings/`, never in the checkout. The next configuration computes the key from
-  the machine's record when there is one, otherwise from the lock, and consumes the output
-  without resolving anything. Another checkout of the same lock, such as a CI job with a warm
-  `INGOT_HOME`, consumes it at once; a project with another lock builds the package as a project
-  once, and its `ingotCompile` finds the stored output when the class path is the same.
+  the lock, or from the machine's record when the lock records the same Maven artifacts (a
+  record differs from the lock's key only in what the lock cannot state: a package of the
+  closure built from source, or the order of two entries that provide the same class), and
+  consumes the output without resolving anything. Another checkout of the same lock, such as a
+  CI job with a warm `INGOT_HOME`, consumes it at once. A package the lock records no class path
+  for is built as a project, and its record is neither written nor read until the lock records
+  one; its `ingotCompile` finds the stored output when the class path is the same.
+- **Locked builds.** With `-Pingot.locked=true`, a class path that differs from the one
+  `ingot.lock` records fails the build on every run, in `ingotCheck` or `ingotCompile`, with a
+  message to update `ingot.lock`: build once without `ingot.locked`, review the `[[classpath]]`
+  entries and commit them. A locked build never writes the lock, and never passes on the
+  strength of a machine record.
 - **Checked on every build.** A package consumed this way also has a project without sources,
   `:ingot:<name>`, whose `ingotCheck` resolves its class path again and compares its key with the
-  output consumed. Every `JavaCompile` task of the build's own projects runs after it. When they
-  differ (build logic added a platform, a repository serves other bytes, the lock was edited),
-  the check compiles and records the output of the class path Gradle resolves now and fails the
-  build with "run the build again": nothing compiles against, or runs, the other output. The
-  check is up to date while its class path does not change. A Kotlin or Groovy compile task that
-  does not depend on `compileJava` is not ordered after it.
+  output consumed. Every task of the build's own projects that compiles or runs against the
+  packages runs after it: any `AbstractCompile` (Java, Groovy, Scala), Kotlin compile tasks
+  (recognized by their type name, so the plugin does not depend on the Kotlin plugin), `Test`
+  and `JavaExec`, in projects with or without the Java plugin. A workspace member skips only
+  the checks of packages that compile against it, since those checks need its classes. When the
+  keys differ (build logic added a platform, a repository serves other bytes), the check
+  compiles and records the output of the class path Gradle resolves now and fails the build
+  with "run the build again": nothing compiles against, or runs, the other output. The check is
+  up to date while its class path does not change. A custom task of another type that reads
+  the jar is not ordered after it.
+- **The cost of the check projects.** They appear in the IDE as empty projects, and Gradle
+  resolves their compile class path on each build (the check itself is skipped while it is up to
+  date). Their `jar`, `test` and `assemble` tasks are disabled.
+- **The package's own class path is what counts.** The check compares the class path Gradle
+  resolves for the package's project, which build logic applied to every project changes. A
+  platform or constraint applied only in your own project changes the version your project runs
+  with, not the bytecode of the package: the package stays compiled against its own class path,
+  as a published library is compiled against its declared versions.
 - `-Pingot.refresh=true` also ignores the machine's records.
 
 **Errors.** A package that does not compile fails the build during configuration with

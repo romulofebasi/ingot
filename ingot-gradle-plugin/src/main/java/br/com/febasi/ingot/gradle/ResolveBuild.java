@@ -259,7 +259,10 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                     return null;
                 }
             }
-            Optional<Output> bound = refresh ? Optional.empty() : ClasspathBindings.read(bindings, o);
+            // A machine's record stands for the package only while ingot.lock records the same Maven
+            // artifacts: never without [[classpath]] entries, never against a locked build's lock.
+            Optional<Output> bound = refresh ? Optional.empty()
+                    : ClasspathBindings.read(bindings, o).filter(e -> OutputCache.pinnedBy(e, lock));
             Optional<Output> chosen = bound.isPresent() ? bound : OutputCache.pinned(o, closure, lock);
             if (chosen.isEmpty()) {
                 return null;

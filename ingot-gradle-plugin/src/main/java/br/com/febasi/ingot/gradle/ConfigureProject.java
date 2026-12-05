@@ -15,7 +15,11 @@ import org.gradle.api.artifacts.repositories.ArtifactRepository;
 import org.gradle.api.plugins.JavaLibraryPlugin;
 import org.gradle.api.plugins.JavaPlugin;
 import org.gradle.api.plugins.JavaPluginExtension;
+import org.gradle.api.Task;
+import org.gradle.api.tasks.JavaExec;
 import org.gradle.api.tasks.TaskProvider;
+import org.gradle.api.tasks.compile.AbstractCompile;
+import org.gradle.api.tasks.testing.Test;
 import org.gradle.api.tasks.compile.JavaCompile;
 
 /**
@@ -100,24 +104,44 @@ final class ConfigureProject implements IsolatedAction<Project> {
     }
 
     /**
-     * ING-74: every {@code JavaCompile} of the build's own projects runs after the
-     * {@code ingotCheck} of every binary package compiled against a class path Gradle resolves,
-     * so nothing compiles against, or runs, an output whose class path changed. A workspace
-     * member that such a package compiles against is left out, since the check needs its classes.
+     * ING-74: every task of the build's own projects that compiles or runs against the packages
+     * ({@link #compilesOrRuns}) runs after the {@code ingotCheck} of every binary package compiled
+     * against a class path Gradle resolves, so nothing compiles against, or runs, an output whose
+     * class path changed. A workspace member skips only the checks of the packages that compile
+     * against it, since those checks need its classes.
      */
     private static void checkedFirst(Project project, IngotBuild build) {
-        List<IngotBuild.Package> checked = build.packages().stream().filter(IngotBuild.Package::checked).toList();
-        if (checked.isEmpty()) {
+        java.util.Optional<String> member = build.members().stream().filter(m -> m.projectPath().equals(project.getPath()))
+                .map(IngotBuild.Member::path).findFirst();
+        List<String> checks = build.packages().stream().filter(IngotBuild.Package::checked)
+                .filter(p -> member.isEmpty() || !closure(p).contains(member.get()))
+                .map(p -> build.projectPath(p.path()) + ":" + CHECK_TASK).toList();
+        if (checks.isEmpty()) {
             return;
         }
-        for (IngotBuild.Member m : build.members()) {
-            if (m.projectPath().equals(project.getPath())
-                    && checked.stream().anyMatch(p -> closure(p).contains(m.path()))) {
-                return;
+        project.getTasks().configureEach(t -> {
+            if (compilesOrRuns(t)) {
+                t.dependsOn(checks);
+            }
+        });
+    }
+
+    /**
+     * Whether {@code task} compiles or runs against its class path: any {@link AbstractCompile}
+     * (Java, Groovy, Scala), a Kotlin compile task, matched by its type name so the plugin does not
+     * depend on the Kotlin plugin, a {@link Test} or a {@link JavaExec}.
+     */
+    static boolean compilesOrRuns(Task task) {
+        if (task instanceof AbstractCompile || task instanceof Test || task instanceof JavaExec) {
+            return true;
+        }
+        for (Class<?> c = task.getClass(); c != null; c = c.getSuperclass()) {
+            String name = c.getSimpleName();
+            if (name.contains("KotlinCompile") || name.contains("KotlinJvmCompile")) {
+                return true;
             }
         }
-        List<String> checks = checked.stream().map(p -> build.projectPath(p.path()) + ":" + CHECK_TASK).toList();
-        project.getTasks().withType(JavaCompile.class).configureEach(t -> t.dependsOn(checks));
+        return false;
     }
 
     /**
@@ -202,6 +226,9 @@ final class ConfigureProject implements IsolatedAction<Project> {
                 t.getJava().setSrcDirs(List.of());
                 t.getResources().setSrcDirs(List.of());
             });
+            for (String task : List.of(JavaPlugin.JAR_TASK_NAME, JavaPlugin.TEST_TASK_NAME, "assemble")) {
+                project.getTasks().named(task, t -> t.setEnabled(false));
+            }
         }
         int release = Integer.parseInt(p.java());
         project.getTasks().withType(JavaCompile.class).configureEach(t -> {

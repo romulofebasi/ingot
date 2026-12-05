@@ -45,8 +45,13 @@ anything. Only a task knows the class path Gradle resolved.
      artifact written as in `ingot.lock`, with the SHA-256 of its file;
    - `file sha256:<hex>`: anything else (a project of the host build, a file or directory added
      to the class path by hand) by the SHA-256 of its content; its path and name do not enter;
-   - sorted: `package` lines, then `maven`, then `file`, each group in string order. The order
-     the host lists the class path in plays no part; `javac` still gets it in that order.
+   - `order <n> <hex>`, only when two entries provide the same class (a `.class` entry outside
+     `META-INF`, other than `module-info`): each such entry by the SHA-256 of its line, numbered
+     in the host's order, since `javac` reads the first one;
+   - sorted: `package` lines, then `maven`, then `file`, then `order`, each group in string
+     order. Without a class in two entries, the order the host lists the class path in plays no
+     part, and the key from the lock (rule 4) is the key the host computes; `javac` always gets
+     the host's order.
 
    A line that does not have this form, such as a `package` line whose key is not 64 hex
    digits, is refused before anything resolves it as a path. The record names the class path
@@ -66,36 +71,49 @@ anything. Only a task knows the class path Gradle resolved.
    resolving anything, so another checkout of the same lock with a warm `INGOT_HOME` (a CI job)
    consumes the output at once. Standalone mode needs no such entries: its class path is its
    `[[maven]]` section, and its key uses the same line format and order.
-5. **The machine records the class path per checkout, outside it.** `ingotCompile` and
-   `ingotCheck` also record the class path lines under
-   `$INGOT_HOME/bindings/<SHA-256 of the checkout's real path>/<planned key>`. The configuration
-   prefers that record to the lock's key when there is one, for a locked build whose class path
-   differs from the lock. Nothing is ever read from the checkout, so a committed or planted file
+5. **The machine records the class path per checkout, outside it, under the lock.**
+   `ingotCompile` and `ingotCheck` also record the class path lines under
+   `$INGOT_HOME/bindings/<SHA-256 of the checkout's real path>/<planned key>`. A record stands
+   for the package only while `ingot.lock` records exactly its Maven artifacts: it is written and
+   read only then, and otherwise ignored. It covers what the lock cannot state (a package of the
+   closure built from source, the order of entries that provide the same class). A package the
+   lock records no class path for is built as a project (pending), and no record of it is
+   written or trusted. Nothing is ever read from the checkout, so a committed or planted file
    cannot choose bytecode. `-Pingot.refresh=true` ignores the records.
-6. **Checked on every build.** A package consumed this way also has a project without sources
-   whose `ingotCheck` resolves its class path again, as `ingotCompile` would, and compares the
-   key with the output consumed; every `JavaCompile` task of the build's own projects runs after
-   it. On a difference (a platform added, a repository serving other bytes, an edited lock or a
-   forged record), it compiles and records the output of the class path Gradle resolves now and
-   fails the build with "run the build again": no task compiles against, or runs, the other
-   output, and the next build consumes the right one. The check is an ordinary incremental task,
-   up to date while its class path does not change. So the records of rules 4 and 5 are hints:
-   a wrong one can only cost one failed build.
-7. **Every output is consumed only with the outputs it was compiled against.** The configuration
+6. **Locked builds follow the lock.** With `ingot.locked`, a class path whose Maven artifacts
+   differ from the lock's `[[classpath]]` entries of the package fails the build on every run,
+   in `ingotCheck` or `ingotCompile`, with a message to update `ingot.lock`; nothing compiles
+   against the output first. A locked build never writes the lock, and a machine record cannot
+   make a later run pass (rule 5).
+7. **Checked on every build.** A package consumed this way also has a project without sources
+   (its `jar`, `test` and `assemble` disabled) whose `ingotCheck` resolves its class path again,
+   as `ingotCompile` would, and compares the key with the output consumed. Every task of the
+   build's own projects that compiles or runs against the packages runs after it: any
+   `AbstractCompile`, Kotlin compile tasks by type name, `Test` and `JavaExec`, with or without
+   the Java plugin. A workspace member skips only the checks of the packages that compile
+   against it. The check compares the package's own class path, not a consumer's: a platform
+   applied only in a consumer changes the version it runs with, not the package's bytecode. On
+   a difference in a build without `ingot.locked` (a platform added, a repository serving other
+   bytes), it compiles and records the output of the class path Gradle resolves now and fails
+   the build with "run the build again": no task compiles against, or runs, the other output,
+   and the next build consumes the right one. In a locked build rule 6 applies. The check is an
+   ordinary incremental task, up to date while its class path does not change. So the records
+   of rules 4 and 5 are hints: a wrong one can only cost a failed build.
+8. **Every output is consumed only with the outputs it was compiled against.** The configuration
    consumes an output only when every package its class path names by key is the output the
    build consumes, or a package the build compiles from source. A package compiled against a
    pending package compiles, in its `ingotCompile`, against that package's stored output instead
    of the project's classes, after that package's `ingotCompile`.
-8. **Cache directories carry the semantics** (ING-33): export and import compute an entry's key
+9. **Cache directories carry the semantics** (ING-33): export and import compute an entry's key
    again from the lock and the recorded class path; a record whose class path does not give its
    name, has a malformed line, or belongs to a package with Maven artifacts without a class path,
    is not imported. An output is imported only when every package its class path names by key is
    imported with it or present. The class path lines are a claim of the writer, trusted on the
    same terms as the output (`--trust-outputs`).
-9. **Prebuilt jars are unchanged** (ADR-0027): only a package Ingot compiles alone is eligible,
+10. **Prebuilt jars are unchanged** (ADR-0027): only a package Ingot compiles alone is eligible,
    so its statement's closure digest and its key are both planned. A package with Maven
    artifacts is never eligible, as before.
-10. **Old entries.** An entry of a package with Maven artifacts under its planned key, written
+11. **Old entries.** An entry of a package with Maven artifacts under its planned key, written
     before this decision, is never read again; prune removes it after the grace period even
     while its trees are locked, as it removes an entry whose record cannot be read. Every other
     entry whose trees are locked is kept.
@@ -128,13 +146,14 @@ anything. Only a task knows the class path Gradle resolved.
   package's own graph is a separate change.
 
 ### Risks
-- A check that never runs: `ingotCheck` orders `JavaCompile` tasks only. A Kotlin or Groovy
-  compile task that does not depend on `compileJava`, or a task that reads the jar without
-  compiling, is not ordered after it. Mitigation: documented; Java compiles run first in the
-  usual layouts.
+- A check that never runs before a task: a custom task of another type that reads the jar
+  (neither a compile task, `Test` nor `JavaExec`) is not ordered after `ingotCheck`. Mitigation:
+  documented.
 - A member of the workspace that a binary package compiles against cannot wait for that
-  package's check, since the check needs the member's classes: its own compile is not ordered
-  after the check.
+  package's check, since the check needs the member's classes; it still waits for the checks of
+  every other package.
+- Two entries that provide the same class put their order in the key, which the lock cannot
+  state: a fresh checkout builds such a package as a project once, then uses its record.
 - The class path lines of a cache directory cannot be checked without the artifacts. Mitigation:
   outputs of a cache directory are trusted only from a trusted writer (ING-33), as before, and
   `ingotCheck` checks the output consumed against what Gradle resolves.
