@@ -2,6 +2,7 @@ package br.com.febasi.ingot.gradle;
 
 import java.io.File;
 import java.io.Serial;
+import java.nio.file.Path;
 import java.util.List;
 import br.com.febasi.ingot.manifest.DependencyKind;
 import java.util.Map;
@@ -192,6 +193,19 @@ final class ConfigureProject implements IsolatedAction<Project> {
                 t.getOutput().set(p.output());
                 t.getHome().set(home);
                 t.getClasspath().from(java.getSourceSets().getByName("main").getCompileClasspath());
+                // ING-74: the identity of every entry, so the output is keyed by the class path Gradle resolved.
+                Configuration compile = project.getConfigurations()
+                        .getByName(java.getSourceSets().getByName("main").getCompileClasspathConfigurationName());
+                t.getClasspathEntries().set(compile.getIncoming().getArtifacts().getResolvedArtifacts().map(StoreOutput::classpathEntries));
+                t.getBindings().set(ClasspathBindings.directory(Path.of(rootDirectory)).toString());
+                // A package of the closure stored by its own ingotCompile is compiled against here as
+                // that stored output, so this output is the same whether it was pending or binary.
+                for (String c : closure(p)) {
+                    build.find(c).filter(d -> IngotBuild.PENDING.equals(d.mode())).ifPresent(d -> {
+                        t.getPackageProjects().put(build.projectPath(c), d.output());
+                        t.dependsOn(build.projectPath(c) + ":" + STORE_TASK);
+                    });
+                }
                 if (verify != null) {
                     t.getProcessorPath().from(project.getConfigurations().named(JavaPlugin.ANNOTATION_PROCESSOR_CONFIGURATION_NAME));
                     t.dependsOn(verify);
@@ -199,6 +213,12 @@ final class ConfigureProject implements IsolatedAction<Project> {
             });
             project.getTasks().named(JavaPlugin.COMPILE_JAVA_TASK_NAME, t -> t.finalizedBy(store));
         }
+    }
+
+    /** The package paths {@code p}'s planned output compiles against. */
+    private static List<String> closure(IngotBuild.Package p) {
+        String text = new String(java.util.Base64.getDecoder().decode(p.output()), java.nio.charset.StandardCharsets.UTF_8);
+        return br.com.febasi.ingot.output.Output.decode(text).closure();
     }
 
     /**

@@ -396,9 +396,20 @@ class BinaryModeTest {
 
         Path other = consumer("other", repo);
         write(other, "ingot.toml", Files.readString(app.resolve("ingot.toml")).replace("name = \"app\"", "name = \"other\""));
-        BuildResult reuse = gradle(other, "classpath").build();
-        assertNull(reuse.task(":ingot:decimal:compileJava"), "another project reuses the compiled package at once");
+        List<String> stored = compiledJars();
+        // ING-74: only a build of this project knows the class path Gradle resolves for decimal here,
+        // so the first build compiles it as a project; its ingotCompile finds the output the first
+        // project stored under the same effective class path and stores nothing new.
+        BuildResult resolve = gradle(other, "run").build();
+        assertEquals(TaskOutcome.SUCCESS, resolve.task(":ingot:decimal:ingotCompile").getOutcome());
+        assertTrue(resolve.getOutput().contains("total: 12.50 BRL"), resolve.getOutput());
+        assertEquals(stored, compiledJars(), "the same class path shares one output, written once");
+        BuildResult reuse = gradle(other, "run", "classpath").build();
+        assertNull(reuse.task(":ingot:decimal:compileJava"), "the next build consumes the shared output");
+        assertNull(reuse.task(":ingot:money:compileJava"));
         assertEquals(List.of("decimal-0.9.2.jar", "helper-1.0.0.jar", "money-1.4.0.jar"), names(reuse));
+        assertTrue(classpath(reuse).stream().filter(l -> !l.startsWith("helper")).allMatch(l -> l.contains("ingot-home")),
+                classpath(reuse).toString());
     }
 
     @Test

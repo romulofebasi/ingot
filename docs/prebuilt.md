@@ -105,7 +105,11 @@ the packages of its compile class path. It is used only when:
 - `closure` matches the packages your build compiles it against: the SHA-256 of the sorted lines
   `<path> <version> <commit> release <java>` of its compile class path. If your build selects
   another version of any of them (another requirement raised it), the package is compiled here;
-- the package needs no Maven artifact to compile and declares no annotation processor.
+- the package needs no Maven artifact to compile and declares no annotation processor. Such a
+  package is the only kind whose output key the lock alone fixes; a package with Maven artifacts
+  is keyed by the class path its host resolved
+  ([ADR-0032](adr/0032-outputs-keyed-by-the-effective-class-path.md)), which no statement can
+  name in advance.
 
 A package without git dependencies always qualifies. When a recorded jar does not fit, `ingot lock`
 says so once, as a note, when it writes the lock; builds then compile the package without a

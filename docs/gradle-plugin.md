@@ -316,7 +316,9 @@ compiles against, transitively, compile-only and optional dependencies included;
 artifacts of that closure; for each dependency that is not `compile`, its kind and
 selected version, which its metadata states (a runtime-only dependency enters the key only
 this way); and the package's annotation processors with their versions and options. A package compiled
-against another version of one of its dependencies, or by another JDK, is another output. So:
+against another version of one of its dependencies, or by another JDK, is another output. A
+package that needs Maven artifacts adds the class path Gradle resolved for it
+(packages that need Maven artifacts, below). So:
 
 - Two projects that select the same versions share every output. A project that selects
   `decimal-java 0.9.1` where another selects `0.9.0` gets its own `money-java` output, even
@@ -346,10 +348,21 @@ against, has a `maven:` dependency that no package `provides` cannot be compiled
 configuration. A runtime-only `maven:` dependency does not count: nothing is compiled against
 it. The first build that needs it (and every package that compiles against it) builds it as a source project, and its `ingotCompile` task, which
 runs after `compileJava`, compiles it again with Ingot's recipe against the class path Gradle
-resolved and stores the output. The next build of any project consumes the jar. The key uses
-the declared Maven coordinates, so a package compiled by a project whose platform or
-constraints raised an artifact's version is shared with projects that did not; that is the
-usual contract of a published library, compiled against its declared versions.
+resolved and stores the output. The next build of this project consumes the jar.
+
+Such an output is keyed by the class path it was compiled against, not by the declared Maven
+coordinates ([ADR-0032](adr/0032-outputs-keyed-by-the-effective-class-path.md)): the key
+above plus each class path entry, a Maven artifact as Gradle resolved it with the SHA-256 of
+its file, or a package by the key of its output. A platform or a constraint that raises an
+artifact's version for every project, the synthesized ones included, therefore gives that
+project its own output, whatever order projects build in. `ingotCompile` records the class path
+in `.gradle/ingot/classpaths/` of the root project, which the next configuration reads to find
+the output without resolving anything. Another project builds the package as a project once
+too, since only its own build knows its class path; when that class path is the same, its
+`ingotCompile` finds the stored output and compiles nothing with Ingot. After changing build
+logic that changes the class path of packages, run one build with `-Pingot.refresh=true`, which
+ignores the recorded class paths. Packages without Maven artifacts are unaffected: their class
+path is fixed by the lock.
 
 **Errors.** A package that does not compile fails the build during configuration with
 `javac`'s errors, the file and line inside the package, and the JDK used. Nothing is
@@ -464,7 +477,8 @@ only the packages the edit touches are read from their hosts
 ([settled packages](lockfile.md#settled-packages)). Both happen inside the value source, so
 the configuration cache inputs do not change: the result is still the build list. Force a
 read of every host with
-`-Pingot.refresh=true`, the equivalent of `ingot lock --refresh`; CI that restores
+`-Pingot.refresh=true`, the equivalent of `ingot lock --refresh`, which also ignores the class
+paths recorded for packages that need Maven artifacts; CI that restores
 `INGOT_HOME` from a cache should run it on a schedule, and pass `-Pingot.verify=true`
 (the equivalent of `--verify`) so every cached tree is hashed again instead of trusting
 its record. In binary mode the value source also checks one output directory per package,

@@ -182,6 +182,11 @@ public final class OutputTransport {
         for (Output r : records.values()) {
             if (!r.compiler().isEmpty()) {
                 plan(r.compiler(), resolution, sources).values().forEach(o -> used.add(o.key()));
+                // ING-74: an output compiled by a host is used under the key its class path gives.
+                Output e = expected(r, resolution, sources);
+                if (e != null) {
+                    used.add(e.key());
+                }
             }
         }
         malformed.forEach((entry, problem) -> skipOrFail(entry, used.contains(name(entry)), problem));
@@ -246,8 +251,9 @@ public final class OutputTransport {
             changed = false;
             for (Valid v : List.copyOf(found.values())) {
                 Output o = v.output();
+                Map<String, String> compiledAgainst = OutputCache.packageKeys(o);
                 Optional<String> missing = o.closure().stream()
-                        .filter(c -> !found.containsKey(c) && !cache.present(plans.get(o.compiler()).get(c)))
+                        .filter(c -> !satisfied(plans.get(o.compiler()).get(c), compiledAgainst, found, cache))
                         .findFirst();
                 if (missing.isPresent()) {
                     found.remove(o.path());
@@ -333,6 +339,20 @@ public final class OutputTransport {
     }
 
     /**
+     * Whether the package {@code planned} of a closure is imported now or compiled in this home: by
+     * the entry key the importing output names for it ({@link OutputCache#packageKeys}, ING-74),
+     * or by its planned key when the importing output names none.
+     */
+    private boolean satisfied(Output planned, Map<String, String> compiledAgainst, Map<String, Valid> found, OutputCache cache) {
+        String key = compiledAgainst.get(planned.module());
+        if (key == null) {
+            return found.containsKey(planned.path()) || cache.present(planned);
+        }
+        Valid v = found.get(planned.path());
+        return v != null && v.output().key().equals(key) || Files.isDirectory(cache.root().resolve(key), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /**
      * The output this build list gives for the package {@code record} names, computed with the
      * JDK identity the record names, or {@code null} when the package is not in the build list or
      * the record names no JDK (written before Ingot 0.6).
@@ -341,7 +361,14 @@ public final class OutputTransport {
         if (record.compiler().isEmpty()) {
             return null;
         }
-        return plan(record.compiler(), resolution, sources).get(record.path());
+        Output planned = plan(record.compiler(), resolution, sources).get(record.path());
+        if (planned == null || planned.maven().isEmpty()) {
+            return planned;
+        }
+        // ING-74: compiled by a host against the class path it resolved. The record names that
+        // class path, and the key is computed again from it; a record without one was written
+        // before ING-74 under the planned key, which no build reads any more.
+        return record.classpath().isEmpty() ? null : OutputCache.effective(planned, record.classpath());
     }
 
     /** The plan of the build list with {@code compiler}, computed once per JDK identity. */
