@@ -167,7 +167,7 @@ class DoctorTest {
         Files.writeString(project.resolve("settings.gradle.kts"), "rootProject.name = \"app\"\n");
         Files.createDirectories(project.resolve("gradle"));
         Files.writeString(project.resolve("gradle/gradle-daemon-jvm.properties"), "toolchainVersion=17\n");
-        fails(check("jdk"), "./gradlew updateDaemonJvm --jvm-version=25");
+        fails(check("jdk"), "./gradlew updateDaemonJvm --jvm-version=21");
         Files.writeString(project.resolve("gradle/gradle-daemon-jvm.properties"), "toolchainVersion=25\n");
         assertEquals(Check.Status.OK, check("jdk").status());
     }

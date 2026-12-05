@@ -279,7 +279,7 @@ final class JvmDelegate {
                 }
             }
         }
-        throw new IngotException("ingot build compiles with javac: set JAVA_HOME to a JDK " + br.com.febasi.ingot.manifest.PackageInfo.DEFAULT_JAVA
+        throw new IngotException("ingot build compiles with javac: set JAVA_HOME to a JDK " + br.com.febasi.ingot.cli.adopt.Doctor.STANDALONE_JDK
                 + " or newer, or put its bin directory on PATH");
     }
 

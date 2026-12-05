@@ -7,7 +7,6 @@ import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.manifest.Manifest;
 import br.com.febasi.ingot.manifest.ManifestParser;
-import br.com.febasi.ingot.manifest.PackageInfo;
 import br.com.febasi.ingot.source.GitUrl;
 import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
@@ -171,8 +170,13 @@ public final class Doctor {
 
     // JDK
 
+    // ING-76 spike: the JDK a bridge runs on and the JDK standalone runs on are separate facts
+    // from the default package release (PackageInfo.DEFAULT_JAVA).
+    public static final int BRIDGE_JDK = 21;
+    public static final int STANDALONE_JDK = 25;
+
     private Check jdk(Path dir, BuildMode mode) {
-        int wanted = Integer.parseInt(PackageInfo.DEFAULT_JAVA);
+        int wanted = mode == BuildMode.GRADLE || mode == BuildMode.MAVEN ? BRIDGE_JDK : STANDALONE_JDK;
         return switch (mode) {
             case GRADLE -> {
                 Path criteria = dir.resolve("gradle/gradle-daemon-jvm.properties");
@@ -189,20 +193,19 @@ public final class Doctor {
                 }
                 yield jdk("java", "the Gradle daemon runs on", true,
                         "pin the daemon to a JDK " + wanted + ": ./gradlew updateDaemonJvm --jvm-version=" + wanted
-                                + " (docs/gradle-plugin.md#requirements), or set JAVA_HOME to a JDK " + wanted);
+                                + " (docs/gradle-plugin.md#requirements), or set JAVA_HOME to a JDK " + wanted, wanted);
             }
             case MAVEN -> jdk("java", "Maven runs on", true, "set JAVA_HOME to a JDK " + wanted
-                    + " or newer; `mvn --version` shows the Java Maven uses (docs/maven-extension.md#requirements)");
+                    + " or newer; `mvn --version` shows the Java Maven uses (docs/maven-extension.md#requirements)", wanted);
             case STANDALONE -> jdk("javac", "ingot build compiles with", true, "set JAVA_HOME to a JDK " + wanted
-                    + " or newer, or put its bin directory on PATH (docs/standalone.md#requirements)");
+                    + " or newer, or put its bin directory on PATH (docs/standalone.md#requirements)", wanted);
             case NONE -> jdk("javac", "ingot build, test, run and package would compile with", false, "set JAVA_HOME to a JDK "
-                    + wanted + " or newer before you use the standalone build commands (docs/standalone.md#requirements)");
+                    + wanted + " or newer before you use the standalone build commands (docs/standalone.md#requirements)", wanted);
         };
     }
 
     /** A JDK check for {@code tool}; a missing or old JDK fails when {@code required}, and is a warning otherwise. */
-    private Check jdk(String tool, String role, boolean required, String fix) {
-        int wanted = Integer.parseInt(PackageInfo.DEFAULT_JAVA);
+    private Check jdk(String tool, String role, boolean required, String fix, int wanted) {
         String javaHome = machine.env().get("JAVA_HOME");
         Optional<Jdk> found = Jdk.find(machine, tool);
         if (javaHome != null && !javaHome.isBlank() && found.filter(j -> j.origin().equals("JAVA_HOME")).isEmpty()) {
