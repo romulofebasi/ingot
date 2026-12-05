@@ -61,9 +61,60 @@ If the new commit is legitimate, delete that [[package]] entry from ingot.lock a
 
 The commits differ on your machine. Without `--refresh`, `ingot lock` answers from
 `ingot.lock` and the cache and does not ask the host; `ingot outdated` reports the moved tag
-too ([freshness](freshness.md)). On a real host no `git` key is needed:
-`"github.com/acme/money-java" = "1.4.0"` reads `https://github.com/acme/money-java.git` with
-your git credentials ([package paths](manifest.md#package-paths)).
+too ([freshness](freshness.md)).
+
+## Try it with a public package
+
+On a real host no `git` key is needed: the package path is the repository, read over HTTPS
+with your git credentials, or with none for a public repository
+([package paths](manifest.md#package-paths)). Ingot's reference package,
+[touchstone](https://github.com/romulofebasi/ingot-touchstone), is a tiny public library for
+gold fineness and karats with signed tags `v1.0.0` and `v1.1.0`
+([ADR-0030](adr/0030-public-reference-package.md)). An app that uses it, without an account:
+
+```sh
+mkdir -p touchstone-demo/src/main/java/app && cd touchstone-demo
+cat > src/main/java/app/Main.java <<'EOF'
+package app;
+
+import br.com.febasi.touchstone.Fineness;
+
+public class Main {
+    public static void main(String[] args) {
+        System.out.println(Fineness.parse("18K"));
+    }
+}
+EOF
+printf '[package]\nname = "app"\nmain = "app.Main"\n\n[dependencies]\n"github.com/romulofebasi/ingot-touchstone" = "1.0.0"\n' > ingot.toml
+```
+
+```console
+$ ingot run                         # fetches https://github.com/romulofebasi/ingot-touchstone.git
+compiled github.com/romulofebasi/ingot-touchstone 1.0.0 into the output cache
+compiled app (1 source) in 0.06s
+750 (18K)
+
+$ ingot outdated                    # the newer release, read from the host
+package                                   locked              compatible          latest
+github.com/romulofebasi/ingot-touchstone  1.0.0 (2026-12-05)  1.1.0 (2026-12-05)  -
+...
+
+$ ingot why github.com/romulofebasi/ingot-touchstone
+github.com/romulofebasi/ingot-touchstone 1.0.0 (72a6758)
+selected by MVS: the highest version any requirement names
+
+root
+└── github.com/romulofebasi/ingot-touchstone 1.0.0  ingot.toml:6  <- decisive
+
+$ ingot update github.com/romulofebasi/ingot-touchstone
+updated github.com/romulofebasi/ingot-touchstone from 1.0.0 to 1.1.0 in ingot.toml
+wrote ingot.lock
+```
+
+To accept only tags signed by touchstone's key, add the
+[trust policy of the example](trust.md#a-public-example-touchstone) to `ingot.toml`. The same
+dependency works in the Gradle and Maven lanes below; a weekly job checks all three
+(`scripts/touchstone-e2e.sh`).
 
 ## Every lane starts the same
 
@@ -78,7 +129,7 @@ your git credentials ([package paths](manifest.md#package-paths)).
    java = "25"
 
    [dependencies]
-   "github.com/acme/money-java" = "1.4.0"
+   "github.com/romulofebasi/ingot-touchstone" = "1.0.0"
    ```
 
 2. **Add Ingot to your build**, in the lane below that matches it.
@@ -195,9 +246,9 @@ the Ingot cache, and Maven compiles it with its own plugins in the same build.
 ```xml
 <!-- pom.xml -->
 <dependency>
-  <groupId>github.com.acme</groupId>
-  <artifactId>money-java</artifactId>
-  <version>1.4.2</version>
+  <groupId>github.com.romulofebasi</groupId>
+  <artifactId>ingot-touchstone</artifactId>
+  <version>1.0.0</version>
 </dependency>
 ```
 
@@ -232,7 +283,7 @@ plugins { id("br.com.febasi.ingot") version "0.11.1" }
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation(ingot("github.com/acme/money-java"))
+    implementation(ingot("github.com/romulofebasi/ingot-touchstone"))
 }
 ```
 
@@ -267,7 +318,7 @@ java = "25"
 main = "com.acme.billing.Main"
 
 [dependencies]
-"github.com/acme/money-java" = "1.4.0"
+"github.com/romulofebasi/ingot-touchstone" = "1.0.0"
 
 [dev-dependencies]
 "maven:org.junit.jupiter:junit-jupiter" = "6.0.1"

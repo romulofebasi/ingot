@@ -273,6 +273,36 @@ so a project can declare an unbound rule for a package or a narrower prefix. The
 pinned by the project's hash and the manifest is reviewed, so such an override is a visible
 change, but it is the project's decision.
 
+## A public example: touchstone
+
+Ingot's reference package, [touchstone](https://github.com/romulofebasi/ingot-touchstone)
+([ADR-0030](adr/0030-public-reference-package.md)), signs every tag with a dedicated demo SSH
+key and names itself in each signed message, so this policy can be copied as is:
+
+```toml
+[trust]
+mode = "require"
+
+[trust-signers]
+touchstone = { ssh = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO00KklAZwi2Mt0DJdSqsLvJ/S9i0O/xzWXV+Q7SQLHl ingot-touchstone release" }
+
+[trust-packages]
+"github.com/romulofebasi/ingot-touchstone" = { signers = ["touchstone"], bind = "message" }
+```
+
+The key's fingerprint is `SHA256:mm0q+/0bzBbVYroqF6t7qk9pJzINqLneZNUYmteUGvc`. With the
+dependency `"github.com/romulofebasi/ingot-touchstone" = "1.0.0"`, `ingot lock` records:
+
+```toml
+signer = "ssh:SHA256:mm0q+/0bzBbVYroqF6t7qk9pJzINqLneZNUYmteUGvc"
+binding = "message"
+```
+
+The tags were made with `ingot release --sign --package github.com/romulofebasi/ingot-touchstone`;
+`git tag -l --format='%(contents)' v1.0.0` shows the `ingot-package:` line above the signature.
+The demo key signs touchstone only: it is not the Febasi release key that signs Ingot's own
+releases ([KEYS](../KEYS)), and a policy should never list it for another package.
+
 ## Threat model and limits
 
 A trust policy answers "did a key we trust sign this tag name at this commit". It does not
