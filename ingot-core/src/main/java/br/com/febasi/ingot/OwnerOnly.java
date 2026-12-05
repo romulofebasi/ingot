@@ -170,8 +170,10 @@ public final class OwnerOnly {
     /**
      * {@code me}, Administrators, LocalSystem and, with {@code installer}, TrustedInstaller.
      * Principals compare by SID, so a localized display name never matters once a principal is
-     * found; each is looked up by its SID string first, then by names that do not change with the
-     * language of Windows, and by its English name last.
+     * found. Each is looked up by its SID string first, then by names that do not change with the
+     * language of Windows ({@code SYSTEM}, {@code NT SERVICE\TrustedInstaller}), and by its English
+     * name last. The JDK's lookup does not resolve SID strings today, so on a Windows in another
+     * language Administrators may stay unknown: a file it owns is then refused, never trusted.
      */
     static Set<UserPrincipal> trusted(Lookup lookup, UserPrincipal me, boolean installer) {
         Set<UserPrincipal> out = new HashSet<>();

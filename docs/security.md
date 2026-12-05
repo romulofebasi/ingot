@@ -424,8 +424,10 @@ The core runs on Windows inside the Gradle plugin and the Maven extension
   belongs to you, to Administrators or to LocalSystem (or, for `INGOT_GIT`, to TrustedInstaller),
   and that no entry of its ACL lets anyone else write it, delete it or change its ACL or owner;
   an entry whose rights the JDK cannot name (`GENERIC_ALL`, `GENERIC_WRITE`) counts as a write.
-  Administrators, LocalSystem and TrustedInstaller are found by their SID first, so the language of
-  Windows does not matter, and you as `USERDOMAIN\user`.
+  Principals compare by SID. LocalSystem and TrustedInstaller are found by names that do not change
+  with the language of Windows; Administrators by its English name, so on a Windows in another
+  language a file Administrators owns is refused rather than trusted. You are found as
+  `USERDOMAIN\user`.
   A workspace root in `C:\`, where every authenticated user may create files, is therefore not
   used.
 - **Long paths.** Git runs with `core.longpaths=true`, passed by Ingot on the command line, so

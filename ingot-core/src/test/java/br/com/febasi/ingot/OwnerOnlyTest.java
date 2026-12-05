@@ -190,11 +190,12 @@ class OwnerOnlyTest {
     }
 
     @Test
-    void onWindowsTheWellKnownSidsResolve() throws Exception {
-        assumeTrue(acl(tmp), "SID strings are looked up on Windows only");
+    void onWindowsEveryWellKnownPrincipalIsFound() throws Exception {
+        assumeTrue(acl(tmp), "well-known principals are looked up on Windows only");
         UserPrincipalLookupService lookup = tmp.getFileSystem().getUserPrincipalLookupService();
         for (OwnerOnly.WellKnown w : List.of(OwnerOnly.ADMINISTRATORS, OwnerOnly.LOCAL_SYSTEM, OwnerOnly.TRUSTED_INSTALLER)) {
-            assertEquals(lookup.lookupPrincipalByName(w.names().getLast()), lookup.lookupPrincipalByName(w.sid()), w.sid());
+            // The JDK does not resolve SID strings (CI evidence, ING-65); a name that does is used instead.
+            assertEquals(lookup.lookupPrincipalByName(w.names().getLast()), OwnerOnly.find(lookup::lookupPrincipalByName, w), w.sid());
         }
     }
 }
