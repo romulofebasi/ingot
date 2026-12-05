@@ -63,7 +63,7 @@ class GitProtocolAllowlistTest {
     @Test
     void theTimedRunWithAnEnvironmentRefusesARemoteHelperToo() {
         // ingot doctor --online runs ls-remote this way; an environment it passes can never widen the list.
-        GitRunner git = new GitRunner(wrapper.toString());
+        GitRunner git = Shell.runner(wrapper);
         GitRunner.Result r = git.run(tmp, List.of("ls-remote", "ingotprobe::x"),
                 java.util.Map.of("GIT_ALLOW_PROTOCOL", "ingotprobe:https"), java.time.Duration.ofSeconds(30)).orElseThrow();
         assertNotEquals(0, r.exitCode());
