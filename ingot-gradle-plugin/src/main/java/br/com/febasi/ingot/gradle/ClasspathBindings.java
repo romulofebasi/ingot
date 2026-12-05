@@ -57,7 +57,7 @@ final class ClasspathBindings {
         }
         try {
             List<String> lines = new ArrayList<>(Files.readAllLines(file, StandardCharsets.UTF_8));
-            if (lines.isEmpty() || !lines.getFirst().equals(HEADER)) {
+            if (lines.isEmpty() || !lines.get(0).equals(HEADER)) {
                 return Optional.empty();
             }
             Output e = OutputCache.effective(planned, lines.subList(1, lines.size()));
