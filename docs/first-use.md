@@ -133,13 +133,13 @@ detected: Gradle (Kotlin DSL), settings.gradle.kts
 
  plugins {
      id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
-+    id("br.com.febasi.ingot") version "0.9.1"
++    id("br.com.febasi.ingot") version "0.11.1"
  }
 
  rootProject.name = "billing"
 
 ingot.toml           new: package billing, java 25
-settings.gradle.kts  the plugin br.com.febasi.ingot 0.9.1 in plugins {}, Maven Central in pluginManagement
+settings.gradle.kts  the plugin br.com.febasi.ingot 0.11.1 in plugins {}, Maven Central in pluginManagement
 dry run: 2 files would change; run `ingot init --yes` with the same options to apply
 ...
 $ ingot init --yes
@@ -187,7 +187,7 @@ the Ingot cache, and Maven compiles it with its own plugins in the same build.
   <extension>
     <groupId>br.com.febasi.ingot</groupId>
     <artifactId>ingot-maven-extension</artifactId>
-    <version>0.9.1</version>
+    <version>0.11.1</version>
   </extension>
 </extensions>
 ```
@@ -226,7 +226,7 @@ jar with a sources jar, so your IDE navigates and debugs into it.
 
 ```kotlin
 // settings.gradle.kts
-plugins { id("br.com.febasi.ingot") version "0.9.1" }
+plugins { id("br.com.febasi.ingot") version "0.11.1" }
 ```
 
 ```kotlin

@@ -21,8 +21,8 @@ lockfile.
 you already use, and Gradle 9.0+ or Maven 3.9+ (or neither, with the `ingot` CLI).
 
 > [!NOTE]
-> Pre-release. Latest release: [v0.10.0](https://github.com/romulofebasi/ingot/releases/tag/v0.10.0) (CLI for macOS and Linux).
-> The Gradle plugin and the Maven extension are on Maven Central at 0.9.1; the Gradle Plugin Portal has not listed the plugin yet.
+> Pre-release. Latest release: [v0.11.1](https://github.com/romulofebasi/ingot/releases/tag/v0.11.1) (CLI for macOS, Linux and Windows x64).
+> The Gradle plugin and the Maven extension are on Maven Central at 0.11.1; the Gradle Plugin Portal has not listed the plugin yet.
 
 ## Quick start
 
@@ -54,7 +54,7 @@ the extension from Maven Central:
 ```kotlin
 // Gradle, settings.gradle.kts: mavenCentral() until the Plugin Portal lists the plugin
 pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }
-plugins { id("br.com.febasi.ingot") version "0.9.1" }
+plugins { id("br.com.febasi.ingot") version "0.11.1" }
 // build.gradle.kts
 dependencies { implementation(ingot("github.com/your-org/your-lib")) }
 ```
@@ -62,13 +62,13 @@ dependencies { implementation(ingot("github.com/your-org/your-lib")) }
 ```xml
 <!-- Maven, .mvn/extensions.xml; then a <dependency> on github.com.your-org:your-lib in pom.xml -->
 <extensions><extension>
-  <groupId>br.com.febasi.ingot</groupId><artifactId>ingot-maven-extension</artifactId><version>0.9.1</version>
+  <groupId>br.com.febasi.ingot</groupId><artifactId>ingot-maven-extension</artifactId><version>0.11.1</version>
 </extension></extensions>
 ```
 
 The first `./gradlew build` or `mvn verify` writes `ingot.lock`: commit it, and pass
 `-Pingot.locked=true` or `-Dingot.locked=true` in CI. Every lane, file by file:
-[first use](docs/first-use.md). From the next release, `ingot init` writes this setup as a diff
+[first use](docs/first-use.md). With the CLI, `ingot init` writes this setup as a diff
 you apply with `--yes`, and `ingot doctor` checks the machine
 ([guided setup](docs/first-use.md#with-the-cli-ingot-init-and-ingot-doctor)).
 
@@ -94,7 +94,7 @@ you apply with `--yes`, and `ingot doctor` checks the machine
 | Step into dependency sources | Bridges, `ingot ide sync`, `ingot lsp`, the [IntelliJ plugin](docs/intellij-plugin.md) | [IDEs](docs/ide-integration.md) |
 | Build without Gradle or Maven | `ingot build`, `test`, `run`, `package` | [Standalone](docs/standalone.md) |
 
-Windows: `ingot.exe` is built and tested in CI for v1.0.0 ([ADR-0028](docs/adr/0028-windows-support.md)).
+Windows x64: `ingot.exe` from v0.11.1, with `install.ps1` ([install](docs/install.md); [ADR-0028](docs/adr/0028-windows-support.md)).
 Every command: [commands](docs/commands.md).
 
 ## Use cases
@@ -129,8 +129,8 @@ SHA-256 of its source tree; every integration reads [`ingot.model/1`](docs/model
 
 | Version | Theme | Status |
 | :-- | :-- | :-- |
-| v0.10.0 | Prebuilt jars bound to signed tags, IntelliJ plugin | Released |
-| v1.0.0 | Stable contracts, public organization, Windows, `ingot init` and `ingot doctor` | Next |
+| v0.11.1 | Prebuilt jars bound to signed tags, IntelliJ plugin, `ingot init` and `ingot doctor`, Windows CLI | Released |
+| v1.0.0 | Stable contracts, Windows bridges, compatibility corpus, guarantees | Next |
 | v1.1.0 | Agents and everyday fixes: `ingot mcp`, local patches | Planned |
 | v1.2.0 | Organization scale: dependency index, verified binaries | Planned |
 
