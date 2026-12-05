@@ -73,7 +73,7 @@ public final class ContentHash {
             for (Path p : (Iterable<Path>) walk::iterator) {
                 String rel = root.relativize(p).toString().replace('\\', '/');
                 if (Files.isSymbolicLink(p)) {
-                    hash.add(rel, Files.readSymbolicLink(p).toString().getBytes(StandardCharsets.UTF_8));
+                    hash.add(rel, linkTarget(p).getBytes(StandardCharsets.UTF_8));
                 } else if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
                     hash.add(rel, Files.readAllBytes(p));
                 }
@@ -82,6 +82,17 @@ public final class ContentHash {
             throw new IngotException("cannot hash " + root + ": " + e.getMessage(), e);
         }
         return hash.value();
+    }
+
+    /**
+     * The target of the link {@code p} as git records it, with {@code /}. Windows stores a link
+     * created from {@code a/b} as {@code a\b} (ING-65); a target with a backslash of its own is
+     * refused before any tree is written (docs/security.md#symbolic-links), so on Windows every
+     * backslash read back is a separator.
+     */
+    static String linkTarget(Path p) throws IOException {
+        String target = Files.readSymbolicLink(p).toString();
+        return p.getFileSystem().getSeparator().equals("\\") ? target.replace('\\', '/') : target;
     }
 
     static byte[] sha256(byte[] content) {

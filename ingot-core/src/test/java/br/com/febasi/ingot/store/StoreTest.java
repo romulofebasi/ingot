@@ -62,6 +62,12 @@ class StoreTest {
         return Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
     }
 
+    /**
+     * Whether modes can be checked. Windows has no POSIX modes: there tree files and entries are
+     * neither read-only nor executable (docs/store.md#windows), and only their bytes are checked.
+     */
+    private static final boolean POSIX = java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
+
     private static Set<PosixFilePermission> perms(Path p) throws IOException {
         return Files.getPosixFilePermissions(p, LinkOption.NOFOLLOW_LINKS);
     }
@@ -77,7 +83,7 @@ class StoreTest {
         assertEquals(entry, s.entry(MONEY_DIGEST));
         assertArrayEquals(MONEY, Files.readAllBytes(entry));
         assertArrayEquals(MONEY, Files.readAllBytes(t));
-        for (Path p : List.of(entry, t)) {
+        for (Path p : POSIX ? List.of(entry, t) : List.<Path>of()) {
             Set<PosixFilePermission> perms = perms(p);
             assertFalse(perms.contains(PosixFilePermission.OWNER_WRITE), p + " must be read-only, was " + perms);
             assertFalse(perms.contains(PosixFilePermission.OWNER_EXECUTE), p + " must not be executable, was " + perms);
@@ -105,11 +111,16 @@ class StoreTest {
         assertEquals(Store.Link.CLONE, s.place(MONEY, MONEY_DIGEST, a, false));
         assertEquals(Store.Link.CLONE, s.place(MONEY, MONEY_DIGEST, b, false));
         assertEquals(1, s.usage().entries());
-        assertNotEquals(inode(a), inode(b));
-        assertNotEquals(inode(s.entry(MONEY_DIGEST)), inode(a));
+        if (inode(a) != null) {
+            // Windows has no file key to compare.
+            assertNotEquals(inode(a), inode(b));
+            assertNotEquals(inode(s.entry(MONEY_DIGEST)), inode(a));
+        }
 
         // A tool that makes a cloned file writable and edits it changes that file only.
-        Files.setPosixFilePermissions(a, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        if (POSIX) {
+            Files.setPosixFilePermissions(a, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        }
         Files.writeString(a, "edited\n");
         assertArrayEquals(MONEY, Files.readAllBytes(b));
         assertArrayEquals(MONEY, Files.readAllBytes(s.entry(MONEY_DIGEST)));
@@ -121,7 +132,9 @@ class StoreTest {
         Path a = target("v1/Money.java");
         s.place(MONEY, MONEY_DIGEST, a, false);
         // The residual risk of hard links (docs/store.md): the inode is shared.
-        Files.setPosixFilePermissions(a, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        if (POSIX) {
+            Files.setPosixFilePermissions(a, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        }
         Files.writeString(a, "edited\n");
         assertEquals("edited\n", Files.readString(s.entry(MONEY_DIGEST)));
 
@@ -138,7 +151,9 @@ class StoreTest {
         Path t = target("Money.java");
         assertEquals(Store.Link.COPY, s.place(MONEY, MONEY_DIGEST, t, false));
         assertArrayEquals(MONEY, Files.readAllBytes(t));
-        assertFalse(perms(t).contains(PosixFilePermission.OWNER_WRITE));
+        if (POSIX) {
+            assertFalse(perms(t).contains(PosixFilePermission.OWNER_WRITE));
+        }
         assertFalse(Files.exists(s.entry(MONEY_DIGEST)), "copying keeps the old layout: no second copy of every file");
         assertEquals(new Store.Usage(0, 0, 0), s.usage());
     }
@@ -154,11 +169,13 @@ class StoreTest {
         s.place(script, digest, exec, true);
         s.place(script, digest, plain, false);
 
-        assertTrue(perms(exec).contains(PosixFilePermission.OWNER_EXECUTE), "executable in the tree: " + perms(exec));
-        assertFalse(perms(exec).contains(PosixFilePermission.OWNER_WRITE));
-        assertFalse(perms(plain).contains(PosixFilePermission.OWNER_EXECUTE), "same content, not executable: " + perms(plain));
+        if (POSIX) {
+            assertTrue(perms(exec).contains(PosixFilePermission.OWNER_EXECUTE), "executable in the tree: " + perms(exec));
+            assertFalse(perms(exec).contains(PosixFilePermission.OWNER_WRITE));
+            assertFalse(perms(plain).contains(PosixFilePermission.OWNER_EXECUTE), "same content, not executable: " + perms(plain));
+        }
         assertArrayEquals(script, Files.readAllBytes(exec));
-        if (mode != Store.Mode.COPY) {
+        if (mode != Store.Mode.COPY && POSIX) {
             assertFalse(perms(s.entry(digest)).contains(PosixFilePermission.OWNER_EXECUTE), "entries are never executable");
             assertNotEquals(inode(s.entry(digest)), inode(exec), "an executable file never shares the entry's inode");
         }
@@ -282,7 +299,9 @@ class StoreTest {
             Path t = target("v" + i + "/Money.java");
             assertEquals(Store.Link.COPY, s.place(MONEY, MONEY_DIGEST, t, false));
             assertArrayEquals(MONEY, Files.readAllBytes(t), "a partial clone is replaced by the copy");
-            assertFalse(perms(t).contains(PosixFilePermission.OWNER_WRITE));
+            if (POSIX) {
+                assertFalse(perms(t).contains(PosixFilePermission.OWNER_WRITE));
+            }
         }
         assertEquals(1, calls.get(), "the failing strategy is tried once per store");
         assertEquals(Store.Link.COPY, s.link());
@@ -359,12 +378,15 @@ class StoreTest {
     }
 
     @Test
-    void autoClonesOnApfsHardLinksOnLinuxFileSystemsAndCopiesElsewhere() {
+    void autoClonesOnApfsHardLinksOnLinuxFileSystemsAndNtfsAndCopiesElsewhere() {
         assertEquals(Store.Link.CLONE, Store.autoLink("apfs"));
         for (String linux : new String[] {"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "overlay", "tmpfs", "EXT4"}) {
             assertEquals(Store.Link.HARDLINK, Store.autoLink(linux), linux);
         }
-        for (String other : new String[] {"NTFS", "msdos", "vfat", "exfat", "hfs", "nfs", "smbfs", "fuse", ""}) {
+        // ING-65 (ADR-0028 decision 7): NTFS, as Windows names it, hard-links; FAT and ReFS copy.
+        assertEquals(Store.Link.HARDLINK, Store.autoLink("NTFS"));
+        for (String other : new String[] {"FAT32", "FAT", "exFAT", "ReFS", "msdos", "vfat", "exfat", "hfs", "nfs", "smbfs", "fuse",
+            ""}) {
             assertEquals(Store.Link.COPY, Store.autoLink(other), other);
         }
     }

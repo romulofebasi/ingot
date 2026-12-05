@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.source.git;
 
+import br.com.febasi.ingot.HomeFiles;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.SafeTree;
 import br.com.febasi.ingot.Volumes;
@@ -346,7 +347,7 @@ public final class GitSource implements PackageSource {
             // holds regular files only, never stands for a tree with a link (ING-45).
             Optional<Path> link = TreeRecords.firstLink(dir);
             if (link.isPresent()) {
-                throw new IngotException("the cached sources in " + dir + " hold the symbolic link " + dir.relativize(link.get())
+                throw new IngotException("the cached sources in " + dir + " hold the symbolic link " + dir.relativize(link.get()).toString().replace('\\', '/')
                         + ", and a cache entry carries regular files only, so it cannot stand for that tree. Run `ingot fetch`"
                         + " to check it from git, or delete the directory.");
             }
@@ -360,9 +361,9 @@ public final class GitSource implements PackageSource {
                     store.place(f.getValue(), digests.get(f.getKey()), target, false);
                 }
                 try {
-                    Files.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
+                    HomeFiles.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
                 } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(tmp, dir);
+                    HomeFiles.move(tmp, dir);
                 }
                 tmp = null;
             } catch (IOException e) {
@@ -610,7 +611,7 @@ public final class GitSource implements PackageSource {
                     + " Ingot does not verify yet");
             // Checked before the signature: a message that does not name the package fails either way (ING-60).
             default -> bound && !t.names(ref.path()) ? TagSignature.of(TagSignature.Status.UNBOUND, "", "")
-                    : TagVerifier.verify(git, mirror, o.oid(), t.signature(), allowed);
+                    : TagVerifier.verify(git, home.resolve("tmp"), mirror, o.oid(), t.signature(), allowed);
         };
         if (result.status() == TagSignature.Status.VERIFIED) {
             signatures.write(ref.url(), tag, commit, result.signer(), binding);
@@ -650,7 +651,7 @@ public final class GitSource implements PackageSource {
         if (message.lines().noneMatch(l -> l.startsWith(marker))) {
             return Optional.empty();
         }
-        TagSignature s = TagVerifier.verify(git, mirror, o.oid(), t.signature(), allowed);
+        TagSignature s = TagVerifier.verify(git, home.resolve("tmp"), mirror, o.oid(), t.signature(), allowed);
         return s.status() == TagSignature.Status.VERIFIED ? Optional.of(new SignedTag(s.signer(), message)) : Optional.empty();
     }
 
@@ -974,9 +975,9 @@ public final class GitSource implements PackageSource {
             // Before the tree is visible under its final name, so a refused tree is never used.
             checkLinks(ref, commit, tree, tmp);
             try {
-                Files.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
+                HomeFiles.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, dir);
+                HomeFiles.move(tmp, dir);
             }
             tmp = null;
             return true;
@@ -1111,7 +1112,7 @@ public final class GitSource implements PackageSource {
         try (Stream<Path> walk = Files.walk(root)) {
             walk.sorted(Comparator.reverseOrder()).forEach(p -> {
                 try {
-                    Files.deleteIfExists(p);
+                    HomeFiles.deleteIfExists(p);
                 } catch (IOException ignored) {
                     // Best effort: a leftover .tmp- directory is ignored by every reader.
                 }
@@ -1322,9 +1323,9 @@ public final class GitSource implements PackageSource {
                 fetched = porcelain.get() ? Map.of() : null;
             }
             try {
-                Files.move(tmp, mirror, StandardCopyOption.ATOMIC_MOVE);
+                HomeFiles.move(tmp, mirror, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, mirror);
+                HomeFiles.move(tmp, mirror);
             }
             tmp = null;
             return fetched;
@@ -1386,9 +1387,9 @@ public final class GitSource implements PackageSource {
                 throw failure(ref, action, init.stderr());
             }
             try {
-                Files.move(tmp, template, StandardCopyOption.ATOMIC_MOVE);
+                HomeFiles.move(tmp, template, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, template);
+                HomeFiles.move(tmp, template);
             }
             tmp = null;
             return template;

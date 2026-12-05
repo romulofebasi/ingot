@@ -15,6 +15,7 @@ import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.PackageSource;
 import br.com.febasi.ingot.testing.CountingGit;
 import br.com.febasi.ingot.testing.GitFixture;
+import br.com.febasi.ingot.testing.Shell;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -42,16 +43,36 @@ class CatFileTest {
         return repo;
     }
 
-    /** A git that never answers: every command sleeps. */
+    /**
+     * A git that never answers: every command starts a helper and both sleep, so a kill must end
+     * the whole process tree. A Java program, so it runs as a native process on every system.
+     */
     private GitRunner silent() throws IOException {
-        Path script = tmp.resolve("silent-git");
-        Files.writeString(script, "#!/bin/sh\nexec sleep 60\n");
-        assertTrue(script.toFile().setExecutable(true));
-        return new GitRunner(script.toString());
+        Path program = tmp.resolve("SilentGit.java");
+        Path java = Path.of(System.getProperty("java.home"), "bin", Shell.WINDOWS ? "java.exe" : "java");
+        Files.writeString(program, """
+                public class SilentGit {
+                    public static void main(String[] args) throws Exception {
+                        if (args.length == 0 || !args[0].equals("helper")) {
+                            new ProcessBuilder(%s, %s, "helper").start();
+                        }
+                        Thread.sleep(60_000);
+                    }
+                }
+                """.formatted(quoted(java.toString()), quoted(program.toString())));
+        return new GitRunner(List.of(java.toString(), program.toString()));
     }
 
-    private static List<ProcessHandle> aliveChildren() {
-        return ProcessHandle.current().children().filter(ProcessHandle::isAlive).toList();
+    private static String quoted(String s) {
+        return "\"" + s.replace("\\", "\\\\") + "\"";
+    }
+
+    /** Children of this JVM that were alive before the test, which it did not start (a console host on Windows). */
+    private final java.util.Set<Long> earlier = ProcessHandle.current().children().map(ProcessHandle::pid)
+            .collect(java.util.stream.Collectors.toSet());
+
+    private List<ProcessHandle> aliveChildren() {
+        return ProcessHandle.current().children().filter(ProcessHandle::isAlive).filter(h -> !earlier.contains(h.pid())).toList();
     }
 
     @Test
@@ -174,8 +195,7 @@ class CatFileTest {
         repo.manifest(GitFixture.packageManifest("tree"));
         // Names that sort differently as files and as directories, nesting, an executable, a link.
         repo.file("a.b", "1\n").file("a/b/c.txt", "2\n").file("a-b", "3\n").file("a0", "4\n").file("z/y/x/w.txt", "5\n");
-        repo.file("bin/run.sh", "#!/bin/sh\n");
-        assertTrue(repo.directory().resolve("bin/run.sh").toFile().setExecutable(true));
+        repo.executable("bin/run.sh", "#!/bin/sh\n");
         Files.createSymbolicLink(repo.directory().resolve("link"), Path.of("a/b/c.txt"));
         String first = repo.commit("tree");
         // A submodule entry, which is not part of the sources.

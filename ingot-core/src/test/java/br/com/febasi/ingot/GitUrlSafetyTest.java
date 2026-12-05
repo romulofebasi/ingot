@@ -9,6 +9,7 @@ import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.CountingGit;
 import br.com.febasi.ingot.testing.GitFixture;
+import br.com.febasi.ingot.testing.Shell;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,7 +40,8 @@ class GitUrlSafetyTest {
     @BeforeEach
     void setUp() throws Exception {
         marker = tmp.resolve("marker");
-        optionLike = "--upload-pack=touch " + marker;
+        // The form a shell of Git for Windows reads, and no backslash for the TOML strings it goes into.
+        optionLike = "--upload-pack=touch " + Shell.path(marker);
         git = CountingGit.create(tmp.resolve("bin"));
         lib = GitFixture.create(tmp.resolve("lib"));
         app = tmp.resolve("app");
@@ -97,7 +99,7 @@ class GitUrlSafetyTest {
     @Test
     void theSourceRefusesAnOptionLikeUrlFromAnyCaller() throws Exception {
         GitSource source = new GitSource(tmp.resolve("home"), git.runner(), w -> {});
-        for (String url : List.of(optionLike, "ext::sh -c touch% " + marker, "-oProxyCommand=x@example.com:a.git")) {
+        for (String url : List.of(optionLike, "ext::sh -c touch% " + Shell.path(marker), "-oProxyCommand=x@example.com:a.git")) {
             PackageRef ref = new PackageRef(EVIL, url);
             IngotException e = assertThrows(IngotException.class, () -> source.versions(ref), url);
             assertTrue(e.getMessage().contains("refusing the git URL"), e.getMessage());

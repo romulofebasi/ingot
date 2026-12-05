@@ -10,6 +10,7 @@ import br.com.febasi.ingot.source.git.GitRunner;
 import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.CountingGit;
 import br.com.febasi.ingot.testing.GitFixture;
+import br.com.febasi.ingot.testing.Shell;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -160,7 +161,7 @@ class GitUrlCredentialsTest {
         Files.writeString(fake, "#!/bin/sh\necho \"fatal: unable to access '" + CREDENTIAL_URL + "': The requested URL returned error: 403\" >&2\n"
                 + "exit 128\n");
         assertTrue(fake.toFile().setExecutable(true));
-        GitSource source = new GitSource(tmp.resolve("home"), new GitRunner(fake.toString()), warnings::add);
+        GitSource source = new GitSource(tmp.resolve("home"), Shell.runner(fake), warnings::add);
         IngotException e = assertThrows(IngotException.class,
                 () -> source.versions(new PackageRef(LIB, "ssh://git@example.com/acme/lib.git")));
         assertFalse(e.getMessage().contains(TOKEN), e.getMessage());
@@ -176,7 +177,7 @@ class GitUrlCredentialsTest {
         Files.writeString(wrapper, "#!/bin/sh\nexec git -c 'url." + target + ".insteadOf=ssh://git@example.com/acme/lib.git'"
                 + " -c 'url." + target + ".insteadOf=git@example.com:acme/lib.git' \"$@\"\n");
         assertTrue(wrapper.toFile().setExecutable(true));
-        GitSource source = new GitSource(tmp.resolve("home"), new GitRunner(wrapper.toString()), warnings::add);
+        GitSource source = new GitSource(tmp.resolve("home"), Shell.runner(wrapper), warnings::add);
         for (String url : List.of("ssh://git@example.com/acme/lib.git", "git@example.com:acme/lib.git")) {
             assertEquals("1.0.0", source.versions(new PackageRef(LIB, url)).getFirst().version().toString(), url);
         }

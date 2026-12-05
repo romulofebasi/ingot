@@ -46,7 +46,7 @@ class TagVerifierTimeoutTest {
                 Path hang = helper(attempt, pid);
 
                 long start = System.nanoTime();
-                TagSignature s = TagVerifier.verify(new GitRunner(), repo.directory().resolve(".git"), oid, TagVerifier.Kind.SSH,
+                TagSignature s = TagVerifier.verify(new GitRunner(), tmp.resolve("home/tmp"), repo.directory().resolve(".git"), oid, TagVerifier.Kind.SSH,
                         List.of(signer), new TagVerifier.Programs("gpg", hang.toString()), timeout);
                 Duration took = Duration.ofNanos(System.nanoTime() - start);
 

@@ -133,7 +133,8 @@ class TrustedExportTest {
         Files.writeString(bundle.resolve("keep.txt"), "mine\n");
         IngotException e = assertThrows(IngotException.class,
                 () -> workspace(worker, tmp.resolve("worker-home")).export(bundle, "ingot test"));
-        assertTrue(e.getMessage().contains(bundle + " is not empty"), e.getMessage());
+        // The real path: on Windows the temporary directory may be named in its short form (RUNNER~1).
+        assertTrue(e.getMessage().contains(bundle.toRealPath() + " is not empty"), e.getMessage());
         assertEquals("mine\n", Files.readString(bundle.resolve("keep.txt")));
 
         Files.delete(worker.resolve("ingot.lock"));

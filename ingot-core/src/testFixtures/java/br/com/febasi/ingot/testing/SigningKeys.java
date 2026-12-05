@@ -5,7 +5,6 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -104,7 +103,7 @@ public final class SigningKeys implements AutoCloseable {
     private Path gnupg() {
         if (gnupg == null) {
             try {
-                gnupg = Files.createTempDirectory("ig", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+                gnupg = br.com.febasi.ingot.OwnerOnly.createTempDirectory("ig");
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -116,7 +115,7 @@ public final class SigningKeys implements AutoCloseable {
         if (gpgWrapper == null) {
             gpgWrapper = dir.resolve("gpg-for-tests");
             try {
-                Files.writeString(gpgWrapper, "#!/bin/sh\nGNUPGHOME='" + gnupg() + "' exec gpg \"$@\"\n", StandardCharsets.UTF_8);
+                Files.writeString(gpgWrapper, "#!/bin/sh\nGNUPGHOME='" + Shell.path(gnupg()) + "' exec gpg \"$@\"\n", StandardCharsets.UTF_8);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -163,7 +162,8 @@ public final class SigningKeys implements AutoCloseable {
         ProcessBuilder pb = new ProcessBuilder(new ArrayList<>(List.of(command))).redirectErrorStream(false);
         Map<String, String> env = pb.environment();
         if (gnupgHome != null) {
-            env.put("GNUPGHOME", gnupgHome.toString());
+            // The gpg of Git for Windows reads only its own form of an absolute path.
+            env.put("GNUPGHOME", Shell.path(gnupgHome));
         }
         try {
             Process p = pb.start();

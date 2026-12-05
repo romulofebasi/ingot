@@ -59,7 +59,8 @@ class ModelBuilderTest {
         assertEquals(List.of(), schema().validate(node));
         assertEquals("ingot.model/1", node.get("schema").asString());
         assertEquals("maven:com.acme:money", node.get("packages").get(0).get("provides").get(0).asString());
-        assertEquals("/cache/src/money", node.get("packages").get(0).get("directory").asString());
+        // An absolute path of this system: D:\cache\src\money on Windows.
+        assertEquals(Path.of("/cache/src/money").toAbsolutePath().toString(), node.get("packages").get(0).get("directory").asString());
         assertEquals("main", node.get("root").get("maven").get(0).get("scope").asString());
         assertEquals("test", node.get("root").get("maven").get(1).get("scope").asString());
     }

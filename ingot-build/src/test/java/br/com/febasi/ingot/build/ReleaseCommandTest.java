@@ -497,12 +497,20 @@ class ReleaseCommandTest {
         Path dir = Files.createDirectories(tmp.resolve("stuck").resolve("inner"));
         Files.writeString(dir.resolve("file"), "x");
         dir.toFile().setWritable(false);
+        // A read-only directory does not stop a delete on Windows; a file held open without delete sharing does.
+        java.nio.channels.FileChannel held = System.getProperty("os.name", "").startsWith("Windows")
+                ? java.nio.channels.FileChannel.open(dir.resolve("file"), java.nio.file.StandardOpenOption.READ,
+                        com.sun.nio.file.ExtendedOpenOption.NOSHARE_DELETE)
+                : null;
         try {
             List<String> warnings = new ArrayList<>();
             ApiBuilds.deleteQuietly(tmp.resolve("stuck"), warnings::add);
             assertEquals(1, warnings.size(), "one warning, no exception");
             assertTrue(warnings.getFirst().startsWith("could not delete"), warnings.getFirst());
         } finally {
+            if (held != null) {
+                held.close();
+            }
             dir.toFile().setWritable(true);
         }
     }
@@ -515,7 +523,7 @@ class ReleaseCommandTest {
                     throw new IllegalStateException("boom");
                 }, new GitRunner());
         assertEquals(1, command.applyAsInt(List.of("api-diff", "--member", "x", "v1.0.0", "HEAD")));
-        assertEquals("error: boom (IllegalStateException)\n", err.toString(StandardCharsets.UTF_8));
+        assertEquals("error: boom (IllegalStateException)" + System.lineSeparator(), err.toString(StandardCharsets.UTF_8));
     }
 
     @Test

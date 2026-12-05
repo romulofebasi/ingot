@@ -10,6 +10,7 @@ import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.TaggedVersion;
 import br.com.febasi.ingot.testing.CountingGit;
 import br.com.febasi.ingot.testing.GitFixture;
+import br.com.febasi.ingot.testing.Shell;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -75,7 +76,7 @@ class MinimalFetchTest {
             throw new UncheckedIOException(e);
         }
         assertTrue(script.toFile().setExecutable(true));
-        return new GitRunner(script.toString());
+        return Shell.runner(script);
     }
 
     @Test

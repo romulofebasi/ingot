@@ -12,6 +12,7 @@ import br.com.febasi.ingot.source.PackageRef;
 import br.com.febasi.ingot.source.TaggedVersion;
 import br.com.febasi.ingot.testing.CountingGit;
 import br.com.febasi.ingot.testing.GitFixture;
+import br.com.febasi.ingot.testing.Shell;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -99,8 +100,7 @@ class GitSourceTest {
     @Test
     void materializesAReadOnlyTreeWhoseHashMatchesTheFilesOnDisk() throws Exception {
         GitFixture repo = money();
-        repo.file("bin/run.sh", "#!/bin/sh\necho hi\n");
-        assertTrue(repo.directory().resolve("bin/run.sh").toFile().setExecutable(true));
+        repo.executable("bin/run.sh", "#!/bin/sh\necho hi\n");
         String commit = repo.commit("script");
         PackageRef ref = new PackageRef("example.com/acme/money", repo.url());
         Materialized m = source().materialize(ref, "1.3.0", commit);
@@ -109,8 +109,11 @@ class GitSourceTest {
         assertEquals(ContentHash.ofDirectory(m.directory()), m.hash());
         Path money = m.directory().resolve("src/main/java/com/acme/Money.java");
         assertTrue(Files.readString(money).contains("int cents"));
-        assertFalse(Files.isWritable(money), "materialized sources are read-only");
-        assertTrue(Files.isExecutable(m.directory().resolve("bin/run.sh")));
+        if (!Shell.WINDOWS) {
+            // Windows has no POSIX modes: tree files are neither read-only nor executable there (docs/store.md#windows).
+            assertFalse(Files.isWritable(money), "materialized sources are read-only");
+            assertTrue(Files.isExecutable(m.directory().resolve("bin/run.sh")));
+        }
         assertFalse(Files.exists(m.directory().resolve(".git")));
     }
 
@@ -170,7 +173,7 @@ class GitSourceTest {
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
-        GitSource s = new GitSource(tmp.resolve("home"), new GitRunner(fake.toString()), warnings::add);
+        GitSource s = new GitSource(tmp.resolve("home"), Shell.runner(fake), warnings::add);
         PackageRef ref = new PackageRef("example.com/acme/private", "https://example.com/acme/private.git");
         IngotException e = assertThrows(IngotException.class, () -> s.versions(ref));
         assertEquals("cannot list the tags of example.com/acme/private (https://example.com/acme/private.git): "

@@ -127,7 +127,7 @@ public final class StoreMaintenance {
 
     private static boolean delete(Path file) {
         try {
-            return Files.deleteIfExists(file);
+            return HomeFiles.deleteIfExists(file);
         } catch (IOException e) {
             return false;
         }

@@ -10,8 +10,11 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.text.Normalizer;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Writing below a directory without following links (ING-45, docs/security.md#symbolic-links).
@@ -75,12 +78,22 @@ public final class SafeTree {
     }
 
     /**
-     * Refuses two paths that differ but name the same file where names are compared without
-     * case or Unicode normalization (macOS, Windows): {@code A} and {@code a/x}, or {@code é}
-     * composed and decomposed. Checked on the paths alone, so a tree is refused on every machine
-     * alike, case-sensitive ones included.
+     * Refuses a tree that some supported file system cannot hold faithfully: two paths that
+     * differ but name the same file where names are compared without case or Unicode
+     * normalization (macOS, Windows), such as {@code A} and {@code a/x}, or {@code é} composed
+     * and decomposed; and a name Windows cannot hold ({@link #windowsProblem}). Checked on the
+     * paths alone, so a tree is refused on every machine alike, case-sensitive ones included.
      */
     public static void checkFolding(Collection<String> paths, String what) {
+        for (String path : paths) {
+            for (String s : path.split("/", -1)) {
+                String problem = windowsProblem(s);
+                if (problem != null) {
+                    throw new IngotException(what + " has the path " + printable(path) + ", whose name " + printable(s) + " " + problem
+                            + "; a tree with it is refused on every system (ADR-0028, docs/security.md#names-windows-cannot-hold)");
+                }
+            }
+        }
         Map<String, String> seen = new HashMap<>();
         for (String path : paths) {
             StringBuilder original = new StringBuilder();
@@ -100,6 +113,68 @@ public final class SafeTree {
                 }
             }
         }
+    }
+
+    /** A name, or the part before its first dot, that ends in {@code ~} and digits after at least one character. */
+    private static final java.util.regex.Pattern SHORT_NAME = java.util.regex.Pattern.compile(".+~[0-9]+");
+
+    /** Device names Windows reserves in every directory, whatever the extension. */
+    private static final Set<String> RESERVED = reserved();
+
+    private static Set<String> reserved() {
+        Set<String> names = new HashSet<>(Set.of("CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"));
+        // Windows also reserves COM and LPT with the superscript digits of ISO 8859-1.
+        for (String digit : List.of("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\u00b9", "\u00b2", "\u00b3")) {
+            names.add("COM" + digit);
+            names.add("LPT" + digit);
+        }
+        return Set.copyOf(names);
+    }
+
+    /**
+     * Why Windows cannot hold the name {@code s}, or {@code null}: a reserved device name
+     * ({@code CON}, {@code NUL}, {@code COM1} and the rest), with or without an extension and in
+     * any case; a name that ends in a dot or a space, which Windows strips; or a character NTFS
+     * forbids ({@code < > : " | ? *} and the control characters), {@code :} naming an alternate
+     * data stream; or the form of an 8.3 short name ({@code GIT~1}, {@code LONGDI~1.TXT}), which
+     * Windows may resolve to another file of the same directory. The reason ends with the rule.
+     */
+    static String windowsProblem(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x20) {
+                return "has a control character, which Windows cannot hold";
+            }
+            if ("<>:\"|?*".indexOf(c) >= 0) {
+                return "has the character " + c + ", which Windows cannot hold";
+            }
+        }
+        if (!s.isEmpty() && (s.endsWith(".") || s.endsWith(" ")) && !s.equals(".") && !s.equals("..")) {
+            return "ends in a " + (s.endsWith(".") ? "dot" : "space") + ", which Windows cannot hold";
+        }
+        int dot = s.indexOf('.');
+        String base = (dot < 0 ? s : s.substring(0, dot)).stripTrailing();
+        if (RESERVED.contains(base.toUpperCase(Locale.ROOT))) {
+            return "is the reserved device name " + base + ", which Windows cannot hold";
+        }
+        if (SHORT_NAME.matcher(dot < 0 ? s : s.substring(0, dot)).matches() || SHORT_NAME.matcher(s).matches()) {
+            return "has the form of an 8.3 short name, which Windows may resolve to another file";
+        }
+        return null;
+    }
+
+    /** {@code s} with control characters shown as Unicode escapes, for a message. */
+    private static String printable(String s) {
+        StringBuilder out = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c == 0x7f) {
+                out.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     /** A name as a case-insensitive, normalization-insensitive file system compares it. */

@@ -2,11 +2,12 @@
 
 ## Status
 
-Proposed
+Accepted (2026-12-05). Implemented by ING-65 (core and bridges, #136) and ING-66 (Windows CLI,
+shipped in v0.11.1).
 
 ## Date
 
-2026-12-04
+2026-12-04, accepted 2026-12-05
 
 ## Context
 
@@ -69,8 +70,12 @@ Windows-specific hazards for this codebase:
 3. **Make tree paths safe on Windows.** `SafeTree` refuses, on every operating system, any name that
    Windows cannot represent faithfully. The refusal is the same everywhere: a package must not
    resolve on one system and fail on another, and a lock must mean the same thing on all of them.
-   Those names are reserved device names, trailing dots or spaces, `:`, and the characters NTFS
-   forbids.
+   Those names are reserved device names, trailing dots or spaces, `:`, the characters NTFS
+   forbids, and names in the form of an 8.3 short name (`GIT~1`), which Windows may resolve to
+   another file. **This is a breaking change:** a package whose tree holds such a name (`aux.c`,
+   `con.go`, a file name with `:`) resolves before the release that ships it and fails after the
+   upgrade, also when `ingot.lock` already pins it. It is intended, and there is no override: the
+   error names the rule and this ADR, and the release notes list it.
 4. **Make private directories private on Windows.** Where the `posix` view is absent, owner-only
    directories get an ACL that grants only the current user. The checks that today skip a
    non-POSIX file system verify the owner through `AclFileAttributeView` instead.
@@ -104,7 +109,8 @@ Windows-specific hazards for this codebase:
 
 - CI time grows: Windows runners are slower and the Gradle TestKit tests are heavy there.
 - Some packages that resolve today will be refused, if their trees contain names Windows cannot
-  hold. This is a deliberate breaking change before 1.0, and the release notes say so.
+  hold (`aux.c`, `con.go`, `:` in a file name, `GIT~1`). This is a deliberate breaking change
+  before 1.0, the error names the rule and this ADR, and the release notes say so.
 
 ### Risks
 

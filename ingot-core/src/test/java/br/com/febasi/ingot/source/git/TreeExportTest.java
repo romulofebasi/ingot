@@ -25,14 +25,15 @@ class TreeExportTest {
     @Test
     void theDirectoryIsANameNeverAPathspec() throws Exception {
         GitFixture repo = GitFixture.create(tmp.resolve("repo"));
-        repo.file(":lib/a.txt", "a");
+        repo.file("li[b]/a.txt", "a");
         repo.file("lib/b.txt", "b");
         repo.file("other/c.txt", "c");
         String commit = repo.commit("three directories");
         Path into = Files.createDirectories(tmp.resolve("into"));
-        // ":lib" is pathspec magic for "lib" unless pathspecs are literal.
-        assertEquals(1, TreeExport.export(new GitRunner(), repo.directory(), commit, ":lib", into, "the test tree"));
-        assertEquals(List.of(":lib/a.txt"), files(into));
-        assertTrue(Files.readString(into.resolve(":lib/a.txt")).equals("a"));
+        // "li[b]" is a glob that matches "lib" unless pathspecs are literal. A name with pathspec
+        // magic (":lib") is a name Windows cannot hold, refused before git sees it (ING-65).
+        assertEquals(1, TreeExport.export(new GitRunner(), repo.directory(), commit, "li[b]", into, "the test tree"));
+        assertEquals(List.of("li[b]/a.txt"), files(into));
+        assertTrue(Files.readString(into.resolve("li[b]/a.txt")).equals("a"));
     }
 }

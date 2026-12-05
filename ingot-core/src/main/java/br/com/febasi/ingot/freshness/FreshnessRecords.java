@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.freshness;
 
+import br.com.febasi.ingot.HomeFiles;
 import br.com.febasi.ingot.manifest.PackagePath;
 import br.com.febasi.ingot.source.TaggedVersion;
 
@@ -103,14 +104,14 @@ public final class FreshnessRecords {
             Files.createDirectories(dir);
             tmp = Files.createTempFile(dir, file.getFileName().toString(), ".tmp");
             Files.writeString(tmp, sb, StandardCharsets.UTF_8);
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            HomeFiles.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             tmp = null;
         } catch (IOException | RuntimeException e) {
             // Best effort: the record is a hint, never a reason to fail the command that read the host.
         } finally {
             if (tmp != null) {
                 try {
-                    Files.deleteIfExists(tmp);
+                    HomeFiles.deleteIfExists(tmp);
                 } catch (IOException e) {
                     // Left for the next write of the same URL to replace.
                 }

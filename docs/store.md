@@ -55,7 +55,7 @@ package is created in the tree as a link, as before, and has no entry.
 
 | Value | Non-executable file | Executable file | Entries kept |
 | :-- | :-- | :-- | :-- |
-| `auto` (default) | `clone` on APFS, `hardlink` on Linux file systems, `copy` elsewhere | the same as that link | on APFS and Linux |
+| `auto` (default) | `clone` on APFS, `hardlink` on Linux file systems and NTFS, `copy` elsewhere | the same as that link | on APFS, Linux and NTFS |
 | `clone` | Copy-on-write clone of the entry | Clone, then made executable | yes |
 | `hardlink` | Hard link to the entry | Copy | yes, except for executables |
 | `copy` | The bytes written into the tree | the same | no |
@@ -76,8 +76,9 @@ systems (ext2, ext3, ext4, XFS, Btrfs, ZFS, F2FS, overlay and tmpfs) it hard-lin
 nothing can be cloned on ext4, the common Linux and CI file system, and a hard link is the only
 way to share files there (ING-39). Recent OpenJDK releases also try a reflink (`FICLONE`) in
 `Files.copy`, so Btrfs and XFS with reflinks may behave like APFS with
-`INGOT_STORE_LINK=clone`; that was not verified. On any other file system (NTFS, FAT, network
-mounts) `auto` copies and keeps the 0.2 layout.
+`INGOT_STORE_LINK=clone`; that was not verified. On Windows `auto` hard-links on NTFS
+([Windows](#windows)). On any other file system (FAT, exFAT, ReFS, network mounts) `auto` copies
+and keeps the 0.2 layout.
 
 ### The fallback chain
 
@@ -277,6 +278,30 @@ projects  3 registered
 
 It reads no file content. Sizes are logical: a clone shares its blocks with the entry but
 reports its full size, so the physical use of a cache is what `df` shows for its volume.
+
+## Windows
+
+The store works on Windows as elsewhere, with these differences (ING-65,
+[ADR-0028](adr/0028-windows-support.md)):
+
+- **Link mode.** `auto` hard-links on NTFS, the file system Windows installs on, and copies on
+  FAT, exFAT and ReFS: FAT cannot link, and block cloning on ReFS is a later optimization.
+  `INGOT_STORE_LINK` is honoured as on other systems.
+- **No read-only modes.** Windows has no POSIX modes, so entries and tree files are not
+  read-only and a hard-linked tree file can be written through. The [mitigations](#hard-links)
+  still apply: an entry is compared with the content git serves before it is linked into a new
+  tree, and `--verify` hashes every tree again. Set `INGOT_STORE_LINK=copy` where trees are edited
+  in place. This is a known difference from POSIX systems; whether to set the DOS read-only mark
+  instead, which Windows also enforces on deletes, is tracked in
+  [#171](https://github.com/romulofebasi/ingot/issues/171).
+- **Files in use.** An antivirus scanner that opens a new file, or a Gradle daemon or an IDE that
+  holds a jar open, makes a delete or a rename fail for a moment. Deletes and renames under
+  `INGOT_HOME` (store entries, trees, compiled outputs, records) retry with a growing pause for
+  about 1.5 seconds, and then fail with a message that names the file and the likely holder.
+  Entries and trees are still renamed into place whole, so a failure never leaves a partial entry
+  under its final name. Excluding `INGOT_HOME` from real-time scanning avoids the wait.
+- **Long paths.** Git runs with `core.longpaths=true`, so trees deeper than 260 characters below
+  `%USERPROFILE%\.ingot` are fetched ([security.md](security.md#windows)).
 
 ## `ingot store prune`
 

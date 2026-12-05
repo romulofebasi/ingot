@@ -29,6 +29,19 @@ It is a native binary for macOS and Linux, and for Windows x64 from v1.0.0
 Every mode needs `git` 2.30 or newer on `PATH`, with the credentials you already use for
 git (SSH agent, `gh auth`, a credential helper). Ingot never asks for a token of its own.
 
+## Supported platforms
+
+| Platform | `ingot` binary | Gradle plugin and Maven extension |
+| :-- | :-- | :-- |
+| macOS arm64 and x64 | Yes | Yes |
+| Linux x64 and arm64 | Yes | Yes |
+| Windows x64 | From v0.11.1 ([the native binary](#the-native-binary)) | Yes, tested on every change to them and nightly |
+
+On Windows the bridges need Git for Windows 2.30 or newer on `PATH` and JDK 25, as elsewhere.
+Packages whose trees hold names Windows cannot hold are refused on every system
+([security.md](security.md#names-windows-cannot-hold)); what else differs on Windows is in
+[security.md](security.md#windows) and [store.md](store.md#windows).
+
 ## The native binary
 
 Every release from v0.7.0 on attaches a native `ingot` binary (GraalVM native image, no JVM

@@ -218,7 +218,8 @@ class IngotMavenExtensionTest {
             Files.writeString(settings, "<settings/>\n", StandardCharsets.UTF_8);
         }
         List<String> command = new ArrayList<>();
-        command.add(Path.of(System.getProperty("ingot.mavenHome"), "bin", "mvn").toString());
+        command.add(Path.of(System.getProperty("ingot.mavenHome"), "bin",
+                System.getProperty("os.name", "").startsWith("Windows") ? "mvn.cmd" : "mvn").toString());
         command.addAll(List.of("--batch-mode", "--no-transfer-progress", "--errors",
                 "-s", settings.toString(),
                 "-Dmaven.repo.local=" + System.getProperty("ingot.mavenRepository"),
@@ -334,7 +335,10 @@ class IngotMavenExtensionTest {
         assertFalse(Files.exists(cachedSources(MONEY).resolve("target")));
         assertFalse(Files.exists(cachedSources(DECIMAL).resolve("target")));
         assertTrue(Files.isRegularFile(cachedSources(DECIMAL).resolve("pom.xml")));
-        assertFalse(Files.isWritable(cachedSources(MONEY).resolve("src/main/java/com/acme/money/Money.java")));
+        if (java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            // Windows has no POSIX modes (docs/store.md#windows).
+            assertFalse(Files.isWritable(cachedSources(MONEY).resolve("src/main/java/com/acme/money/Money.java")));
+        }
     }
 
     @Test

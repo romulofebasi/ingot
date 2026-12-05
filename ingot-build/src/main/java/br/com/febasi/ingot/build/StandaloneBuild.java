@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.build;
 
+import br.com.febasi.ingot.HomeFiles;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.manifest.Dependency;
@@ -635,7 +636,8 @@ public final class StandaloneBuild {
         }
         try (Stream<Path> walk = Files.walk(root)) {
             for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
-                Files.delete(p);
+                // A jar just written or run can be held for a moment on Windows (a virus scanner).
+                HomeFiles.deleteIfExists(p);
             }
         } catch (IOException | UncheckedIOException e) {
             throw new IngotException("cannot remove " + root + ": " + e.getMessage(), e);

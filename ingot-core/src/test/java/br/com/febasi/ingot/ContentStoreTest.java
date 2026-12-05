@@ -61,9 +61,7 @@ class ContentStoreTest {
         decimal.manifest(GitFixture.packageManifest("decimal"));
         decimal.file(SHARED, "package com.acme; final class Rounding {}\n");
         decimal.file(CHANGED, "package com.acme; public class Decimal {}\n");
-        decimal.file(SCRIPT, SCRIPT_TEXT);
-        Files.setPosixFilePermissions(decimal.directory().resolve(SCRIPT), Set.of(PosixFilePermission.OWNER_READ,
-                PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE));
+        decimal.executable(SCRIPT, SCRIPT_TEXT);
         decimal.commit("1.0.0");
         decimal.tag("v1.0.0");
         decimal.file(CHANGED, "package com.acme; public class Decimal { long unscaled; }\n");
@@ -143,13 +141,17 @@ class ContentStoreTest {
         for (String digest : unique) {
             assertTrue(Files.isRegularFile(source(mode).store().entry(digest)), digest);
         }
-        if (mode == Store.Mode.HARDLINK) {
+        if (mode == Store.Mode.HARDLINK && inode(v1.resolve(SHARED)) != null) {
+            // Windows has no file key to compare.
             assertEquals(inode(v1.resolve(SHARED)), inode(v2.resolve(SHARED)), "the file both versions share is one inode");
             assertNotEquals(inode(v1.resolve(CHANGED)), inode(v2.resolve(CHANGED)));
         }
-        Set<PosixFilePermission> script = Files.getPosixFilePermissions(v1.resolve(SCRIPT));
-        assertTrue(script.contains(PosixFilePermission.OWNER_EXECUTE), "the executable bit survives: " + script);
-        assertFalse(Files.getPosixFilePermissions(v1.resolve(SHARED)).contains(PosixFilePermission.OWNER_WRITE));
+        if (java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            // Windows has no POSIX modes (docs/store.md#windows).
+            Set<PosixFilePermission> script = Files.getPosixFilePermissions(v1.resolve(SCRIPT));
+            assertTrue(script.contains(PosixFilePermission.OWNER_EXECUTE), "the executable bit survives: " + script);
+            assertFalse(Files.getPosixFilePermissions(v1.resolve(SHARED)).contains(PosixFilePermission.OWNER_WRITE));
+        }
 
         // The lock fast path and --verify read the same trees.
         git.reset();
@@ -280,8 +282,11 @@ class ContentStoreTest {
         workspace(a, Store.Mode.HARDLINK).vendor("ingot test");
         Path vendored = a.resolve("vendor/ingot").resolve(DECIMAL + "@1.0.0").resolve(SHARED);
         assertTrue(Files.isRegularFile(vendored, LinkOption.NOFOLLOW_LINKS));
-        assertEquals(1, Files.getAttribute(vendored, "unix:nlink"), "a vendored file shares no inode");
-        assertEquals(2, Files.getAttribute(tree("1.0.0").resolve(SHARED), "unix:nlink"), "the cached tree does");
+        if (vendored.getFileSystem().supportedFileAttributeViews().contains("unix")) {
+            // Windows has no link count to read.
+            assertEquals(1, Files.getAttribute(vendored, "unix:nlink"), "a vendored file shares no inode");
+            assertEquals(2, Files.getAttribute(tree("1.0.0").resolve(SHARED), "unix:nlink"), "the cached tree does");
+        }
         assertEquals(lockedHash(a), workspace(a, Store.Mode.HARDLINK).verifyVendored().get(DECIMAL).hash());
     }
 

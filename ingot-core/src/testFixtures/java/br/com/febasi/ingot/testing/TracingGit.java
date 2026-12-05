@@ -38,13 +38,13 @@ public final class TracingGit {
             Path script = dir.resolve("tracing-git");
             Files.writeString(log, "");
             String text = "#!/bin/sh\n"
-                    + "printf '+ %s\\n' \"$1\" >> '" + log + "'\n"
+                    + "printf '+ %s\\n' \"$1\" >> '" + Shell.path(log) + "'\n"
                     + "case \"$1\" in ls-remote|fetch)\n"
                     + "  sleep $(awk -v s=$$ 'BEGIN { srand(s); printf \"%.3f\", rand() * " + maxDelayMillis + " / 1000 }');;\n"
                     + "esac\n"
                     + "git \"$@\"\n"
                     + "code=$?\n"
-                    + "printf -- '- %s\\n' \"$1\" >> '" + log + "'\n"
+                    + "printf -- '- %s\\n' \"$1\" >> '" + Shell.path(log) + "'\n"
                     + "exit $code\n";
             Files.writeString(script, text, StandardCharsets.UTF_8);
             if (!script.toFile().setExecutable(true)) {
@@ -57,7 +57,7 @@ public final class TracingGit {
     }
 
     public GitRunner runner() {
-        return new GitRunner(script.toString());
+        return Shell.runner(script);
     }
 
     /** The largest number of git processes that ran at the same time since the last reset. */

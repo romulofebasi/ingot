@@ -1,6 +1,7 @@
 package br.com.febasi.ingot.source.git;
 
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.OwnerOnly;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -283,7 +284,9 @@ final class GitExecutable {
     /**
      * Why {@code file} and every directory from its parent up to {@code root} are not trusted, or
      * {@code null}: each must belong to one of {@code owners} and not be writable by group or others.
-     * Without POSIX permissions (Windows) nothing is checked.
+     * Without POSIX permissions (Windows) each must belong to the user, an administrator, LocalSystem
+     * or TrustedInstaller, and its ACL must let no one else change it ({@link OwnerOnly#aclProblem});
+     * on a file system with neither, nothing is checked.
      */
     private static String untrusted(Host host, Path file, Path root, Set<String> owners) {
         for (Path p = file; p != null; p = p.getParent()) {
@@ -291,7 +294,11 @@ final class GitExecutable {
             try {
                 permissions = Files.getPosixFilePermissions(p, LinkOption.NOFOLLOW_LINKS);
             } catch (UnsupportedOperationException e) {
-                return null;
+                String problem = OwnerOnly.aclProblem(p, true);
+                if (problem != null || p.equals(root)) {
+                    return problem;
+                }
+                continue;
             } catch (IOException e) {
                 return "cannot read the permissions of " + p;
             }
