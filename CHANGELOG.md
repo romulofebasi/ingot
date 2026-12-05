@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Follows Conventional
 Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
 Versions before the baseline predate this changelog.
 
+## [0.11.1] - 2026-12-05
+
+### Bug Fixes
+- **ING-66** The Windows smoke test applies ingot init with --yes (#172) ([`0d42236`](https://github.com/romulofebasi/ingot/commit/0d42236ad3849bacebc9c2386a42d1b6029749be)) [#172](https://github.com/romulofebasi/ingot/issues/172)
+
+### Documentation
+- **ING-85** Shorter README with a runnable quick start and features as outcomes (#169) ([`c458fd8`](https://github.com/romulofebasi/ingot/commit/c458fd88a41e2fb1ca5425d2eb5bb6ab62185a6d)) [#169](https://github.com/romulofebasi/ingot/issues/169)
 ## [0.11.0] - 2026-12-04
 
 ### Features
