@@ -497,11 +497,14 @@ public final class OutputCache {
                 + "-" + Long.toHexString(ThreadLocalRandom.current().nextLong()));
     }
 
-    private static void write(Path file, byte[] content) throws IOException {
+    private void write(Path file, byte[] content) throws IOException {
         Files.createDirectories(file.getParent());
         Files.write(file, content);
         if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("r--r--r--"));
+        } else {
+            // Windows (ING-88): every project of the machine reads the entry in place. Best effort.
+            HomeFiles.markReadOnly(file, warnings);
         }
     }
 
@@ -578,11 +581,15 @@ public final class OutputCache {
         }
     }
 
-    /** Removes a directory tree, read-only files included (their directories are writable). */
-    private static void delete(Path root) {
-        try (Stream<Path> walk = Files.walk(root)) {
+    /**
+     * Removes a directory tree under {@link #root}, read-only files included: their directories are
+     * writable, and on Windows the mark is cleared on each file as it goes. Output files are never
+     * hard links, so no other name needs its mark back.
+     */
+    private void delete(Path dir) {
+        try (Stream<Path> walk = Files.walk(dir)) {
             for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
-                HomeFiles.deleteIfExists(p);
+                HomeFiles.deleteOwned(root, p);
             }
         } catch (IOException | UncheckedIOException e) {
             // Left for the next prune.

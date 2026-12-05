@@ -3,7 +3,7 @@
 > Forward-looking plan by version. Each GitHub milestone is a version with a
 > theme; each issue carries an `ING-<n>` task id and links its scoping ADR.
 
-Last updated: 2026-12-04
+Last updated: 2026-12-05
 
 ## Versions
 
@@ -19,8 +19,8 @@ Last updated: 2026-12-04
 | **v0.8.0** | Explain and account: `ingot why`, SBOM and licenses | Tagged (GitHub only) |
 | **v0.9.0** | Supply chain trust: signed tags, trust policy, verified semver | Tagged (GitHub only) |
 | **v1.0.0** | Stable contracts, public organization, Windows and guided setup | Next |
-| **v1.1.0** | Agents and everyday fixes: `ingot mcp`, local patches | Planned |
-| **v1.2.0** | Organization scale: dependency index, verified binaries | Planned |
+| **v1.1.0** | Agents and everyday fixes: `ingot mcp`, local patches, help, error codes, a publishing kit | Planned |
+| **v1.2.0** | Organization scale: dependency index, verified binaries; the CLI in pt-BR | Planned |
 
 The v0.3.0, v0.4.0 and v0.5.0 milestones were developed together on `main`, so they ship
 as one release, v0.5.0, rather than as three tags whose contents would not match their
@@ -133,8 +133,16 @@ From "the same code" to "code from the people you trust, with the compatibility 
 - `ING-52` `ingot mcp`: dependency context for agents, with Soma and Synapse ([ADR-0024](docs/adr/0024-dependency-context-for-agents.md)).
 - `ING-53` `ingot patch`: fix a dependency without a fork ([ADR-0025](docs/adr/0025-local-patches.md)).
 - `ING-69` Migrate JitPack and Gradle source dependencies ([ADR-0029](docs/adr/0029-guided-adoption.md)).
+- `ING-90` Help per command, topics and did-you-mean ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
+- `ING-97` Shell completions from the command table ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
+- `ING-92` A library publishing kit in `ingot init` ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
+- `ING-93` Stable error codes in English and `docs/errors.md` ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
 
 ### v1.2.0 - Organization scale
 
 - `ING-54` Organization dependency index, shown in Eved ([ADR-0026](docs/adr/0026-organization-dependency-index.md)).
 - `ING-55` Verify published binaries against locked sources ([ADR-0022](docs/adr/0022-signed-tags-and-trust-policy.md)).
+- `ING-95` Localisation loader, pt-BR for help, usage errors and the top 50 errors ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
+- `ING-91` `ingot setup` and a first-run hint ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
+- `ING-96` The remaining messages, area by area, with pt-BR ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
+- `ING-94` zh-CN and ja-JP after native-speaker review ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).

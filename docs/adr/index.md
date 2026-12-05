@@ -40,10 +40,11 @@
 | [ADR-0025](./0025-local-patches.md) | Local patches of dependencies | Proposed | 2026-11-30 |
 | [ADR-0026](./0026-organization-dependency-index.md) | An organization dependency index, shown in Eved | Proposed | 2026-11-30 |
 | [ADR-0027](./0027-prebuilt-binaries-bound-to-signed-tags.md) | Prebuilt binaries, bound to signed tags | Accepted | 2026-12-04 |
-| [ADR-0028](./0028-windows-support.md) | Windows support: tested bridges first, then a native CLI | Proposed | 2026-12-04 |
+| [ADR-0028](./0028-windows-support.md) | Windows support: tested bridges first, then a native CLI | Accepted, amended by ING-88 | 2026-12-04 |
 | [ADR-0029](./0029-guided-adoption.md) | Guided adoption with `ingot init` and `ingot doctor` | Proposed | 2026-12-04 |
 | [ADR-0030](./0030-public-reference-package.md) | A public reference package proves the public path | Proposed | 2026-12-05 |
 | [ADR-0031](./0031-bridge-runtime-baseline.md) | The bridges run on Java 17; the CLI and the toolchain stay on 25 | Accepted | 2026-12-05 |
+| [ADR-0033](./0033-localised-guided-cli.md) | A localised, guided CLI | Accepted | 2026-12-05 |
 
 
 ## Conventions

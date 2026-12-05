@@ -309,7 +309,8 @@ class VerifyOnceTest {
     private static void deleteTree(Path root) throws IOException {
         try (Stream<Path> walk = Files.walk(root)) {
             for (Path p : (Iterable<Path>) walk.sorted(Comparator.reverseOrder())::iterator) {
-                Files.delete(p);
+                // Tree files are read-only on Windows too (ING-88).
+                HomeFiles.deleteOwned(root.getParent(), p);
             }
         }
     }

@@ -377,8 +377,9 @@ class CacheTransportTest {
         checkout(true);
         try (Stream<Path> s = Files.walk(home.resolve("git"))) {
             for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                // Git marks its objects read-only, which stops a plain delete on Windows.
-                HomeFiles.deleteIfExists(p);
+                // Git marks its objects read-only, which stops a plain delete on Windows; Ingot
+                // clears the mark only inside a directory it owns (ING-88).
+                HomeFiles.deleteOwned(home, p);
             }
         }
 

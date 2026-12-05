@@ -26,85 +26,125 @@ you already use, and Gradle 9.0+ or Maven 3.9+ (or neither, with the `ingot` CLI
 
 ## Quick start
 
-<details>
-<summary><b>See it in two minutes</b>: tag a library in a local repository, run an app that uses it, then watch Ingot refuse a moved tag.</summary>
+### 1. Install the CLI
 
-```console
-$ curl -fsSL https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/install.sh | sh
-$ ingot run                          # in the demo app: resolves, locks, compiles, runs
-Money[cents=1999]
-$ ingot why example.com/you/money    # the requirement that chose 1.0.0, file and line
-$ ingot lock --refresh               # after someone moved the v1.0.0 tag
-error: tag v1.0.0 of example.com/you/money moved: ingot.lock has commit 54296f2..., the repository now has efd14b6...
+```sh
+# macOS and Linux
+curl -fsSL https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/install.sh | sh
+# Windows x64, in PowerShell
+irm https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/install.ps1 | iex
 ```
 
-The script that creates the library and the app: [try it locally](docs/first-use.md#try-it-locally).
-Other ways to install the CLI: [install](docs/install.md).
-</details>
+It installs the latest release, checked against its `SHA256SUMS`. Gradle and Maven builds can
+skip the CLI ([setup by hand](docs/first-use.md#every-lane-starts-the-same)).
 
-**In your build, with nothing to install.** List git dependencies in `ingot.toml` (the path is a
-placeholder for a repository with an `ingot.toml` and a `v1.0.0` tag), then add the plugin or
-the extension from Maven Central:
+### 2. See it work (example)
+
+> [!TIP]
+> **This step is an example.** `hello-ingot` is a throwaway app and
+> [touchstone](https://github.com/romulofebasi/ingot-touchstone) is Ingot's public demo
+> package. Your own dependencies go in [step 3](#3-add-ingot-to-your-project).
+
+```sh
+mkdir -p hello-ingot/src/main/java/app && cd hello-ingot
+cat > ingot.toml <<'EOF'
+[package]
+name = "hello-ingot"
+main = "app.Main"
+
+[dependencies]
+"github.com/romulofebasi/ingot-touchstone" = "1.0.0"
+EOF
+echo 'package app; public class Main { public static void main(String[] a) { System.out.println(br.com.febasi.touchstone.Fineness.parse("18K")); } }' > src/main/java/app/Main.java
+```
+
+```console
+$ ingot run      # fetches touchstone from GitHub, writes ingot.lock, compiles, runs
+compiled github.com/romulofebasi/ingot-touchstone 1.0.0 into the output cache
+compiled hello-ingot (1 source) in 0.06s
+750 (18K)
+$ ingot why github.com/romulofebasi/ingot-touchstone      # which line chose 1.0.0
+...
+└── github.com/romulofebasi/ingot-touchstone 1.0.0  ingot.toml:6  <- decisive
+$ ingot outdated                                          # a newer release on GitHub
+package                                   locked              compatible          latest
+github.com/romulofebasi/ingot-touchstone  1.0.0 (2026-12-05)  1.1.0 (2026-12-05)  -
+...
+```
+
+No account, token or registry: the repository path is the name, its tags are the versions, and
+`ingot.lock` stamps the tag, the commit and a SHA-256 of the sources
+([how it works](docs/architecture.md)).
+
+<p align="center"><img src="docs/assets/brand/hallmark-copper.svg" width="400" alt="Ingot hallmark: tag 1.4.2, commit a91f3c0, sha256 41d79b"></p>
+
+### 3. Add Ingot to your project
+
+At the root of your build, `ingot init` detects Gradle, Maven or a standalone project and sets
+Ingot up for it:
+
+```sh
+cd your-project
+ingot init         # prints the changes as a diff, writes nothing
+ingot init --yes   # applies them
+```
+
+Your dependencies go in the `[dependencies]` table of the new `ingot.toml`: a git repository
+path and a version tagged there as `v1.0.0` ([package paths](docs/manifest.md#package-paths)).
 
 ```toml
 [dependencies]
-"github.com/your-org/your-lib" = "1.0.0"
+"github.com/<your-org>/<your-library>" = "1.0.0"   # replace with your library
 ```
 
-```kotlin
-// Gradle, settings.gradle.kts: mavenCentral() until the Plugin Portal lists the plugin
-pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }
-plugins { id("br.com.febasi.ingot") version "0.11.1" }
-// build.gradle.kts
-dependencies { implementation(ingot("github.com/your-org/your-lib")) }
-```
+Then use it and build ([every lane, file by file](docs/first-use.md)). The first build writes
+`ingot.lock`: commit it with `ingot.toml`.
 
-```xml
-<!-- Maven, .mvn/extensions.xml; then a <dependency> on github.com.your-org:your-lib in pom.xml -->
-<extensions><extension>
-  <groupId>br.com.febasi.ingot</groupId><artifactId>ingot-maven-extension</artifactId><version>0.11.1</version>
-</extension></extensions>
-```
-
-The first `./gradlew build` or `mvn verify` writes `ingot.lock`: commit it, and pass
-`-Pingot.locked=true` or `-Dingot.locked=true` in CI. Every lane, file by file:
-[first use](docs/first-use.md). With the CLI, `ingot init` writes this setup as a diff
-you apply with `--yes`, and `ingot doctor` checks the machine
-([guided setup](docs/first-use.md#with-the-cli-ingot-init-and-ingot-doctor)).
+| Your build | Use the dependency | Build |
+| :-- | :-- | :-- |
+| Gradle | `implementation(ingot("github.com/<your-org>/<your-library>"))` in `build.gradle.kts` | `./gradlew build` |
+| Maven | A `<dependency>` on `github.com.<your-org>:<your-library>:1.0.0` in `pom.xml` | `mvn verify` |
+| Standalone ([more](docs/standalone.md)) | Nothing more | `ingot build` |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-use/first-use-dark.svg">
   <img src="docs/assets/first-use/first-use-light.svg" width="880" alt="First pour: write ingot.toml, then the Maven lane (mvn verify), the Gradle lane (./gradlew build) or the standalone lane (ingot build) writes ingot.lock; commit both. Described in docs/first-use.md.">
 </picture>
 
+## Everyday commands
+
+| Command | What it does |
+| :-- | :-- |
+| `ingot why <path>` | The requirement, file and line that chose a version |
+| `ingot outdated`, `ingot update <path>` | Newer releases and moved tags; raise a requirement |
+| `ingot doctor` | Checks git, the JDK, the build tool and the lock, with fixes |
+| `ingot sbom` | A CycloneDX or SPDX SBOM of `ingot.lock` |
+| `ingot lock --locked` | In CI: fails if `ingot.lock` is stale (builds: `-Pingot.locked=true`, `-Dingot.locked=true`) |
+
+Every command: [commands](docs/commands.md).
+
 ## What you can do
 
 | Outcome | How | Guide |
 | :-- | :-- | :-- |
-| Use private libraries without tokens | git's SSH key, `gh auth` or credential helper; Ingot never handles credentials | [Security](docs/security.md#what-ingot-guarantees) |
-| Ship a fix from your fork, no republishing | `provides = ["maven:group:artifact"]` in the fork | [Forks](docs/manifest.md#forks-and-provides) |
+| Use private libraries without tokens | git's own credentials; Ingot never handles them | [Security](docs/security.md#what-ingot-guarantees) |
+| Ship a fix from your fork | `provides = ["maven:group:artifact"]` in the fork | [Forks](docs/manifest.md#forks-and-provides) |
 | Catch a moved tag | The lock pins commit and content hash; `ingot lock --refresh` | [Lockfile](docs/lockfile.md#the-hallmark) |
-| Build pull requests without the libraries' git credentials | `ingot vendor` or a trusted export; the exporting worker keeps the credential and PR code can read the sources | [Trusted export](docs/trusted-export.md) |
-| Accept only signed tags | A trust policy of SSH or OpenPGP keys; the signer is locked | [Trust](docs/trust.md) |
-| Skip compiling | Prebuilt jars that a trusted signed tag vouches for | [Prebuilt](docs/prebuilt.md) |
-| Explain any version | `ingot why`, `ingot why-not` | [Why](docs/why.md) |
+| Build pull requests without git credentials | `ingot vendor` or a trusted export; PR code still reads the sources | [Trusted export](docs/trusted-export.md) |
+| Accept only signed tags | A trust policy of SSH or OpenPGP keys | [Trust](docs/trust.md) |
+| Skip compiling | Prebuilt jars vouched for by a signed tag | [Prebuilt](docs/prebuilt.md) |
 | Ship an SBOM and a license gate | `ingot sbom`, `ingot licenses --policy` | [SBOM](docs/sbom.md) |
 | Release with checked semver | `ingot release`, `ingot api-diff` | [Releases](docs/release.md) |
-| Stay current | `ingot outdated`, `ingot update` | [Freshness](docs/freshness.md) |
-| Step into dependency sources | Bridges, `ingot ide sync`, `ingot lsp`, the [IntelliJ plugin](docs/intellij-plugin.md) | [IDEs](docs/ide-integration.md) |
-| Build without Gradle or Maven | `ingot build`, `test`, `run`, `package` | [Standalone](docs/standalone.md) |
-
-Windows x64: `ingot.exe` from v0.11.1, with `install.ps1` ([install](docs/install.md); [ADR-0028](docs/adr/0028-windows-support.md)).
-Every command: [commands](docs/commands.md).
+| Step into dependency sources | `ingot ide sync`, `ingot lsp`, the [IntelliJ plugin](docs/intellij-plugin.md) | [IDEs](docs/ide-integration.md) |
 
 ## Use cases
 
 | Case | What you do | Key line |
 | :-- | :-- | :-- |
-| An internal SDK across teams | Tag the private repository; services depend on its path, and git authenticates them | `"github.com/acme/platform-sdk" = "2.3.0"` |
-| A bug fix in an open-source library | Fork it, tag the fix, depend on the fork: it replaces the artifact, transitively too | `provides = ["maven:org.example:parser"]` |
-| A monorepo of packages | Each subdirectory is a package with its own prefixed tags | `git tag ledger/v0.3.0` ([how](docs/manifest.md#packages-in-subdirectories)) |
-| A supply-chain audit | Require signed tags, then export what was built, from which commit, signed by whom | `ingot sbom --output sbom.cdx.json` |
+| An internal SDK across teams | Tag the private repository; services depend on its path | `"github.com/acme/platform-sdk" = "2.3.0"` |
+| A bug fix in an open-source library | Fork it, tag the fix: it replaces the artifact, transitively too | `provides = ["maven:org.example:parser"]` |
+| A monorepo of packages | Each subdirectory is a package with prefixed tags | `git tag ledger/v0.3.0` ([how](docs/manifest.md#packages-in-subdirectories)) |
+| A supply-chain audit | Require signed tags, export what was built and who signed it | `ingot sbom --output sbom.cdx.json` |
 
 ## Where Ingot fits
 
@@ -115,26 +155,12 @@ Every command: [commands](docs/commands.md).
 - A deleted repository cannot be fetched: vendor what is critical ([limits](docs/security.md#what-ingot-does-not-guarantee),
   [comparison](docs/comparison.md)).
 
-## How it works
-
-The repository path is the name, semver tags are the versions, and
-[minimal version selection](docs/adr/0003-minimal-version-selection.md) resolves the same
-manifest the same way next year. `ingot.lock` stamps each package with tag, commit and a
-SHA-256 of its source tree; every integration reads [`ingot.model/1`](docs/model.md)
-([architecture](docs/architecture.md)).
-
-<p align="center"><img src="docs/assets/brand/hallmark-copper.svg" width="400" alt="Ingot hallmark: tag 1.4.2, commit a91f3c0, sha256 41d79b"></p>
-
 ## Roadmap
 
-| Version | Theme | Status |
-| :-- | :-- | :-- |
-| v0.11.1 | Prebuilt jars bound to signed tags, IntelliJ plugin, `ingot init` and `ingot doctor`, Windows CLI | Released |
-| v1.0.0 | Stable contracts, Windows bridges, compatibility corpus, guarantees | Next |
-| v1.1.0 | Agents and everyday fixes: `ingot mcp`, local patches | Planned |
-| v1.2.0 | Organization scale: dependency index, verified binaries | Planned |
-
-Issue by issue: [ROADMAP.md](ROADMAP.md). What changed: [CHANGELOG.md](CHANGELOG.md).
+Released: v0.11.1 (prebuilt jars bound to signed tags, IntelliJ plugin, `ingot init` and
+`ingot doctor`, Windows CLI). Next: v1.0.0 (stable contracts, Windows bridges, compatibility
+corpus, guarantees), then v1.1.0 (`ingot mcp`, local patches) and v1.2.0 (dependency index,
+verified binaries). Issue by issue: [ROADMAP.md](ROADMAP.md); what changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## Documentation and contributing
 
@@ -142,6 +168,15 @@ All guides: [docs/README.md](docs/README.md); design decisions: [ADRs](docs/adr/
 a [badge](docs/brand.md#badges) for your package. Contributing needs JDK 25 and git
 (`./gradlew check`, [CONTRIBUTING.md](CONTRIBUTING.md)). [Open an issue](https://github.com/romulofebasi/ingot/issues/new/choose),
 ask in [SUPPORT.md](SUPPORT.md), report vulnerabilities through [SECURITY.md](SECURITY.md).
+
+## Notes
+
+- **Gradle Plugin Portal.** Until it lists the plugin, `settings.gradle.kts` needs `mavenCentral()`
+  in `pluginManagement`, which `ingot init` adds ([details](docs/install.md#the-gradle-plugin)).
+- **Versions.** CLI, plugin and extension share a version. `INGOT_VERSION=0.11.1` pins the script,
+  also when the GitHub API rate-limits it ([other installs](docs/install.md#with-the-install-script)).
+- **Windows.** `ingot.exe` for x64 from v0.11.1 ([ADR-0028](docs/adr/0028-windows-support.md)).
+- **Offline demo.** A local repository, and Ingot refusing a moved tag: [try it locally](docs/first-use.md#try-it-locally).
 
 ## License
 
