@@ -1,9 +1,14 @@
 # Going public
 
-The checklist for moving Ingot to the `febasi-labs` organization and making it public
-([ADR-0019](../adr/0019-license-ownership-and-open-source-governance.md)). Everything that can
-be prepared in the repository is done; the steps below are the ones that change GitHub or
-need a person. Run them in order; each is safe to repeat.
+The checklist for making Ingot public
+([ADR-0019](../adr/0019-license-ownership-and-open-source-governance.md)).
+
+> [!NOTE]
+> **Status, 2026-12-05.** The repository went public on 2026-12-04 under
+> `romulofebasi/ingot`, and `scripts/repo-settings.sh romulofebasi/ingot` was applied (every
+> line `ok`). The maintainer decided to keep it under `romulofebasi` for now: the transfer to
+> `febasi-labs` (step 1 below, with step 2) is deferred, not cancelled, and runs as written
+> when it happens. Steps 3 and 4 are done; the items still open are unchecked below.
 
 ## Before the day
 
@@ -11,10 +16,10 @@ need a person. Run them in order; each is safe to repeat.
       launch targets those markets. A conflict changes the name before anything is public.
 - [ ] **Software registration (optional)** at INPI (e-Software): evidence of authorship and
       date for Febasi. Copyright exists without it (Lei 9.609/98).
-- [ ] **Secret scan of the whole history** with a dedicated tool, for example
+- [x] **Secret scan of the whole history** (gitleaks over all 195 commits on 2026-12-04: no leaks) with a dedicated tool, for example
       `gitleaks detect --log-opts="--all"`. A secret in history stays public after a later
       commit removes it.
-- [ ] **Open pull requests** merged or closed; nothing private in their descriptions.
+- [x] **Open pull requests** merged or closed; nothing private in their descriptions (checked 2026-12-04).
 - [x] **Publication accounts** for the first published release
       ([ING-46](https://github.com/romulofebasi/ingot/issues/81)): the Maven Central namespace
       `br.com.febasi` verified by a DNS TXT record on `febasi.com.br`, the Febasi Releases
