@@ -221,7 +221,14 @@ commit and content hash of the package and of every package it compiles against,
 Maven artifacts of that closure and the package's annotation processors with their options
 and the SHA-256 of every pinned processor jar ([ADR-0020](adr/0020-annotation-processors.md)),
 and the package's `module` name, which its jar's manifest names as `Automatic-Module-Name`
-unless the package has a `module-info.java` ([manifest](manifest.md#package)). An entry holds:
+unless the package has a `module-info.java` ([manifest](manifest.md#package)). A package with
+Maven artifacts in that closure is compiled by the host build, and its entry is named by its
+effective key instead: the SHA-256 of that planned key and of every entry of the class path the
+host compiled it against, in order, each with its digest (a Maven artifact by its coordinates as
+resolved and the SHA-256 of its file, a package by the key of its entry), so two projects that
+resolve different artifacts never share it
+([ADR-0032](adr/0032-outputs-keyed-by-the-effective-class-path.md)). The record names that class
+path (`classpath` lines). An entry holds:
 
 ```
 build/<key>/

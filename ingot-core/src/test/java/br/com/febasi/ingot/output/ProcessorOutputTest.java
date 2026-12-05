@@ -124,7 +124,9 @@ class ProcessorOutputTest {
 
     private Path store(Path home, Output o, Map<String, Output> plan, List<Path> classpath, String processor) throws IOException {
         OutputCache cache = new OutputCache(home, JDK, w -> {});
-        cache.store(o, classpath, List.of(processorJar(processor)));
+        CompileClasspath cp = new CompileClasspath();
+        classpath.forEach(p -> cp.file(p.getFileName().toString(), p));
+        cache.store(o, cp, List.of(processorJar(processor)));
         return cache.entry(o).resolve(o.jar());
     }
 
@@ -215,13 +217,13 @@ class ProcessorOutputTest {
         // Without pins the key cannot name the bytes: compiled, never stored.
         Output unpinned = cache.plan(lastResult.resolution(), lastResult.sources()).get(MONEY);
         assertEquals(List.of(), unpinned.processorJars());
-        cache.store(unpinned, List.of(), List.of(processorJar("1.1.0")));
+        cache.store(unpinned, new CompileClasspath(), List.of(processorJar("1.1.0")));
         assertFalse(cache.present(unpinned));
 
         // A path whose bytes differ from the key's pins is never stored under that key.
-        cache.store(otherBytes, List.of(), List.of(processorJar("1.1.0")));
+        cache.store(otherBytes, new CompileClasspath(), List.of(processorJar("1.1.0")));
         assertFalse(cache.present(otherBytes));
-        cache.store(pinned, List.of(), List.of(processorJar("1.1.0")));
+        cache.store(pinned, new CompileClasspath(), List.of(processorJar("1.1.0")));
         assertTrue(cache.present(pinned));
     }
 }

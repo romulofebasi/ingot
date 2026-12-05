@@ -25,7 +25,8 @@ import org.gradle.api.provider.ProviderFactory;
  * <p>The {@code ingot} block of the settings script ({@link IngotSettings}) chooses the mode.
  * Gradle properties: {@code ingot.mode} is the default mode; {@code ingot.locked=true} fails
  * instead of writing {@code ingot.lock} (use it in CI); {@code ingot.refresh=true} asks the
- * hosts even when the lock already answers, as {@code ingot lock --refresh};
+ * hosts even when the lock already answers, as {@code ingot lock --refresh}, and ignores the class
+ * paths recorded for packages that need Maven artifacts (ING-74);
  * {@code ingot.verify=true} hashes every cached source tree and compiled output again instead
  * of trusting its record, as {@code --verify}; {@code ingot.home} overrides {@code INGOT_HOME}.
  */

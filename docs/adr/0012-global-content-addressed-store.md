@@ -55,6 +55,10 @@ Amended 2026-11-30 (ING-43), with the reasoning in [ADR-0020](./0020-annotation-
 
 - The ING-32 key gains one line per annotation processor a package declares, in processor path order, one per processor option, sorted, and one per pinned processor jar with its SHA-256; without processors every key is unchanged. An output whose processor path is not pinned, or whose verified jars differ from the pins its key names, is never stored. A package with processors is compiled with `-proc:full` and its explicit processor path, and the sources processors generate go into its sources jar.
 
+Amended 2026-12-05 (ING-74), with the reasoning in [ADR-0032](./0032-outputs-keyed-by-the-effective-class-path.md):
+
+- Rule 3's key of a package with Maven artifacts in its compile closure no longer uses their declared coordinates alone: such a package is stored under its effective key, the SHA-256 of the planned key and every entry of the class path the host compiled it against, each with its digest. Every other key is unchanged. A package compiled against another resolution of its Maven artifacts is another output, whatever the build order.
+
 ## Consequences
 
 ### Positive
