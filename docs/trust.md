@@ -1,7 +1,8 @@
 # Signed tags and the trust policy
 
-The lock proves that the content of a package is the content first locked
-([ADR-0004](adr/0004-lockfile-as-integrity-record.md)). It does not prove who published the tag.
+The lock records the content of a package as first locked, and builds check it
+([ADR-0004](adr/0004-lockfile-as-integrity-record.md); conditions in [guarantees](guarantees.md)).
+It does not say who published the tag.
 A trust policy closes that gap: each locked tag must be signed by a key the project trusts, and
 the signer is recorded in `ingot.lock` next to the commit and the content hash
 ([ADR-0022](adr/0022-signed-tags-and-trust-policy.md)).

@@ -408,8 +408,8 @@ For a build list with `github.com/acme/money-java` and `github.com/acme/decimal-
   package are passed to Gradle unchanged, also as `api` (see
   [Maven dependencies of packages](#maven-dependencies-of-packages)).
 - A build script a package ships (`build.gradle.kts`, `build.gradle`) is never evaluated.
-  Dependencies cannot run code at build time
-  ([architecture.md, Integrity](architecture.md#integrity)). A `gradle.properties` in a
+  Dependencies cannot run code at build time, except annotation processors the root manifest
+  allows ([architecture.md, Integrity](architecture.md#integrity)). A `gradle.properties` in a
   package directory is still read by Gradle as project properties of that project.
 - `INGOT_HOME` selects the cache (default `~/.ingot`). The Gradle property `ingot.home`
   overrides it for one build.

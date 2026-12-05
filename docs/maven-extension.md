@@ -208,8 +208,8 @@ For a build list with
 - Dependencies between packages come from the resolution graph, in the `compile` scope.
 - A build file a package ships (`pom.xml`, `build.gradle.kts`) is never read. The module
   POM is written by the extension and only its source roots point into the cache, so a
-  dependency cannot run code at build time
-  ([architecture.md, Integrity](architecture.md#integrity)).
+  dependency cannot run code at build time, except annotation processors the root manifest
+  allows ([architecture.md, Integrity](architecture.md#integrity)).
 - Package modules are never installed or deployed (`maven.install.skip` and
   `maven.deploy.skip`): `mvn deploy` publishes your artifacts, not copies of someone else's
   library under its git path. A library you deploy with Maven that depends on a git package

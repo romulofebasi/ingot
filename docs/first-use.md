@@ -3,7 +3,8 @@
 Adopt Ingot in a project you already have. Every project starts the same way, then takes
 the lane of the build it already uses: Maven, Gradle, or no build tool at all
 ([ADR-0009](adr/0009-usage-modes.md) defines the three modes). On Maven and Gradle there is
-nothing to install; only the standalone lane needs the `ingot` CLI.
+nothing to install beyond the git and JDK your build already needs: the plugin or extension
+comes from Maven Central. Only the standalone lane needs the `ingot` CLI.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/first-use/first-use-dark.svg">

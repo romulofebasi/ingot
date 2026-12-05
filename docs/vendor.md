@@ -1,8 +1,9 @@
 # Vendoring: `ingot vendor`
 
 `ingot vendor` copies the source of every locked package into `vendor/ingot/` in your
-project, with a provenance record. Commit the result, and every build, in CI or on a
-machine without credentials, uses the vendored copy without contacting a git host. This is
+project, with a provenance record. Commit the result, and every build whose lock is current
+for its manifest, in CI or on a machine without credentials, uses the vendored copy without
+contacting a git host ([how builds use it](#how-builds-use-it)). This is
 the default transport for private libraries in febasi-standards ADR-0004 and
 [ADR-0008](adr/0008-private-libraries-vendor-and-export.md).
 

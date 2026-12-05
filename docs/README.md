@@ -29,6 +29,7 @@ grouped by what you are doing.
 | Guide | For |
 | :-- | :-- |
 | [Lockfile](lockfile.md) | The `ingot.lock` format, the hallmark and the verification rules |
+| [Guarantees](guarantees.md) | One table per property: what Ingot guarantees, under which condition, and what it does not |
 | [Security model](security.md) | What Ingot protects against, what it does not, and the git binary it runs |
 | [Signed tags](trust.md) | The trust policy, recorded signers and signer changes |
 | [Prebuilt binaries](prebuilt.md) | Jars published with signed release tags, used instead of compiling when your trust policy vouches for them |
