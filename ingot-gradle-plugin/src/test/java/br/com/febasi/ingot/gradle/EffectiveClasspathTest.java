@@ -65,6 +65,10 @@ class EffectiveClasspathTest {
                     public static int compiledAgainst() {
                         return com.acme.helper.Helper.VERSION;
                     }
+
+                    public static void main(String[] args) {
+                        System.out.println("rates compiled against helper " + compiledAgainst());
+                    }
                 }
                 """);
         rates.commit("rates");
@@ -202,6 +206,119 @@ class EffectiveClasspathTest {
                 }
                 """.formatted(extra.toString().replace("\\", "/")));
         return consumer;
+    }
+
+    @Test
+    void aLockedBuildFailsUntilTheLockRecordsTheClassPathItResolves() throws Exception {
+        Path home = tmp.resolve("home");
+        Path app = consumer("app", false);
+        assertCompiledAgainst(1, app, home);
+
+        // The class path changes, and CI builds the commit with the old ingot.lock.
+        consumer("app", true);
+        for (int run = 1; run <= 2; run++) {
+            BuildResult locked = gradle(app, home, "run", "-Pingot.locked=true").buildAndFail();
+            assertFalse(locked.getOutput().contains("compiled against helper"), "run " + run + " ran bytecode:\n" + locked.getOutput());
+            assertTrue(locked.getOutput().contains("update ingot.lock"), "run " + run + ":\n" + locked.getOutput());
+        }
+
+        gradle(app, home, "run").run();
+        assertCompiledAgainst(2, app, home);
+        BuildResult after = gradle(app, home, "run", "-Pingot.locked=true").build();
+        assertTrue(after.getOutput().contains("compiled against helper 2"), after.getOutput());
+    }
+
+    @Test
+    void aLockedBuildOfAPackageWithoutARecordedClassPathBuildsItAndTrustsNoRecord() throws Exception {
+        Path home = tmp.resolve("home");
+        Path first = consumer("first", true);
+        assertCompiledAgainst(2, first, home);
+        String lock = Files.readString(first.resolve("ingot.lock"));
+        int at = lock.indexOf("\n[[classpath]]");
+
+        Path ci = consumer("ci", true);
+        Files.writeString(ci.resolve("ingot.lock"), at < 0 ? lock : lock.substring(0, at) + "\n");
+        for (int run = 1; run <= 2; run++) {
+            BuildResult r = gradle(ci, home, "run", "-Pingot.locked=true").build();
+            assertTrue(r.getOutput().contains("compiled against helper 2"), r.getOutput());
+            assertNotNull(r.task(":ingot:rates:compileJava"), "run " + run + ": built as a project, no record trusted\n" + r.getOutput());
+        }
+    }
+
+    @Test
+    void everyTaskThatCompilesOrRunsAgainstThePackageWaitsForItsCheck() throws Exception {
+        Path home = tmp.resolve("home");
+        Path app = consumer("app", false);
+        // A project without JavaCompile: a compile task of another language and a JavaExec.
+        write(app, "tool/build.gradle.kts", """
+                plugins {
+                    base
+                }
+
+                val cp = configurations.create("cp") {
+                    attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME)) }
+                }
+                dependencies {
+                    "cp"(ingot("example.com/acme/rates"))
+                }
+
+                abstract class ProbeCompile : AbstractCompile() {
+                    @TaskAction
+                    fun compile() { println("probe compile ran") }
+                }
+
+                // Stands for Kotlin's compile task, matched by its type name; the Kotlin plugin is not
+                // applied here, it would need the plugin portal in every test run.
+                abstract class ProbeKotlinCompile : DefaultTask() {
+                    @TaskAction
+                    fun compile() { println("probe kotlin ran") }
+                }
+
+                tasks.register<ProbeCompile>("probeCompile") {
+                    classpath = cp
+                    source(layout.projectDirectory.file("build.gradle.kts"))
+                    destinationDirectory = layout.buildDirectory.dir("probe")
+                    sourceCompatibility = "25"
+                    targetCompatibility = "25"
+                }
+                tasks.register<ProbeKotlinCompile>("probeKotlin")
+                tasks.register<JavaExec>("probeRun") {
+                    classpath = cp
+                    mainClass = "com.acme.rates.Rate"
+                }
+                """);
+        write(app, "member/build.gradle.kts", """
+                plugins {
+                    `java-library`
+                }
+
+                dependencies {
+                    implementation(ingot("example.com/acme/rates"))
+                }
+                """);
+        Files.writeString(app.resolve("settings.gradle.kts"), Files.readString(app.resolve("settings.gradle.kts"))
+                + "include(\"tool\", \"member\")\n");
+        assertCompiledAgainst(1, app, home);
+
+        consumer("app", true);
+        Files.writeString(app.resolve("settings.gradle.kts"), Files.readString(app.resolve("settings.gradle.kts"))
+                + "include(\"tool\", \"member\")\n");
+        for (String task : List.of(":tool:probeRun", ":tool:probeCompile", ":tool:probeKotlin", ":member:test")) {
+            BuildResult r = gradle(app, home, task).buildAndFail();
+            assertEquals(TaskOutcome.FAILED, r.task(":ingot:rates:ingotCheck").getOutcome(), task + ":\n" + r.getOutput());
+            assertNull(r.task(task), task + " ran before the check:\n" + r.getOutput());
+            assertFalse(r.getOutput().contains("rates compiled against helper 1"), r.getOutput());
+            // The check recorded the new class path: undo it, so the next task sees the stale output again.
+            delete(home.resolve("bindings"));
+            Files.writeString(app.resolve("ingot.lock"), Files.readString(app.resolve("ingot.lock"))
+                    .replaceAll("version = \"2.0.0\"", "version = \"1.0.0\"")
+                    .replaceAll("hash = \"sha256:" + sha256(repository.resolve("com/acme/helper/2.0.0/helper-2.0.0.jar")) + "\"",
+                            "hash = \"sha256:" + sha256(repository.resolve("com/acme/helper/1.0.0/helper-1.0.0.jar")) + "\""));
+        }
+    }
+
+    private static String sha256(Path file) throws Exception {
+        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
     }
 
     /** The planned key of rates for {@code consumer}, computed by the core from its lock, as the plugin does. */

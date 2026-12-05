@@ -142,6 +142,37 @@ class EffectiveClasspathKeyTest {
     }
 
     @Test
+    void whenTwoEntriesProvideTheSameClassTheirOrderEntersTheKey() throws Exception {
+        Output d = plan(workerHome).get(DECIMAL);
+        Path one = jar("one", "com/acme/dup/Dup.class", "first");
+        Path two = jar("two", "com/acme/dup/Dup.class", "second");
+        Path other = jar("other", "com/acme/other/Other.class", "other");
+
+        String oneFirst = OutputCache.effective(d, new CompileClasspath().maven("com.acme:one", "1", one)
+                .maven("com.acme:two", "1", two).lines()).key();
+        String twoFirst = OutputCache.effective(d, new CompileClasspath().maven("com.acme:two", "1", two)
+                .maven("com.acme:one", "1", one).lines()).key();
+        String plain = OutputCache.effective(d, new CompileClasspath().maven("com.acme:one", "1", one)
+                .maven("com.acme:other", "1", other).lines()).key();
+        String plainReversed = OutputCache.effective(d, new CompileClasspath().maven("com.acme:other", "1", other)
+                .maven("com.acme:one", "1", one).lines()).key();
+
+        assertNotEquals(oneFirst, twoFirst, "javac reads the first Dup: the order decides the bytecode");
+        assertEquals(plain, plainReversed, "without a class in two entries, the order plays no part");
+    }
+
+    /** A jar with one entry {@code name} holding {@code content}. */
+    private Path jar(String file, String name, String content) throws IOException {
+        Path jar = tmp.resolve(file + ".jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+            out.putNextEntry(new JarEntry(name));
+            out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        return jar;
+    }
+
+    @Test
     void hostsThatResolveDifferentJarsStoreTwoOutputsAndTheSameJarsShareOne() throws Exception {
         OutputCache cache = new OutputCache(workerHome, w -> {});
         Output d = plan(workerHome).get(DECIMAL);
