@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted (2026-12-06, by the maintainer, after the adversarial review)
 
 ## Date
 
