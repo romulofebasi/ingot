@@ -192,17 +192,17 @@ class OutputCacheTest {
     void theKeyChangesWithTheRelease() throws Exception {
         OutputCache cache = cache(JDK);
         Map<String, Output> before = plan(cache, project("billing", null));
-        decimal.manifest("[package]\nname = \"decimal\"\njava = \"21\"\n");
-        decimal.commit("java 21");
+        decimal.manifest("[package]\nname = \"decimal\"\njava = \"11\"\n");
+        decimal.commit("java 11");
         decimal.tag("v0.9.2");
         Map<String, Output> after = plan(cache, project("ledger", "0.9.2"));
 
-        assertEquals("21", after.get(DECIMAL).release());
+        assertEquals("11", after.get(DECIMAL).release());
         assertNotEquals(before.get(DECIMAL).key(), after.get(DECIMAL).key());
         cache.ensure(after.get(MONEY), after);
         try (JarFile jar = new JarFile(jar(cache, after.get(DECIMAL)).toFile())) {
             byte[] header = jar.getInputStream(jar.getEntry("com/acme/decimal/Decimal.class")).readNBytes(8);
-            assertEquals(65, header[7], "class file major version 65 is Java 21");
+            assertEquals(55, header[7], "class file major version 55 is Java 11");
         }
     }
 

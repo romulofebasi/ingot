@@ -41,6 +41,11 @@ if (project.name in bridgeModules) {
         val launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(testJava) }
         tasks.withType<Test>().configureEach { javaLauncher = launcher }
     }
+    // -Pingot.testJvmArgs="-Dingot.threads=virtual -Djdk.tracePinnedThreads=full ..." runs the
+    // tests under pinning detection (ADR-0031): the core's virtual-thread path on an older JDK.
+    providers.gradleProperty("ingot.testJvmArgs").orNull?.let { args ->
+        tasks.withType<Test>().configureEach { jvmArgs(args.split(" ").filter(String::isNotBlank)) }
+    }
 }
 
 tasks.withType<Javadoc>().configureEach {
