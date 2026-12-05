@@ -390,19 +390,21 @@ Windows cannot create some names, and silently changes others: `CON`, `PRN`, `AU
 `CONIN$`, `CONOUT$`, `COM0` to `COM9` and `LPT0` to `LPT9` (also `COM¹`, `COM²`, `COM³` and
 the same for `LPT`) name devices in every directory, with any extension and in any case
 (`aux.properties`, `Nul.txt`); a trailing dot or space is dropped (`notes.` is `notes`); `:`
-names an alternate data stream; and NTFS refuses `<`, `>`, `"`, `|`, `?`, `*` and the control
-characters. Since ING-65 ([ADR-0028](adr/0028-windows-support.md)) a tree with such a name is
+names an alternate data stream; NTFS refuses `<`, `>`, `"`, `|`, `?`, `*` and the control
+characters; and a name in the form of an 8.3 short name (`GIT~1`, `LONGDI~1.TXT`) may be resolved
+by Windows to another file of the same directory. Since ING-65 ([ADR-0028](adr/0028-windows-support.md)) a tree with such a name is
 refused on every system, before anything is written, with the same message, so a package never
 resolves on Linux or macOS and fails on Windows, and a lock means the same thing everywhere:
 
 ```text
-error: example.com/acme/lib at commit 1a2b3c4d5e6f has the path src/main/resources/aux.properties, whose name aux.properties is the reserved device name aux, which Windows cannot hold; a tree with it is refused on every system (docs/security.md#names-windows-cannot-hold)
+error: example.com/acme/lib at commit 1a2b3c4d5e6f has the path src/main/resources/aux.properties, whose name aux.properties is the reserved device name aux, which Windows cannot hold; a tree with it is refused on every system (ADR-0028, docs/security.md#names-windows-cannot-hold)
 ```
 
-This is a breaking change before 1.0: a package that resolved before and carries such a name now
-fails, also when `ingot.lock` already pins it. There is no override; ask the maintainer to rename
-the file, or pin a commit without it. Names that only resemble a device name (`console`,
-`aux-docs`, `COM10`) are kept.
+This is an intended breaking change before 1.0: a package that resolved before and carries such a
+name (`aux.c`, `con.go`, `:` in a file name) fails after the upgrade, also when `ingot.lock`
+already pins it. There is no override; ask the maintainer to rename the file, or pin a commit
+without it. Names that only resemble a device name (`console`, `aux-docs`, `COM10`) or a short
+name (`backup~`, `a~b`) are kept.
 
 ## Windows
 
@@ -410,14 +412,20 @@ The core runs on Windows inside the Gradle plugin and the Maven extension
 ([ADR-0028](adr/0028-windows-support.md)). Where Windows has no POSIX modes, Ingot uses its ACLs:
 
 - **Private directories.** The directory `git verify-tag` runs in ([trust policy](trust.md)) is
-  created with an ACL that has a single entry, the current user with full control, inherited by
-  what is created inside; the entries Windows would inherit from `%TEMP%` are dropped. The ACL is
-  read back, and the check fails if it holds anything else. On POSIX systems the directory is
-  mode `0700`.
+  created in `INGOT_HOME/tmp` with a random name, never in a shared temporary directory, with an
+  ACL that has a single entry, the current user with full control, inherited by what is created
+  inside; the entries Windows would inherit from the parent are dropped. The ACL is read back, and
+  the check fails if it holds anything else, or if the directory is not empty once it is private.
+  Every file and directory inside is created new, so an entry another process planted there (a
+  keyring, an allowed signers file, a repository configuration) fails the check instead of being
+  used. On POSIX systems the directory is mode `0700`, with the same rules.
 - **Owner checks.** Where POSIX systems check that a file belongs to you and is not writable by
   group or others (`INGOT_GIT`, the [workspace root](#workspace-discovery)), Windows checks that it
   belongs to you, to Administrators or to LocalSystem (or, for `INGOT_GIT`, to TrustedInstaller),
-  and that no entry of its ACL lets anyone else write it, delete it or change its ACL or owner.
+  and that no entry of its ACL lets anyone else write it, delete it or change its ACL or owner;
+  an entry whose rights the JDK cannot name (`GENERIC_ALL`, `GENERIC_WRITE`) counts as a write.
+  Administrators, LocalSystem and TrustedInstaller are found by their SID first, so the language of
+  Windows does not matter, and you as `USERDOMAIN\user`.
   A workspace root in `C:\`, where every authenticated user may create files, is therefore not
   used.
 - **Long paths.** Git runs with `core.longpaths=true`, passed by Ingot on the command line, so
