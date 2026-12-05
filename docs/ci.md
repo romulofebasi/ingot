@@ -10,7 +10,9 @@ reads on every build ([freshness](freshness.md), [ADR-0015](adr/0015-freshness-w
 | [`ingot-drift.yml`](ci/ingot-drift.yml) | daily `schedule`, `workflow_dispatch` | `ingot lock --locked --refresh`; opens or updates one issue when it fails | `contents: read`, `issues: write` |
 | [`ingot-updates.yml`](ci/ingot-updates.yml) | weekly `schedule`, `workflow_dispatch` | `ingot outdated --format json`, then `ingot update` and one pull request per update | `contents: write`, `pull-requests: write` |
 
-Copy the two templates into `.github/workflows/` of your repository. Update hints are always
+Copy the two templates into `.github/workflows/` of your repository. For a library,
+`ingot init --library` writes a locked CI job and a release workflow with the API diff gate
+([publishing a library](release.md#publishing-a-library)). Update hints are always
 off in CI ([the hint](freshness.md#the-hint)); these workflows are their CI counterpart.
 
 ## The gate

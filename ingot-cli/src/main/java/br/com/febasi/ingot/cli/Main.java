@@ -8,6 +8,7 @@ import br.com.febasi.ingot.cli.adopt.BuildMode;
 import br.com.febasi.ingot.cli.adopt.Check;
 import br.com.febasi.ingot.cli.adopt.Doctor;
 import br.com.febasi.ingot.cli.adopt.Init;
+import br.com.febasi.ingot.cli.adopt.Library;
 import br.com.febasi.ingot.cli.adopt.Machine;
 import br.com.febasi.ingot.freshness.Freshness;
 import br.com.febasi.ingot.json.Json;
@@ -68,7 +69,10 @@ public final class Main {
                          set Ingot up: ingot.toml (a workspace for a multi-project build),
                          the Gradle plugin or the Maven extension. Prints the diff; --yes
                          applies it (--mode gradle|maven|standalone, --single, --force,
-                         --no-plugin-repository). Ends with the offline doctor
+                         --no-plugin-repository). Ends with the offline doctor.
+                         --library also proposes a library publishing kit: release and
+                         CI workflows, TRUST.md and the badge (--package <path>,
+                         --release-key <file>.pub); never pushes or tags
               doctor     Check git, the JDK, the build tool, INGOT_HOME, the lock and
                          the trust tools, with a fix for each problem; read-only and
                          offline (--online: one git ls-remote per host, --json)
@@ -706,13 +710,33 @@ public final class Main {
     private int init(Path dir, List<String> args) {
         List<String> rest = new ArrayList<>(args);
         String mode = valueOption(rest, "--mode");
+        String packagePath = valueOption(rest, "--package");
+        String releaseKey = valueOption(rest, "--release-key");
         Set<String> options = new HashSet<>(rest);
-        allow(options, "init", "--yes", "--force", "--no-plugin-repository", "--single");
+        allow(options, "init", "--yes", "--force", "--no-plugin-repository", "--single", "--library");
         BuildMode chosen = mode == null ? null : BuildMode.of(mode)
                 .orElseThrow(() -> new UsageException("--mode must be gradle, maven or standalone, not \"" + mode + "\""));
+        boolean library = options.contains("--library");
+        if (!library && (packagePath != null || releaseKey != null)) {
+            throw new UsageException((packagePath != null ? "--package" : "--release-key") + " belongs to the library kit: ingot init --library");
+        }
+        Library.Request kit = null;
+        if (library) {
+            String userHome = env.getOrDefault("HOME", env.getOrDefault("USERPROFILE", System.getProperty("user.home", "")));
+            try {
+                kit = new Library.Request(packagePath, releaseKey == null ? null : dir.resolve(releaseKey).normalize(),
+                        userHome.isEmpty() ? null : Path.of(userHome));
+            } catch (java.nio.file.InvalidPathException e) {
+                throw new UsageException("--release-key " + releaseKey + " is not a file name");
+            }
+        }
         Init.Options o = new Init.Options(options.contains("--yes"), options.contains("--force"), chosen,
-                Init.PLUGIN_REPOSITORY && !options.contains("--no-plugin-repository"), options.contains("--single"));
-        return new Init(out, git, version(), new Doctor(home(), git, Machine.system(env))).run(dir, o);
+                Init.PLUGIN_REPOSITORY && !options.contains("--no-plugin-repository"), options.contains("--single"), kit);
+        try {
+            return new Init(out, git, version(), new Doctor(home(), git, Machine.system(env))).run(dir, o);
+        } catch (Library.Usage e) {
+            throw new UsageException(e.getMessage());
+        }
     }
 
     /** {@code ingot doctor} (ING-68, docs/install.md#check-the-setup): exit 1 when a check fails. */

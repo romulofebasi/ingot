@@ -216,6 +216,9 @@ $ ingot init --yes
   with the matching `ingot.toml` line, not an edit.
 - **Again.** Run twice, it reports "nothing to change". `--mode gradle|maven|standalone`
   overrides the detection. It ends with the offline `ingot doctor`.
+- **A library.** `ingot init --library` adds what a library needs to ship through git: a
+  release workflow with the API diff gate, a locked CI job, a `TRUST.md` for consumers and the
+  badge ([publishing a library](release.md#publishing-a-library)).
 
 The sections below show what `ingot init` sets up in each lane, to read before applying it or
 to do by hand.
