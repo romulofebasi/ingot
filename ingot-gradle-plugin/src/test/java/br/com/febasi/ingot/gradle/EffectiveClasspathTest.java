@@ -457,6 +457,9 @@ class EffectiveClasspathTest {
     private GradleRunner gradle(Path dir, Path home, String... args) {
         List<String> all = new ArrayList<>(List.of(args));
         all.add("--configuration-cache");
+        // These tests rewrite build scripts between builds within milliseconds; without file system
+        // watching the daemon checks them again instead of trusting events that may not have arrived.
+        all.add("--no-watch-fs");
         all.add("--stacktrace");
         all.add("--warning-mode=fail");
         all.add("-Pingot.home=" + home);
