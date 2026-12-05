@@ -1,0 +1,7 @@
+allprojects {
+  tasks.register("ing76PrintCp") {
+    def cp = project.configurations.findByName("compileClasspath")
+    def out = new File(System.getProperty("ing76.out"), project.name + ".cp")
+    doLast { if (cp != null) out.text = cp.files.join(File.pathSeparator) }
+  }
+}
