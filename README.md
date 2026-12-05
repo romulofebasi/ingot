@@ -42,13 +42,13 @@ The script that creates the library and the app: [try it locally](docs/first-use
 Other ways to install the CLI: [install](docs/install.md).
 </details>
 
-**In your build, with nothing to install.** List git dependencies in `ingot.toml` (the path is a
-placeholder for a repository with an `ingot.toml` and a `v1.0.0` tag), then add the plugin or
-the extension from Maven Central:
+**In your build, with nothing to install.** List git dependencies in `ingot.toml` (here
+[touchstone](https://github.com/romulofebasi/ingot-touchstone), Ingot's public reference
+package, so the lines run as written), then add the plugin or the extension from Maven Central:
 
 ```toml
 [dependencies]
-"github.com/your-org/your-lib" = "1.0.0"
+"github.com/romulofebasi/ingot-touchstone" = "1.0.0"
 ```
 
 ```kotlin
@@ -56,11 +56,11 @@ the extension from Maven Central:
 pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }
 plugins { id("br.com.febasi.ingot") version "0.11.1" }
 // build.gradle.kts
-dependencies { implementation(ingot("github.com/your-org/your-lib")) }
+dependencies { implementation(ingot("github.com/romulofebasi/ingot-touchstone")) }
 ```
 
 ```xml
-<!-- Maven, .mvn/extensions.xml; then a <dependency> on github.com.your-org:your-lib in pom.xml -->
+<!-- Maven, .mvn/extensions.xml; then a <dependency> on github.com.romulofebasi:ingot-touchstone in pom.xml -->
 <extensions><extension>
   <groupId>br.com.febasi.ingot</groupId><artifactId>ingot-maven-extension</artifactId><version>0.11.1</version>
 </extension></extensions>
