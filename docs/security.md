@@ -2,7 +2,8 @@
 
 Ingot downloads source code written by other people and makes it part of your build.
 This page states what Ingot protects, what it does not, and where the trust boundaries
-are.
+are. [Guarantees](guarantees.md) lists every guarantee with its exact condition, in one table
+per property.
 
 ## Trust boundaries
 
@@ -28,13 +29,17 @@ flowchart LR
 
 ## What Ingot guarantees
 
-- **Pinned content.** After `ingot lock`, every build uses exactly the commits and file
-  contents recorded in `ingot.lock`, or fails. The local cache is checked when it is
-  written and on `--verify`; see below for what happens between the two.
+- **Pinned content.** After `ingot lock`, every build with `--locked` (or with the manifest
+  unchanged) uses exactly the commits and file contents recorded in `ingot.lock`, or fails;
+  without `--locked`, a changed manifest updates the lock. The local cache is checked when it
+  is written and on `--verify`; see below for what happens between the two.
 - **Moved tags are loud.** A tag that points at a different commit than the lock says is
-  an error, never an update.
-- **No credential handling.** Ingot runs the system `git` with prompts disabled. It does
-  not read, store, forward or print credentials, and it never puts tokens in URLs.
+  an error, never an update. It is found when Ingot reads the tag's host; the fast path does
+  not, so run `ingot lock --locked --refresh` on a schedule ([fast path](lockfile.md#what-it-checks-and-what-it-does-not)).
+- **No git credential handling.** Ingot runs the system `git` with prompts disabled. It does
+  not read, store, forward or print git credentials, and it never puts tokens in URLs. Maven
+  repositories in standalone mode are the exception: Ingot reads their credentials from the
+  environment or a protected file ([below](#maven-artifacts-in-standalone-mode)).
 - **No build-time code from dependencies without consent.** An Ingot package has no build
   script. A package may declare annotation processors, which run only when the consumer's root
   manifest allows each one for that package, and only with the jars pinned in `ingot.lock`

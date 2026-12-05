@@ -9,7 +9,8 @@ Goals:
 
 - A git repository and a semver tag are enough to publish a JVM library.
 - Private repositories work with the developer's own git credentials.
-- Resolution is deterministic and verifiable: same manifest, same versions, same bytes.
+- Resolution is deterministic and verifiable: same manifest and lock, same versions, same
+  source bytes ([conditions](guarantees.md#4-reproducibility-of-resolution)).
 - Existing Gradle and Maven projects adopt Ingot without changing build tools.
 - Every IDE works, first through the build tools it already understands.
 
@@ -236,9 +237,9 @@ Nothing observable depends on the scheduling:
 
 | Threat | Defense |
 | :-- | :-- |
-| A tag is moved to another commit | The lock stores the commit; verification fails and names both commits |
+| A tag is moved to another commit | The lock stores the commit; verification fails and names both commits when the host is read (the fast path does not read it) |
 | History is rewritten under the same commit id | The lock stores a SHA-256 content hash computed from file contents, not from git object ids |
-| A mirror or cache is tampered with | The hash is recomputed when sources are materialized |
+| A mirror or cache is tampered with | The hash is recomputed when sources are materialized; a tree already verified is trusted from its record until `--verify` ([guarantees](guarantees.md#9-integrity-of-the-local-store-and-cache)) |
 | A Maven repository replaces a released artifact (standalone mode) | The lock stores the SHA-256 of every artifact; a different file fails and is deleted ([maven-artifacts.md](maven-artifacts.md#the-lock)) |
 | A dependency runs code at build time | Ingot packages have no build scripts; annotation processors run only when the root manifest allows each one per package, with jars pinned in the lock ([ADR-0020](adr/0020-annotation-processors.md)) |
 
@@ -471,7 +472,8 @@ baseline are in [benchmarks.md](benchmarks.md).
 Ingot runs the system `git` with `GIT_TERMINAL_PROMPT=0`. Everything a developer has
 configured keeps working: SSH agents, credential helpers (`gh auth setup-git`, the macOS
 keychain, Git Credential Manager), `url.<base>.insteadOf` rewrites and proxies.
-Ingot never reads, stores or logs a credential. When git reports an authentication
+Ingot never reads, stores or logs a git credential (Maven repository credentials of
+standalone mode are the exception, [security.md](security.md#maven-artifacts-in-standalone-mode)). When git reports an authentication
 failure, Ingot explains how to configure one. In CI, vendoring and the trusted export flow
 ([ADR-0008](adr/0008-private-libraries-vendor-and-export.md)) keep credentials out of
 pull-request jobs.

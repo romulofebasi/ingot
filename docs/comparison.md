@@ -20,7 +20,7 @@ Researched in November 2026. Corrections are welcome as issues.
 Ingot takes three ideas and applies them to the JVM without replacing its build tools:
 
 - From **Go modules**: identity is the repository path, versions are tags, and
-  minimal version selection makes builds reproducible without a lockfile.
+  minimal version selection makes the selected versions reproducible without a lockfile.
 - From **SwiftPM**: git is the distribution channel and git credentials are the only
   credentials.
 - From **Cargo**: a small declarative TOML manifest with readable errors.
