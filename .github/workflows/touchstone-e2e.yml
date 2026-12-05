@@ -1,0 +1,56 @@
+name: Touchstone e2e
+
+# The public path, end to end (ING-86, ADR-0030): scripts/touchstone-e2e.sh locks and builds a
+# consumer of the reference package github.com/romulofebasi/ingot-touchstone from an empty
+# INGOT_HOME, anonymously over HTTPS, with the released CLI, the Gradle plugin and the Maven
+# extension from Maven Central, and checks `ingot outdated`, `ingot why` and a trust policy
+# with bind = "message". It tests the outside world (GitHub, Maven Central, published
+# artifacts), so it runs weekly and on demand, and on pull requests only when the script or
+# this workflow changes. Not a required check. Uses no secrets; the script retries network
+# steps for rate limits.
+
+on:
+  pull_request:
+    paths:
+      - "scripts/touchstone-e2e.sh"
+      - ".github/workflows/touchstone-e2e.yml"
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The released Ingot version to use, without the v (default 0.11.1)
+        required: false
+        type: string
+
+concurrency:
+  group: touchstone-e2e
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Touchstone e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Lock and build a consumer of touchstone, anonymously
+        env:
+          VERSION: ${{ inputs.version }}
+        run: sh scripts/touchstone-e2e.sh "${VERSION:-0.11.1}"
