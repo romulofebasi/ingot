@@ -1,0 +1,1439 @@
+{
+  "schema": "ingot.bench/1",
+  "environment": {
+    "timestamp": "2026-12-05T13:19:57.099263919Z",
+    "os": "Linux 7.0.0-1020-azure",
+    "arch": "amd64",
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "cores": 4,
+    "memoryBytes": 16758394880,
+    "jdk": "Eclipse Adoptium 25.0.5.1+2-LTS",
+    "javaHome": "/usr/lib/jvm/temurin-25-jdk-amd64",
+    "git": "git version 2.56.1",
+    "ingotVersion": "ingot 0.11.1",
+    "commit": "0dc99a08132fdab94d9df00e742236e1547812d6",
+    "dirty": false,
+    "peakRss": "/usr/bin/time -v (ru_maxrss of the ingot process tree)"
+  },
+  "config": {
+    "runs": 5,
+    "warmup": 1,
+    "sizes": [10, 50],
+    "latenciesMs": [0, 50],
+    "scenarios": ["cold", "warm", "no-op", "add-one", "update-one", "clean-ci", "shared-3"],
+    "depth": 5,
+    "fanout": 3,
+    "seed": 24,
+    "versionsPerPackage": 3,
+    "sourceFilesPerPackage": 8,
+    "server": "git daemon on 127.0.0.1 (git:// protocol)",
+    "latencyModel": "round trip added by a loopback TCP proxy, half in each direction; bandwidth not limited",
+    "percentile": "nearest rank; with fewer than 20 runs p95 is the slowest run"
+  },
+  "results": [
+    {
+      "scenario": "cold",
+      "description": "ingot lock with an empty cache and no lock file",
+      "command": "ingot lock",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 881.5,
+        "p95": 909.0,
+        "min": 861.7,
+        "max": 909.0,
+        "mean": 882.3,
+        "samples": [909.0, 888.0, 881.5, 871.4, 861.7]
+      },
+      "bytesTransferred": {
+        "median": 49504,
+        "p95": 49504,
+        "min": 49504,
+        "max": 49504,
+        "mean": 49504,
+        "samples": [49504, 49504, 49504, 49504, 49504]
+      },
+      "connections": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "cacheBytes": {
+        "median": 243422,
+        "p95": 243423,
+        "min": 243419,
+        "max": 243423,
+        "mean": 243421,
+        "samples": [243423, 243419, 243422, 243421, 243422]
+      },
+      "peakRssBytes": {
+        "median": 86523904,
+        "p95": 88395776,
+        "min": 86163456,
+        "max": 88395776,
+        "mean": 86852403,
+        "samples": [88395776, 86523904, 86163456, 86331392, 86847488]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "ingot lock with every mirror and source tree cached and no lock file",
+      "command": "ingot lock",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 608.9,
+        "p95": 621.4,
+        "min": 591.3,
+        "max": 621.4,
+        "mean": 607.3,
+        "samples": [591.3, 621.4, 608.9, 599.5, 615.6]
+      },
+      "bytesTransferred": {
+        "median": 5310,
+        "p95": 5310,
+        "min": 5310,
+        "max": 5310,
+        "mean": 5310,
+        "samples": [5310, 5310, 5310, 5310, 5310]
+      },
+      "connections": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "cacheBytes": {
+        "median": 243490,
+        "p95": 243490,
+        "min": 243490,
+        "max": 243490,
+        "mean": 243490,
+        "samples": [243490, 243490, 243490, 243490, 243490]
+      },
+      "peakRssBytes": {
+        "median": 87752704,
+        "p95": 88317952,
+        "min": 85241856,
+        "max": 88317952,
+        "mean": 86872064,
+        "samples": [85258240, 88317952, 87752704, 85241856, 87789568]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "ingot lock --locked with a warm cache and an up-to-date lock file",
+      "command": "ingot lock --locked",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 204.1,
+        "p95": 211.4,
+        "min": 201.0,
+        "max": 211.4,
+        "mean": 204.9,
+        "samples": [204.1, 205.2, 201.0, 211.4, 202.6]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "cacheBytes": {
+        "median": 243565,
+        "p95": 243565,
+        "min": 243565,
+        "max": 243565,
+        "mean": 243565,
+        "samples": [243565, 243565, 243565, 243565, 243565]
+      },
+      "peakRssBytes": {
+        "median": 66904064,
+        "p95": 67813376,
+        "min": 66805760,
+        "max": 67813376,
+        "mean": 67066266,
+        "samples": [66859008, 67813376, 66904064, 66805760, 66949120]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "ingot lock after adding one new dependency, warm cache",
+      "command": "ingot lock",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 414.5,
+        "p95": 450.6,
+        "min": 403.4,
+        "max": 450.6,
+        "mean": 420.2,
+        "samples": [422.2, 403.4, 450.6, 410.3, 414.5]
+      },
+      "bytesTransferred": {
+        "median": 4902,
+        "p95": 4902,
+        "min": 4902,
+        "max": 4902,
+        "mean": 4902,
+        "samples": [4902, 4902, 4902, 4902, 4902]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "cacheBytes": {
+        "median": 267700,
+        "p95": 267700,
+        "min": 267699,
+        "max": 267700,
+        "mean": 267700,
+        "samples": [267700, 267699, 267699, 267700, 267700]
+      },
+      "peakRssBytes": {
+        "median": 79966208,
+        "p95": 82063360,
+        "min": 79839232,
+        "max": 82063360,
+        "mean": 80459366,
+        "samples": [82063360, 79966208, 80506880, 79839232, 79921152]
+      }
+    },
+    {
+      "scenario": "update-one",
+      "description": "ingot lock after raising one direct dependency to a new version, warm cache",
+      "command": "ingot lock",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 363.8,
+        "p95": 382.2,
+        "min": 351.7,
+        "max": 382.2,
+        "mean": 365.8,
+        "samples": [351.7, 363.8, 382.2, 360.9, 370.4]
+      },
+      "bytesTransferred": {
+        "median": 531,
+        "p95": 531,
+        "min": 531,
+        "max": 531,
+        "mean": 531,
+        "samples": [531, 531, 531, 531, 531]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "cacheBytes": {
+        "median": 259180,
+        "p95": 259180,
+        "min": 259180,
+        "max": 259180,
+        "mean": 259180,
+        "samples": [259180, 259180, 259180, 259180, 259180]
+      },
+      "peakRssBytes": {
+        "median": 78606336,
+        "p95": 78950400,
+        "min": 78508032,
+        "max": 78950400,
+        "mean": 78694810,
+        "samples": [78508032, 78950400, 78512128, 78606336, 78897152]
+      }
+    },
+    {
+      "scenario": "clean-ci",
+      "description": "ingot lock --locked in a fresh checkout with an empty cache, as a CI job",
+      "command": "ingot lock --locked",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 882.0,
+        "p95": 889.4,
+        "min": 875.9,
+        "max": 889.4,
+        "mean": 882.3,
+        "samples": [880.7, 883.7, 889.4, 882.0, 875.9]
+      },
+      "bytesTransferred": {
+        "median": 49504,
+        "p95": 49504,
+        "min": 49504,
+        "max": 49504,
+        "mean": 49504,
+        "samples": [49504, 49504, 49504, 49504, 49504]
+      },
+      "connections": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "cacheBytes": {
+        "median": 243426,
+        "p95": 243427,
+        "min": 243425,
+        "max": 243427,
+        "mean": 243426,
+        "samples": [243426, 243425, 243425, 243426, 243427]
+      },
+      "peakRssBytes": {
+        "median": 86159360,
+        "p95": 87064576,
+        "min": 85016576,
+        "max": 87064576,
+        "mean": 85988147,
+        "samples": [86663168, 87064576, 85016576, 86159360, 85037056]
+      }
+    },
+    {
+      "scenario": "shared-3",
+      "description": "ingot lock in three projects sharing one cache, empty at the start; wall clock is the sum",
+      "command": "ingot lock (x3)",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 2095.2,
+        "p95": 2152.3,
+        "min": 2061.2,
+        "max": 2152.3,
+        "mean": 2097.9,
+        "samples": [2061.2, 2065.6, 2152.3, 2095.2, 2115.5]
+      },
+      "bytesTransferred": {
+        "median": 65026,
+        "p95": 65026,
+        "min": 65026,
+        "max": 65026,
+        "mean": 65026,
+        "samples": [65026, 65026, 65026, 65026, 65026]
+      },
+      "connections": {
+        "median": 31,
+        "p95": 31,
+        "min": 31,
+        "max": 31,
+        "mean": 31,
+        "samples": [31, 31, 31, 31, 31]
+      },
+      "cacheBytes": {
+        "median": 282357,
+        "p95": 282360,
+        "min": 282355,
+        "max": 282360,
+        "mean": 282358,
+        "samples": [282360, 282357, 282355, 282359, 282357]
+      },
+      "peakRssBytes": {
+        "median": 87175168,
+        "p95": 88014848,
+        "min": 86913024,
+        "max": 88014848,
+        "mean": 87344742,
+        "samples": [87166976, 88014848, 86913024, 87453696, 87175168]
+      },
+      "diskRatioThreeToOne": {
+        "median": 1.16,
+        "p95": 1.16,
+        "min": 1.16,
+        "max": 1.16,
+        "mean": 1.16,
+        "samples": [1.16, 1.16, 1.16, 1.16, 1.16]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "ingot lock with an empty cache and no lock file",
+      "command": "ingot lock",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1253.2,
+        "p95": 1281.0,
+        "min": 1247.2,
+        "max": 1281.0,
+        "mean": 1261.5,
+        "samples": [1253.2, 1249.1, 1276.8, 1247.2, 1281.0]
+      },
+      "bytesTransferred": {
+        "median": 49504,
+        "p95": 49504,
+        "min": 49504,
+        "max": 49504,
+        "mean": 49504,
+        "samples": [49504, 49504, 49504, 49504, 49504]
+      },
+      "connections": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "cacheBytes": {
+        "median": 243424,
+        "p95": 243424,
+        "min": 243423,
+        "max": 243424,
+        "mean": 243424,
+        "samples": [243424, 243423, 243424, 243424, 243423]
+      },
+      "peakRssBytes": {
+        "median": 86503424,
+        "p95": 88375296,
+        "min": 85721088,
+        "max": 88375296,
+        "mean": 86656614,
+        "samples": [85721088, 86040576, 88375296, 86642688, 86503424]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "ingot lock with every mirror and source tree cached and no lock file",
+      "command": "ingot lock",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 909.1,
+        "p95": 915.8,
+        "min": 887.8,
+        "max": 915.8,
+        "mean": 904.5,
+        "samples": [915.8, 914.1, 887.8, 895.6, 909.1]
+      },
+      "bytesTransferred": {
+        "median": 5310,
+        "p95": 5310,
+        "min": 5310,
+        "max": 5310,
+        "mean": 5310,
+        "samples": [5310, 5310, 5310, 5310, 5310]
+      },
+      "connections": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "cacheBytes": {
+        "median": 245295,
+        "p95": 245295,
+        "min": 245295,
+        "max": 245295,
+        "mean": 245295,
+        "samples": [245295, 245295, 245295, 245295, 245295]
+      },
+      "peakRssBytes": {
+        "median": 85864448,
+        "p95": 86364160,
+        "min": 85204992,
+        "max": 86364160,
+        "mean": 85834957,
+        "samples": [86364160, 85204992, 85864448, 85397504, 86343680]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "ingot lock --locked with a warm cache and an up-to-date lock file",
+      "command": "ingot lock --locked",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 199.9,
+        "p95": 222.6,
+        "min": 194.9,
+        "max": 222.6,
+        "mean": 204.8,
+        "samples": [222.6, 194.9, 207.7, 198.8, 199.9]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "cacheBytes": {
+        "median": 245371,
+        "p95": 245371,
+        "min": 245371,
+        "max": 245371,
+        "mean": 245371,
+        "samples": [245371, 245371, 245371, 245371, 245371]
+      },
+      "peakRssBytes": {
+        "median": 66699264,
+        "p95": 66801664,
+        "min": 66588672,
+        "max": 66801664,
+        "mean": 66710733,
+        "samples": [66699264, 66686976, 66801664, 66777088, 66588672]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "ingot lock after adding one new dependency, warm cache",
+      "command": "ingot lock",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 498.5,
+        "p95": 511.1,
+        "min": 484.7,
+        "max": 511.1,
+        "mean": 496.9,
+        "samples": [511.1, 486.9, 484.7, 498.5, 503.5]
+      },
+      "bytesTransferred": {
+        "median": 4902,
+        "p95": 4902,
+        "min": 4902,
+        "max": 4902,
+        "mean": 4902,
+        "samples": [4902, 4902, 4902, 4902, 4902]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "cacheBytes": {
+        "median": 268786,
+        "p95": 268786,
+        "min": 268786,
+        "max": 268786,
+        "mean": 268786,
+        "samples": [268786, 268786, 268786, 268786, 268786]
+      },
+      "peakRssBytes": {
+        "median": 80388096,
+        "p95": 80707584,
+        "min": 79896576,
+        "max": 80707584,
+        "mean": 80369254,
+        "samples": [80474112, 80707584, 79896576, 80379904, 80388096]
+      }
+    },
+    {
+      "scenario": "update-one",
+      "description": "ingot lock after raising one direct dependency to a new version, warm cache",
+      "command": "ingot lock",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 421.3,
+        "p95": 423.9,
+        "min": 409.0,
+        "max": 423.9,
+        "mean": 419.3,
+        "samples": [421.4, 423.9, 409.0, 421.1, 421.3]
+      },
+      "bytesTransferred": {
+        "median": 531,
+        "p95": 531,
+        "min": 531,
+        "max": 531,
+        "mean": 531,
+        "samples": [531, 531, 531, 531, 531]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "cacheBytes": {
+        "median": 259490,
+        "p95": 259490,
+        "min": 259490,
+        "max": 259490,
+        "mean": 259490,
+        "samples": [259490, 259490, 259490, 259490, 259490]
+      },
+      "peakRssBytes": {
+        "median": 78286848,
+        "p95": 78512128,
+        "min": 78151680,
+        "max": 78512128,
+        "mean": 78302413,
+        "samples": [78512128, 78151680, 78286848, 78303232, 78258176]
+      }
+    },
+    {
+      "scenario": "clean-ci",
+      "description": "ingot lock --locked in a fresh checkout with an empty cache, as a CI job",
+      "command": "ingot lock --locked",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1255.2,
+        "p95": 1272.2,
+        "min": 1247.1,
+        "max": 1272.2,
+        "mean": 1257.5,
+        "samples": [1255.2, 1262.6, 1272.2, 1247.1, 1250.6]
+      },
+      "bytesTransferred": {
+        "median": 49504,
+        "p95": 49504,
+        "min": 49504,
+        "max": 49504,
+        "mean": 49504,
+        "samples": [49504, 49504, 49504, 49504, 49504]
+      },
+      "connections": {
+        "median": 10,
+        "p95": 10,
+        "min": 10,
+        "max": 10,
+        "mean": 10,
+        "samples": [10, 10, 10, 10, 10]
+      },
+      "cacheBytes": {
+        "median": 243428,
+        "p95": 243428,
+        "min": 243424,
+        "max": 243428,
+        "mean": 243427,
+        "samples": [243424, 243428, 243427, 243428, 243428]
+      },
+      "peakRssBytes": {
+        "median": 85942272,
+        "p95": 87523328,
+        "min": 85344256,
+        "max": 87523328,
+        "mean": 86181478,
+        "samples": [86425600, 87523328, 85344256, 85942272, 85671936]
+      }
+    },
+    {
+      "scenario": "shared-3",
+      "description": "ingot lock in three projects sharing one cache, empty at the start; wall clock is the sum",
+      "command": "ingot lock (x3)",
+      "packages": 10,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 3035.1,
+        "p95": 3084.0,
+        "min": 3019.1,
+        "max": 3084.0,
+        "mean": 3046.6,
+        "samples": [3035.1, 3019.1, 3070.5, 3024.4, 3084.0]
+      },
+      "bytesTransferred": {
+        "median": 65026,
+        "p95": 65026,
+        "min": 65026,
+        "max": 65026,
+        "mean": 65026,
+        "samples": [65026, 65026, 65026, 65026, 65026]
+      },
+      "connections": {
+        "median": 31,
+        "p95": 31,
+        "min": 31,
+        "max": 31,
+        "mean": 31,
+        "samples": [31, 31, 31, 31, 31]
+      },
+      "cacheBytes": {
+        "median": 282361,
+        "p95": 282363,
+        "min": 282360,
+        "max": 282363,
+        "mean": 282361,
+        "samples": [282361, 282360, 282360, 282362, 282363]
+      },
+      "peakRssBytes": {
+        "median": 87392256,
+        "p95": 88879104,
+        "min": 86794240,
+        "max": 88879104,
+        "mean": 87707648,
+        "samples": [86978560, 88879104, 86794240, 88494080, 87392256]
+      },
+      "diskRatioThreeToOne": {
+        "median": 1.16,
+        "p95": 1.16,
+        "min": 1.16,
+        "max": 1.16,
+        "mean": 1.16,
+        "samples": [1.16, 1.16, 1.16, 1.16, 1.16]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "ingot lock with an empty cache and no lock file",
+      "command": "ingot lock",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1313.9,
+        "p95": 1347.9,
+        "min": 1273.1,
+        "max": 1347.9,
+        "mean": 1310.7,
+        "samples": [1273.1, 1321.8, 1296.8, 1347.9, 1313.9]
+      },
+      "bytesTransferred": {
+        "median": 248502,
+        "p95": 248502,
+        "min": 248502,
+        "max": 248502,
+        "mean": 248502,
+        "samples": [248502, 248502, 248502, 248502, 248502]
+      },
+      "connections": {
+        "median": 50,
+        "p95": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50,
+        "samples": [50, 50, 50, 50, 50]
+      },
+      "cacheBytes": {
+        "median": 1235209,
+        "p95": 1235216,
+        "min": 1235205,
+        "max": 1235216,
+        "mean": 1235209,
+        "samples": [1235209, 1235216, 1235205, 1235208, 1235209]
+      },
+      "peakRssBytes": {
+        "median": 121503744,
+        "p95": 122236928,
+        "min": 120721408,
+        "max": 122236928,
+        "mean": 121482445,
+        "samples": [121036800, 121503744, 121913344, 120721408, 122236928]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "ingot lock with every mirror and source tree cached and no lock file",
+      "command": "ingot lock",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 877.2,
+        "p95": 902.4,
+        "min": 860.0,
+        "max": 902.4,
+        "mean": 879.1,
+        "samples": [877.2, 902.4, 876.5, 879.6, 860.0]
+      },
+      "bytesTransferred": {
+        "median": 26550,
+        "p95": 26550,
+        "min": 26550,
+        "max": 26550,
+        "mean": 26550,
+        "samples": [26550, 26550, 26550, 26550, 26550]
+      },
+      "connections": {
+        "median": 50,
+        "p95": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50,
+        "samples": [50, 50, 50, 50, 50]
+      },
+      "cacheBytes": {
+        "median": 1235281,
+        "p95": 1235281,
+        "min": 1235281,
+        "max": 1235281,
+        "mean": 1235281,
+        "samples": [1235281, 1235281, 1235281, 1235281, 1235281]
+      },
+      "peakRssBytes": {
+        "median": 117678080,
+        "p95": 118337536,
+        "min": 117334016,
+        "max": 118337536,
+        "mean": 117724774,
+        "samples": [118337536, 117862400, 117678080, 117334016, 117411840]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "ingot lock --locked with a warm cache and an up-to-date lock file",
+      "command": "ingot lock --locked",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 245.5,
+        "p95": 263.7,
+        "min": 236.7,
+        "max": 263.7,
+        "mean": 248.2,
+        "samples": [243.7, 236.7, 251.3, 263.7, 245.5]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "cacheBytes": {
+        "median": 1235356,
+        "p95": 1235356,
+        "min": 1235356,
+        "max": 1235356,
+        "mean": 1235356,
+        "samples": [1235356, 1235356, 1235356, 1235356, 1235356]
+      },
+      "peakRssBytes": {
+        "median": 71335936,
+        "p95": 72310784,
+        "min": 70873088,
+        "max": 72310784,
+        "mean": 71435059,
+        "samples": [72310784, 71335936, 70873088, 71610368, 71045120]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "ingot lock after adding one new dependency, warm cache",
+      "command": "ingot lock",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 610.8,
+        "p95": 618.9,
+        "min": 604.4,
+        "max": 618.9,
+        "mean": 611.3,
+        "samples": [604.4, 609.2, 618.9, 610.8, 613.3]
+      },
+      "bytesTransferred": {
+        "median": 4904,
+        "p95": 4904,
+        "min": 4904,
+        "max": 4904,
+        "mean": 4904,
+        "samples": [4904, 4904, 4904, 4904, 4904]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "cacheBytes": {
+        "median": 1259495,
+        "p95": 1259495,
+        "min": 1259495,
+        "max": 1259495,
+        "mean": 1259495,
+        "samples": [1259495, 1259495, 1259495, 1259495, 1259495]
+      },
+      "peakRssBytes": {
+        "median": 100814848,
+        "p95": 101810176,
+        "min": 99811328,
+        "max": 101810176,
+        "mean": 100952474,
+        "samples": [100761600, 100814848, 101564416, 101810176, 99811328]
+      }
+    },
+    {
+      "scenario": "update-one",
+      "description": "ingot lock after raising one direct dependency to a new version, warm cache",
+      "command": "ingot lock",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 535.8,
+        "p95": 545.6,
+        "min": 524.4,
+        "max": 545.6,
+        "mean": 537.1,
+        "samples": [545.6, 544.2, 535.8, 535.7, 524.4]
+      },
+      "bytesTransferred": {
+        "median": 531,
+        "p95": 531,
+        "min": 531,
+        "max": 531,
+        "mean": 531,
+        "samples": [531, 531, 531, 531, 531]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "cacheBytes": {
+        "median": 1251115,
+        "p95": 1251115,
+        "min": 1251114,
+        "max": 1251115,
+        "mean": 1251115,
+        "samples": [1251115, 1251114, 1251115, 1251115, 1251115]
+      },
+      "peakRssBytes": {
+        "median": 99168256,
+        "p95": 99311616,
+        "min": 98480128,
+        "max": 99311616,
+        "mean": 98947072,
+        "samples": [98586624, 99311616, 99168256, 99188736, 98480128]
+      }
+    },
+    {
+      "scenario": "clean-ci",
+      "description": "ingot lock --locked in a fresh checkout with an empty cache, as a CI job",
+      "command": "ingot lock --locked",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 1663.6,
+        "p95": 1668.7,
+        "min": 1658.4,
+        "max": 1668.7,
+        "mean": 1663.3,
+        "samples": [1661.7, 1668.7, 1664.2, 1663.6, 1658.4]
+      },
+      "bytesTransferred": {
+        "median": 248502,
+        "p95": 248502,
+        "min": 248502,
+        "max": 248502,
+        "mean": 248502,
+        "samples": [248502, 248502, 248502, 248502, 248502]
+      },
+      "connections": {
+        "median": 50,
+        "p95": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50,
+        "samples": [50, 50, 50, 50, 50]
+      },
+      "cacheBytes": {
+        "median": 1235217,
+        "p95": 1235218,
+        "min": 1235215,
+        "max": 1235218,
+        "mean": 1235217,
+        "samples": [1235217, 1235215, 1235217, 1235218, 1235217]
+      },
+      "peakRssBytes": {
+        "median": 118206464,
+        "p95": 118743040,
+        "min": 116289536,
+        "max": 118743040,
+        "mean": 117909914,
+        "samples": [116289536, 118743040, 118325248, 117985280, 118206464]
+      }
+    },
+    {
+      "scenario": "shared-3",
+      "description": "ingot lock in three projects sharing one cache, empty at the start; wall clock is the sum",
+      "command": "ingot lock (x3)",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 0,
+      "runs": 5,
+      "wallMs": {
+        "median": 3109.0,
+        "p95": 3232.7,
+        "min": 3039.3,
+        "max": 3232.7,
+        "mean": 3115.5,
+        "samples": [3109.0, 3232.7, 3039.3, 3084.1, 3112.1]
+      },
+      "bytesTransferred": {
+        "median": 306506,
+        "p95": 306506,
+        "min": 306506,
+        "max": 306506,
+        "mean": 306506,
+        "samples": [306506, 306506, 306506, 306506, 306506]
+      },
+      "connections": {
+        "median": 151,
+        "p95": 151,
+        "min": 151,
+        "max": 151,
+        "mean": 151,
+        "samples": [151, 151, 151, 151, 151]
+      },
+      "cacheBytes": {
+        "median": 1274295,
+        "p95": 1274300,
+        "min": 1274293,
+        "max": 1274300,
+        "mean": 1274296,
+        "samples": [1274299, 1274293, 1274295, 1274294, 1274300]
+      },
+      "peakRssBytes": {
+        "median": 121413632,
+        "p95": 122224640,
+        "min": 120639488,
+        "max": 122224640,
+        "mean": 121422643,
+        "samples": [121556992, 121278464, 122224640, 121413632, 120639488]
+      },
+      "diskRatioThreeToOne": {
+        "median": 1.032,
+        "p95": 1.032,
+        "min": 1.032,
+        "max": 1.032,
+        "mean": 1.032,
+        "samples": [1.032, 1.032, 1.032, 1.032, 1.032]
+      }
+    },
+    {
+      "scenario": "cold",
+      "description": "ingot lock with an empty cache and no lock file",
+      "command": "ingot lock",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1794.6,
+        "p95": 1840.7,
+        "min": 1754.5,
+        "max": 1840.7,
+        "mean": 1793.5,
+        "samples": [1754.5, 1782.6, 1794.6, 1795.2, 1840.7]
+      },
+      "bytesTransferred": {
+        "median": 248502,
+        "p95": 248502,
+        "min": 248502,
+        "max": 248502,
+        "mean": 248502,
+        "samples": [248502, 248502, 248502, 248502, 248502]
+      },
+      "connections": {
+        "median": 50,
+        "p95": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50,
+        "samples": [50, 50, 50, 50, 50]
+      },
+      "cacheBytes": {
+        "median": 1235212,
+        "p95": 1235216,
+        "min": 1235208,
+        "max": 1235216,
+        "mean": 1235212,
+        "samples": [1235208, 1235216, 1235212, 1235211, 1235214]
+      },
+      "peakRssBytes": {
+        "median": 121450496,
+        "p95": 122138624,
+        "min": 120381440,
+        "max": 122138624,
+        "mean": 121375130,
+        "samples": [120868864, 122036224, 122138624, 121450496, 120381440]
+      }
+    },
+    {
+      "scenario": "warm",
+      "description": "ingot lock with every mirror and source tree cached and no lock file",
+      "command": "ingot lock",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 1238.2,
+        "p95": 1297.7,
+        "min": 1185.4,
+        "max": 1297.7,
+        "mean": 1238.1,
+        "samples": [1297.7, 1240.1, 1229.3, 1185.4, 1238.2]
+      },
+      "bytesTransferred": {
+        "median": 26550,
+        "p95": 26550,
+        "min": 26550,
+        "max": 26550,
+        "mean": 26550,
+        "samples": [26550, 26550, 26550, 26550, 26550]
+      },
+      "connections": {
+        "median": 50,
+        "p95": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50,
+        "samples": [50, 50, 50, 50, 50]
+      },
+      "cacheBytes": {
+        "median": 1237230,
+        "p95": 1237230,
+        "min": 1237230,
+        "max": 1237230,
+        "mean": 1237230,
+        "samples": [1237230, 1237230, 1237230, 1237230, 1237230]
+      },
+      "peakRssBytes": {
+        "median": 118235136,
+        "p95": 119508992,
+        "min": 117301248,
+        "max": 119508992,
+        "mean": 118268723,
+        "samples": [117551104, 118235136, 118747136, 117301248, 119508992]
+      }
+    },
+    {
+      "scenario": "no-op",
+      "description": "ingot lock --locked with a warm cache and an up-to-date lock file",
+      "command": "ingot lock --locked",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 252.5,
+        "p95": 259.0,
+        "min": 241.2,
+        "max": 259.0,
+        "mean": 251.4,
+        "samples": [252.5, 259.0, 246.0, 258.0, 241.2]
+      },
+      "bytesTransferred": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "connections": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0,
+        "samples": [0, 0, 0, 0, 0]
+      },
+      "cacheBytes": {
+        "median": 1237306,
+        "p95": 1237306,
+        "min": 1237306,
+        "max": 1237306,
+        "mean": 1237306,
+        "samples": [1237306, 1237306, 1237306, 1237306, 1237306]
+      },
+      "peakRssBytes": {
+        "median": 71213056,
+        "p95": 71639040,
+        "min": 70938624,
+        "max": 71639040,
+        "mean": 71253197,
+        "samples": [71041024, 71639040, 71434240, 70938624, 71213056]
+      }
+    },
+    {
+      "scenario": "add-one",
+      "description": "ingot lock after adding one new dependency, warm cache",
+      "command": "ingot lock",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 688.2,
+        "p95": 694.2,
+        "min": 682.3,
+        "max": 694.2,
+        "mean": 688.0,
+        "samples": [688.2, 682.3, 684.7, 694.2, 690.7]
+      },
+      "bytesTransferred": {
+        "median": 4904,
+        "p95": 4904,
+        "min": 4904,
+        "max": 4904,
+        "mean": 4904,
+        "samples": [4904, 4904, 4904, 4904, 4904]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "cacheBytes": {
+        "median": 1260725,
+        "p95": 1260725,
+        "min": 1260724,
+        "max": 1260725,
+        "mean": 1260725,
+        "samples": [1260724, 1260725, 1260724, 1260725, 1260725]
+      },
+      "peakRssBytes": {
+        "median": 100945920,
+        "p95": 101158912,
+        "min": 100577280,
+        "max": 101158912,
+        "mean": 100943462,
+        "samples": [100900864, 100945920, 100577280, 101158912, 101134336]
+      }
+    },
+    {
+      "scenario": "update-one",
+      "description": "ingot lock after raising one direct dependency to a new version, warm cache",
+      "command": "ingot lock",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 590.9,
+        "p95": 606.0,
+        "min": 576.5,
+        "max": 606.0,
+        "mean": 591.6,
+        "samples": [576.5, 606.0, 590.9, 590.4, 594.4]
+      },
+      "bytesTransferred": {
+        "median": 531,
+        "p95": 531,
+        "min": 531,
+        "max": 531,
+        "mean": 531,
+        "samples": [531, 531, 531, 531, 531]
+      },
+      "connections": {
+        "median": 1,
+        "p95": 1,
+        "min": 1,
+        "max": 1,
+        "mean": 1,
+        "samples": [1, 1, 1, 1, 1]
+      },
+      "cacheBytes": {
+        "median": 1251425,
+        "p95": 1251425,
+        "min": 1251424,
+        "max": 1251425,
+        "mean": 1251425,
+        "samples": [1251425, 1251424, 1251425, 1251424, 1251425]
+      },
+      "peakRssBytes": {
+        "median": 98820096,
+        "p95": 99827712,
+        "min": 98152448,
+        "max": 99827712,
+        "mean": 98950349,
+        "samples": [98820096, 98353152, 99598336, 98152448, 99827712]
+      }
+    },
+    {
+      "scenario": "clean-ci",
+      "description": "ingot lock --locked in a fresh checkout with an empty cache, as a CI job",
+      "command": "ingot lock --locked",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 2418.2,
+        "p95": 2627.3,
+        "min": 2393.6,
+        "max": 2627.3,
+        "mean": 2458.0,
+        "samples": [2393.6, 2414.2, 2418.2, 2436.6, 2627.3]
+      },
+      "bytesTransferred": {
+        "median": 248502,
+        "p95": 248502,
+        "min": 248502,
+        "max": 248502,
+        "mean": 248502,
+        "samples": [248502, 248502, 248502, 248502, 248502]
+      },
+      "connections": {
+        "median": 50,
+        "p95": 50,
+        "min": 50,
+        "max": 50,
+        "mean": 50,
+        "samples": [50, 50, 50, 50, 50]
+      },
+      "cacheBytes": {
+        "median": 1235218,
+        "p95": 1235220,
+        "min": 1235217,
+        "max": 1235220,
+        "mean": 1235218,
+        "samples": [1235217, 1235217, 1235218, 1235220, 1235218]
+      },
+      "peakRssBytes": {
+        "median": 117596160,
+        "p95": 117919744,
+        "min": 116899840,
+        "max": 117919744,
+        "mean": 117551104,
+        "samples": [117444608, 117596160, 117919744, 117895168, 116899840]
+      }
+    },
+    {
+      "scenario": "shared-3",
+      "description": "ingot lock in three projects sharing one cache, empty at the start; wall clock is the sum",
+      "command": "ingot lock (x3)",
+      "packages": 50,
+      "depth": 5,
+      "latencyMs": 50,
+      "runs": 5,
+      "wallMs": {
+        "median": 4289.9,
+        "p95": 4333.6,
+        "min": 4164.4,
+        "max": 4333.6,
+        "mean": 4269.6,
+        "samples": [4289.9, 4247.7, 4312.4, 4164.4, 4333.6]
+      },
+      "bytesTransferred": {
+        "median": 306506,
+        "p95": 306506,
+        "min": 306506,
+        "max": 306506,
+        "mean": 306506,
+        "samples": [306506, 306506, 306506, 306506, 306506]
+      },
+      "connections": {
+        "median": 151,
+        "p95": 151,
+        "min": 151,
+        "max": 151,
+        "mean": 151,
+        "samples": [151, 151, 151, 151, 151]
+      },
+      "cacheBytes": {
+        "median": 1274301,
+        "p95": 1274303,
+        "min": 1274300,
+        "max": 1274303,
+        "mean": 1274301,
+        "samples": [1274303, 1274301, 1274300, 1274301, 1274302]
+      },
+      "peakRssBytes": {
+        "median": 121315328,
+        "p95": 122421248,
+        "min": 120799232,
+        "max": 122421248,
+        "mean": 121542246,
+        "samples": [122421248, 121315328, 120799232, 121110528, 122064896]
+      },
+      "diskRatioThreeToOne": {
+        "median": 1.032,
+        "p95": 1.032,
+        "min": 1.032,
+        "max": 1.032,
+        "mean": 1.032,
+        "samples": [1.032, 1.032, 1.032, 1.032, 1.032]
+      }
+    }
+  ]
+}
