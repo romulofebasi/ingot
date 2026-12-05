@@ -23,7 +23,7 @@ on, and lock during the build. Install the CLI for:
   `licenses`, `release` and `api-diff`, `vendor`, `store`, `lsp` and `ide sync`
   ([commands](commands.md)).
 
-It is a native binary for macOS and Linux, and for Windows x64 from v1.0.0
+It is a native binary for macOS and Linux, and for Windows x64 from v0.11.1
 ([the native binary](#the-native-binary)).
 
 Every mode needs `git` 2.30 or newer on `PATH`, with the credentials you already use for
@@ -33,7 +33,7 @@ git (SSH agent, `gh auth`, a credential helper). Ingot never asks for a token of
 
 Every release from v0.7.0 on attaches a native `ingot` binary (GraalVM native image, no JVM
 needed to start it) as `ingot-<version>-<os>-<arch>.tar.gz`, with a `SHA256SUMS` file. From
-v1.0.0 a Windows x64 build is attached as a `.zip` ([ADR-0028](adr/0028-windows-support.md)):
+v0.11.1 a Windows x64 build is attached as a `.zip` ([ADR-0028](adr/0028-windows-support.md)):
 
 | System | Archive |
 | :-- | :-- |
@@ -41,7 +41,7 @@ v1.0.0 a Windows x64 build is attached as a `.zip` ([ADR-0028](adr/0028-windows-
 | macOS, Intel | `ingot-<version>-macos-x64.tar.gz` |
 | Linux x64 | `ingot-<version>-linux-x64.tar.gz` |
 | Linux arm64 | `ingot-<version>-linux-arm64.tar.gz` |
-| Windows x64 (from v1.0.0) | `ingot-<version>-windows-x64.zip` |
+| Windows x64 (from v0.11.1) | `ingot-<version>-windows-x64.zip` |
 
 Each archive holds one directory, `ingot-<version>-<os>-<arch>/`, with the binary (`ingot.exe`
 on Windows) and a `lib/` directory of JVM jars that the compiling commands use. Windows on Arm64
@@ -59,7 +59,7 @@ Two scripts do the same job: they pick the archive for the machine, verify it ag
 `INGOT_VERSION` (default: the latest release) and the target directory from
 `INGOT_INSTALL_DIR`, so they also run as one-liners.
 
-| | macOS and Linux | Windows (from v1.0.0) |
+| | macOS and Linux | Windows (from v0.11.1) |
 | :-- | :-- | :-- |
 | Script | `scripts/install.sh` (POSIX `sh`) | `scripts/install.ps1` (Windows PowerShell 5.1 or PowerShell 7) |
 | Installs to | `~/.local/bin/ingot`, jars in `~/.local/lib/ingot` | `%LOCALAPPDATA%\Programs\ingot\ingot.exe`, jars in its `lib\` |
@@ -76,13 +76,13 @@ $ curl -fsSL https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/i
 PS> irm https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/install.ps1 | iex
 ```
 
-A specific version: `curl -fsSL .../install.sh | INGOT_VERSION=0.10.0 sh` on macOS and Linux,
-`$env:INGOT_VERSION = '1.0.0'` before the one-liner on Windows. The script looks the latest
+A specific version: `curl -fsSL .../install.sh | INGOT_VERSION=0.11.1 sh` on macOS and Linux,
+`$env:INGOT_VERSION = '0.11.1'` before the one-liner on Windows. The script looks the latest
 release up through the GitHub API, which limits anonymous requests per address; if that lookup
 fails, set `INGOT_VERSION`, or authenticate the [GitHub CLI](https://cli.github.com) and the
 script downloads with `gh`.
 
-From a checkout: `sh scripts/install.sh 0.10.0`, or
+From a checkout: `sh scripts/install.sh 0.11.1`, or
 `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` on Windows.
 
 `install.ps1` marks its directory with a `.ingot-install` file and refuses a directory that
@@ -97,7 +97,7 @@ Download the archive and `SHA256SUMS` from the
 `gh release download`) and check the archive before installing it:
 
 ```console
-$ v=0.10.0; a=ingot-$v-macos-arm64.tar.gz; u=https://github.com/romulofebasi/ingot/releases/download/v$v
+$ v=0.11.1; a=ingot-$v-macos-arm64.tar.gz; u=https://github.com/romulofebasi/ingot/releases/download/v$v
 $ curl -fsSLO "$u/$a" -O "$u/SHA256SUMS"
 $ grep " $a\$" SHA256SUMS | shasum -a 256 -c -
 $ tar -xzf "$a" && install -m 0755 "ingot-$v-macos-arm64/ingot" ~/.local/bin/ingot
@@ -124,7 +124,7 @@ or install by hand. How the tap is fed: [RELEASING.md](../RELEASING.md#homebrew-
 
 ### Scoop
 
-From v1.0.0 a [Scoop](https://scoop.sh) manifest is rendered for every release (`ingot.json`
+From v0.11.1 a [Scoop](https://scoop.sh) manifest is rendered for every release (`ingot.json`
 among the assets), with the Windows archive, its SHA-256, and `checkver` and `autoupdate`
 entries that follow GitHub releases. Like the Homebrew tap, the bucket is set up with the
 move to the public organization (ING-18); this guide will then give its `scoop bucket add` line. How the bucket is fed: [RELEASING.md](../RELEASING.md#scoop-bucket).
@@ -135,7 +135,7 @@ A settings plugin, `br.com.febasi.ingot`, next to `ingot.toml`:
 
 ```kotlin
 // settings.gradle.kts
-plugins { id("br.com.febasi.ingot") version "0.9.1" }
+plugins { id("br.com.febasi.ingot") version "0.11.1" }
 ```
 
 The plugin and its marker are on Maven Central from v0.9.0. The Gradle Plugin Portal lists it
@@ -165,7 +165,7 @@ A core extension for Maven 3.9 or newer, next to `ingot.toml`:
   <extension>
     <groupId>br.com.febasi.ingot</groupId>
     <artifactId>ingot-maven-extension</artifactId>
-    <version>0.9.1</version>
+    <version>0.11.1</version>
   </extension>
 </extensions>
 ```
