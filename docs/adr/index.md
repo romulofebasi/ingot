@@ -43,6 +43,7 @@
 | [ADR-0028](./0028-windows-support.md) | Windows support: tested bridges first, then a native CLI | Proposed | 2026-12-04 |
 | [ADR-0029](./0029-guided-adoption.md) | Guided adoption with `ingot init` and `ingot doctor` | Proposed | 2026-12-04 |
 | [ADR-0030](./0030-public-reference-package.md) | A public reference package proves the public path | Proposed | 2026-12-05 |
+| [ADR-0031](./0031-bridge-runtime-baseline.md) | The bridges run on Java 21; the CLI and the toolchain stay on 25 | Proposed | 2026-12-05 |
 
 
 ## Conventions
