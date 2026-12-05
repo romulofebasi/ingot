@@ -48,6 +48,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -1432,13 +1433,22 @@ public final class GitSource implements PackageSource {
      * not kept, so the next caller tries again, as a single-threaded cache would.
      */
     private static final class Once<T> {
+        // ING-76 spike: a ReentrantLock, not a monitor. On Java 21 a virtual thread that blocks
+        // while holding a monitor pins its carrier (JEP 491 removed that in Java 24), and the
+        // computation runs git.
+        private final ReentrantLock lock = new ReentrantLock();
         private T value;
 
-        synchronized T get(Supplier<T> compute) {
-            if (value == null) {
-                value = compute.get();
+        T get(Supplier<T> compute) {
+            lock.lock();
+            try {
+                if (value == null) {
+                    value = compute.get();
+                }
+                return value;
+            } finally {
+                lock.unlock();
             }
-            return value;
         }
     }
 

@@ -163,6 +163,7 @@ class CatFileTest {
     }
 
     @Test
+    @SuppressWarnings("try") // ING-76 spike: no unnamed variables before Java 22
     void aSessionKeepsOneReaderPerMirrorAndCloseEndsIt() {
         GitFixture repo = repo();
         String commit = repo.git("rev-parse", "HEAD").strip();
@@ -171,8 +172,8 @@ class CatFileTest {
         GitSource source = new GitSource(tmp.resolve("home"), git.runner(), m -> {});
         source.versions(ref);
         git.reset();
-        try (PackageSource.Session _ = source.session()) {
-            try (PackageSource.Session _ = source.offline().orElseThrow().session()) {
+        try (PackageSource.Session outer = source.session()) {
+            try (PackageSource.Session inner = source.offline().orElseThrow().session()) {
                 source.manifest(ref, commit);
                 source.offline().orElseThrow().manifest(ref, commit);
             }

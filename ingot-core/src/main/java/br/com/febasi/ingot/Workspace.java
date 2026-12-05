@@ -468,6 +468,7 @@ public final class Workspace {
      * {@code refresh} it is {@code ingot lock --locked --refresh}, which reads the hosts and
      * writes nothing.
      */
+    @SuppressWarnings("try") // ING-76 spike: no unnamed variables before Java 22
     public Resolution lockedResolution(boolean refresh) {
         Optional<Lockfile> lock = lockfile();
         if (lock.isEmpty()) {
@@ -480,7 +481,7 @@ public final class Workspace {
             throw new IngotException(Lockfile.FILE_NAME + " is out of date with " + ManifestParser.FILE_NAME
                     + "; run `ingot lock` and commit the result");
         }
-        try (PackageSource.Session _ = this.source.session()) {
+        try (PackageSource.Session session = this.source.session()) {
             Optional<PackageSource> cache = answeredByCache(lock.get(), sourceFor(lock, false));
             if (cache.isEmpty()) {
                 throw new IngotException("the cache does not hold every commit of " + Lockfile.FILE_NAME
@@ -524,9 +525,10 @@ public final class Workspace {
      * chain host, lock, bundle is verified end to end, and a lock hash forged together with a
      * matching bundle fails (docs/bundle.md, threat model).
      */
+    @SuppressWarnings("try") // ING-76 spike: no unnamed variables before Java 22
     private LockResult lock(boolean locked, boolean write, boolean refresh, boolean bundles) {
         // One session for resolution and materialization: each mirror is read by one process (ING-56).
-        try (PackageSource.Session _ = this.source.session()) {
+        try (PackageSource.Session session = this.source.session()) {
             return lockInSession(locked, write, refresh, bundles);
         }
     }
@@ -644,8 +646,9 @@ public final class Workspace {
     }
 
     /** {@link #fetch(boolean)}; without {@code bundles} no vendored or imported tree is read, as export needs. */
+    @SuppressWarnings("try") // ING-76 spike: no unnamed variables before Java 22
     private List<Materialized> fetch(boolean refresh, boolean bundles) {
-        try (PackageSource.Session _ = this.source.session()) {
+        try (PackageSource.Session session = this.source.session()) {
             return fetchInSession(refresh, bundles);
         }
     }
@@ -688,8 +691,9 @@ public final class Workspace {
      * come from matching lock entries. Either way the fast path of {@link #lock} applies
      * unless {@code refresh} is set.
      */
+    @SuppressWarnings("try") // ING-76 spike: no unnamed variables before Java 22
     public Map<String, Object> model(boolean fetch, boolean refresh) {
-        try (PackageSource.Session _ = this.source.session()) {
+        try (PackageSource.Session session = this.source.session()) {
             return modelInSession(fetch, refresh);
         }
     }

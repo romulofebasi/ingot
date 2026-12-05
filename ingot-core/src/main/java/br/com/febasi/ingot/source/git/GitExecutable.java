@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -89,7 +90,8 @@ final class GitExecutable {
     static final class Cache {
         private final Supplier<Host> host;
         private final Supplier<List<String>> key;
-        private final Object lock = new Object();
+        // ING-76 spike: not a monitor, so a virtual thread running xcrun under it does not pin its carrier on Java 21.
+        private final ReentrantLock lock = new ReentrantLock();
         private volatile Cached cached;
 
         Cache(Supplier<Host> host, Supplier<List<String>> key) {
@@ -115,12 +117,15 @@ final class GitExecutable {
             List<String> k = key.get();
             Cached c = cached;
             if (c == null || !c.key().equals(k)) {
-                synchronized (lock) {
+                lock.lock();
+                try {
                     c = cached;
                     if (c == null || !c.key().equals(k)) {
                         c = compute(k);
                         cached = c;
                     }
+                } finally {
+                    lock.unlock();
                 }
             }
             if (c.error() != null) {
@@ -138,7 +143,8 @@ final class GitExecutable {
             if (executable.equals(ON_PATH)) {
                 return null;
             }
-            synchronized (lock) {
+            lock.lock();
+            try {
                 Cached c = cached;
                 if (c == null || c.choice() == null) {
                     return null;
@@ -154,6 +160,8 @@ final class GitExecutable {
                 cached = again;
                 LOG.log(System.Logger.Level.DEBUG, () -> "ingot: " + executable + " could not be started; chose again");
                 return again.choice() == null ? null : again.choice().executable();
+            } finally {
+                lock.unlock();
             }
         }
 

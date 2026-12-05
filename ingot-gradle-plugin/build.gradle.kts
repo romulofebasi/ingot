@@ -39,4 +39,6 @@ tasks.pluginUnderTestMetadata {
 tasks.test {
     // TestKit builds share one Gradle user home so their daemons and caches are reused.
     systemProperty("ingot.testKitDir", layout.buildDirectory.dir("test-kit").get().asFile.absolutePath)
+    // ING-76 spike: -Pingot.gradleVersion=8.14.3 runs the TestKit builds on that Gradle.
+    systemProperty("ingot.gradleVersion", providers.gradleProperty("ingot.gradleVersion").getOrElse(""))
 }

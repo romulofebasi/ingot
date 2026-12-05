@@ -207,8 +207,9 @@ public final class Resolver {
      * One session of the source spans the resolution, so the reads of each repository share
      * what the source keeps open (ING-56).
      */
+    @SuppressWarnings("try") // ING-76 spike: no unnamed variables before Java 22
     private Outcome resolve(Manifest root, Set<String> local, List<Edge> edges) {
-        try (PackageSource.Session _ = source.session(); Ahead ahead = ahead(root, local)) {
+        try (PackageSource.Session session = source.session(); Ahead ahead = ahead(root, local)) {
             return traverse(root, local, edges, ahead);
         }
     }

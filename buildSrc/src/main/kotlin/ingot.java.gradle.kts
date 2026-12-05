@@ -23,6 +23,26 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
 }
 
+// ING-76 spike (not for main): the code the bridges load, and the modules their tests load,
+// compile with the JDK 25 toolchain for --release 21. -Pingot.bridgeTestJava=21 runs their
+// tests on a JDK 21 launcher, so the Maven and Gradle builds those tests start run on 21 too.
+val bridgeModules = setOf("ingot-core", "ingot-gradle-plugin", "ingot-maven-extension", "ingot-maven-resolver")
+if (project.name in bridgeModules) {
+    val bridgeRelease = providers.gradleProperty("ingot.bridgeRelease").map(String::toInt).get()
+    tasks.withType<JavaCompile>().configureEach {
+        options.release = bridgeRelease
+    }
+    // With --release, javac reads the API from ct.sym and warns, without a lint key to silence it,
+    // that HomeFilesTest uses com.sun.nio.file.ExtendedOpenOption (jdk.unsupported). Test code only.
+    tasks.named<JavaCompile>("compileTestJava") {
+        options.compilerArgs.remove("-Werror")
+    }
+    providers.gradleProperty("ingot.bridgeTestJava").map(String::toInt).orNull?.let { testJava ->
+        val launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(testJava) }
+        tasks.withType<Test>().configureEach { javaLauncher = launcher }
+    }
+}
+
 tasks.withType<Javadoc>().configureEach {
     (options as StandardJavadocDocletOptions).addBooleanOption("Xdoclint:all,-missing", true)
 }

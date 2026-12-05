@@ -199,7 +199,7 @@ class ConsumerCustomizationTest {
         all.add("--stacktrace");
         all.add("--warning-mode=fail");
         all.add("-Pingot.home=" + home);
-        return GradleRunner.create()
+        return Runners.create()
                 .withProjectDir(app.toFile())
                 .withPluginClasspath()
                 .withTestKitDir(Path.of(System.getProperty("ingot.testKitDir")).toFile())

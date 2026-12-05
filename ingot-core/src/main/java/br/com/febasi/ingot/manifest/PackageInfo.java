@@ -15,7 +15,8 @@ import java.util.List;
  */
 public record PackageInfo(String name, String module, String java, String description, String license, List<String> provides,
         String transport, String main) {
-    public static final String DEFAULT_JAVA = "25";
+    // ING-76 spike: a package without `java` compiles for the bridge baseline, so a Java 21 build can compile and consume it.
+    public static final String DEFAULT_JAVA = "21";
     public static final String GIT = "git";
     public static final String VENDOR = "vendor";
     public static final String IMPORT = "import";

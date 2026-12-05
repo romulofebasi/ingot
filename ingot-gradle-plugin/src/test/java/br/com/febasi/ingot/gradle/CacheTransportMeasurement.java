@@ -141,7 +141,7 @@ class CacheTransportMeasurement {
     private static void gradle(Path dir, Path home, boolean locked, String... tasks) {
         List<String> args = new ArrayList<>(List.of(tasks));
         args.addAll(List.of("--configuration-cache", "--no-build-cache", "-Pingot.home=" + home, "-Pingot.locked=" + locked));
-        GradleRunner.create()
+        Runners.create()
                 .withProjectDir(dir.toFile())
                 .withPluginClasspath()
                 .withTestKitDir(Path.of(System.getProperty("ingot.testKitDir")).toFile())

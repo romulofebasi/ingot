@@ -95,7 +95,7 @@ public final class Batch<R> implements AutoCloseable {
         List<Runnable> notices = new ArrayList<>();
         try {
             Object[] result = new Object[1];
-            ScopedValue.where(Parallel.NOTICES, notices).run(() -> result[0] = work.apply(item));
+            Parallel.withNotices(notices, () -> result[0] = work.apply(item));
             @SuppressWarnings("unchecked")
             R value = (R) result[0];
             slots.get(i).complete(new Done<>(value, notices));

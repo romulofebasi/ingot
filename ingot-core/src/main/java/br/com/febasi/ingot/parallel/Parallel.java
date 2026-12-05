@@ -38,7 +38,22 @@ public final class Parallel {
     public static final int DEFAULT_JOBS = 8;
 
     /** Warnings of the item running on this thread, replayed by {@link Batch#report}. */
-    static final ScopedValue<List<Runnable>> NOTICES = ScopedValue.newInstance();
+    static final ThreadLocal<List<Runnable>> NOTICES = new ThreadLocal<>();
+
+    // ING-76 spike: a ThreadLocal set around the work instead of ScopedValue (final in Java 25 only).
+    static void withNotices(List<Runnable> notices, Runnable work) {
+        List<Runnable> previous = NOTICES.get();
+        NOTICES.set(notices);
+        try {
+            work.run();
+        } finally {
+            if (previous == null) {
+                NOTICES.remove();
+            } else {
+                NOTICES.set(previous);
+            }
+        }
+    }
 
     private final int jobs;
     private final Map<String, Semaphore> hosts = new ConcurrentHashMap<>();
@@ -100,7 +115,7 @@ public final class Parallel {
      * reads that item, so warnings appear in item order; elsewhere it goes to {@code sink} at once.
      */
     public static void warn(Consumer<String> sink, String message) {
-        if (NOTICES.isBound()) {
+        if (NOTICES.get() != null) {
             NOTICES.get().add(() -> sink.accept(message));
         } else {
             sink.accept(message);

@@ -133,7 +133,7 @@ public final class Prefetch implements AutoCloseable {
         for (Entry d : due) {
             if (d.replayed.compareAndSet(false, true)) {
                 for (Runnable n : d.done.join().notices()) {
-                    if (Parallel.NOTICES.isBound()) {
+                    if (Parallel.NOTICES.get() != null) {
                         Parallel.NOTICES.get().add(n);
                     } else {
                         n.run();
@@ -172,7 +172,7 @@ public final class Prefetch implements AutoCloseable {
                 try {
                     e.ran = order.incrementAndGet();
                     Object[] result = new Object[1];
-                    ScopedValue.where(Parallel.NOTICES, notices).run(() -> result[0] = work.get());
+                    Parallel.withNotices(notices, () -> result[0] = work.get());
                     held = new Held(result[0], null, notices);
                 } catch (Throwable t) {
                     held = new Held(null, t, notices);

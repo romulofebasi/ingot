@@ -118,7 +118,7 @@ class BinaryModeMeasurement {
     private static void gradle(Path dir, Path home, String mode, String... tasks) {
         List<String> args = new ArrayList<>(List.of(tasks));
         args.addAll(List.of("--configuration-cache", "--no-build-cache", "-Pingot.home=" + home, "-Pingot.mode=" + mode));
-        GradleRunner.create()
+        Runners.create()
                 .withProjectDir(dir.toFile())
                 .withPluginClasspath()
                 .withTestKitDir(Path.of(System.getProperty("ingot.testKitDir")).toFile())

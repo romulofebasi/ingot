@@ -137,7 +137,7 @@ class AnnotationProcessorsBuildTest {
         all.add("--warning-mode=fail");
         all.add("-Pingot.home=" + home);
         all.add("-Pingot.mode=" + mode);
-        return GradleRunner.create()
+        return Runners.create()
                 .withProjectDir(app.toFile())
                 .withPluginClasspath()
                 .withTestKitDir(Path.of(System.getProperty("ingot.testKitDir")).toFile())
