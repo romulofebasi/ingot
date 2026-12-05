@@ -63,13 +63,32 @@ class StoreTest {
     }
 
     /**
-     * Whether modes can be checked. Windows has no POSIX modes: there tree files and entries are
-     * neither read-only nor executable (docs/store.md#windows), and only their bytes are checked.
+     * Whether modes can be checked. Windows has no POSIX modes: there tree files and entries carry
+     * the DOS read-only mark instead and are never executable (ING-88, docs/store.md#windows).
      */
     private static final boolean POSIX = java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
 
     private static Set<PosixFilePermission> perms(Path p) throws IOException {
         return Files.getPosixFilePermissions(p, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /** Whether {@code p} cannot be written: mode without any write bit, or the DOS read-only mark. */
+    private static boolean readOnly(Path p) throws IOException {
+        if (POSIX) {
+            Set<PosixFilePermission> perms = perms(p);
+            return !perms.contains(PosixFilePermission.OWNER_WRITE) && !perms.contains(PosixFilePermission.GROUP_WRITE)
+                    && !perms.contains(PosixFilePermission.OTHERS_WRITE);
+        }
+        return Boolean.TRUE.equals(Files.getAttribute(p, "dos:readonly", LinkOption.NOFOLLOW_LINKS));
+    }
+
+    /** What a tool that "makes the file writable" does: a write bit, or the DOS mark cleared. */
+    private static void writable(Path p) throws IOException {
+        if (POSIX) {
+            Files.setPosixFilePermissions(p, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        } else {
+            Files.setAttribute(p, "dos:readonly", false, LinkOption.NOFOLLOW_LINKS);
+        }
     }
 
     @ParameterizedTest
@@ -83,10 +102,11 @@ class StoreTest {
         assertEquals(entry, s.entry(MONEY_DIGEST));
         assertArrayEquals(MONEY, Files.readAllBytes(entry));
         assertArrayEquals(MONEY, Files.readAllBytes(t));
-        for (Path p : POSIX ? List.of(entry, t) : List.<Path>of()) {
-            Set<PosixFilePermission> perms = perms(p);
-            assertFalse(perms.contains(PosixFilePermission.OWNER_WRITE), p + " must be read-only, was " + perms);
-            assertFalse(perms.contains(PosixFilePermission.OWNER_EXECUTE), p + " must not be executable, was " + perms);
+        for (Path p : List.of(entry, t)) {
+            assertTrue(readOnly(p), p + " must be read-only");
+            if (POSIX) {
+                assertFalse(perms(p).contains(PosixFilePermission.OWNER_EXECUTE), p + " must not be executable, was " + perms(p));
+            }
         }
         assertEquals(new Store.Usage(1, MONEY.length, 0), s.usage());
     }
@@ -118,9 +138,7 @@ class StoreTest {
         }
 
         // A tool that makes a cloned file writable and edits it changes that file only.
-        if (POSIX) {
-            Files.setPosixFilePermissions(a, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
-        }
+        writable(a);
         Files.writeString(a, "edited\n");
         assertArrayEquals(MONEY, Files.readAllBytes(b));
         assertArrayEquals(MONEY, Files.readAllBytes(s.entry(MONEY_DIGEST)));
@@ -132,9 +150,7 @@ class StoreTest {
         Path a = target("v1/Money.java");
         s.place(MONEY, MONEY_DIGEST, a, false);
         // The residual risk of hard links (docs/store.md): the inode is shared.
-        if (POSIX) {
-            Files.setPosixFilePermissions(a, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
-        }
+        writable(a);
         Files.writeString(a, "edited\n");
         assertEquals("edited\n", Files.readString(s.entry(MONEY_DIGEST)));
 
@@ -151,9 +167,7 @@ class StoreTest {
         Path t = target("Money.java");
         assertEquals(Store.Link.COPY, s.place(MONEY, MONEY_DIGEST, t, false));
         assertArrayEquals(MONEY, Files.readAllBytes(t));
-        if (POSIX) {
-            assertFalse(perms(t).contains(PosixFilePermission.OWNER_WRITE));
-        }
+        assertTrue(readOnly(t), "a copy keeps its own mark");
         assertFalse(Files.exists(s.entry(MONEY_DIGEST)), "copying keeps the old layout: no second copy of every file");
         assertEquals(new Store.Usage(0, 0, 0), s.usage());
     }
@@ -179,6 +193,53 @@ class StoreTest {
             assertFalse(perms(s.entry(digest)).contains(PosixFilePermission.OWNER_EXECUTE), "entries are never executable");
             assertNotEquals(inode(s.entry(digest)), inode(exec), "an executable file never shares the entry's inode");
         }
+    }
+
+    @Test
+    void aDamagedEntryThatIsReadOnlyAgainIsStillReplaced() throws IOException {
+        Store s = store(Store.Mode.HARDLINK);
+        Path a = target("v1/Money.java");
+        s.place(MONEY, MONEY_DIGEST, a, false);
+        writable(a);
+        Files.writeString(a, "edited\n");
+        // The tool that wrote put the mark back: on Windows a rename cannot replace a marked file.
+        Store.readOnly(a, false);
+
+        Path b = target("v2/Money.java");
+        assertEquals(Store.Link.HARDLINK, s.place(MONEY, MONEY_DIGEST, b, false));
+        assertArrayEquals(MONEY, Files.readAllBytes(s.entry(MONEY_DIGEST)), "the entry is written again");
+        assertArrayEquals(MONEY, Files.readAllBytes(b));
+        assertTrue(readOnly(s.entry(MONEY_DIGEST)));
+        assertTrue(readOnly(b));
+    }
+
+    @Test
+    void anEntryMadeWritableIsReadOnlyAgainWhenItIsNextUsed() throws IOException {
+        Store s = store(Store.Mode.HARDLINK);
+        Path a = target("v1/Money.java");
+        s.place(MONEY, MONEY_DIGEST, a, false);
+        writable(s.entry(MONEY_DIGEST));
+        assertFalse(readOnly(a), "a hard link shares the mode, or the DOS mark, with its entry");
+
+        s.place(MONEY, MONEY_DIGEST, target("v2/Money.java"), false);
+        assertTrue(readOnly(s.entry(MONEY_DIGEST)));
+        assertTrue(readOnly(a), "and so every tree linked to it is read-only again");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Store.Mode.class, names = {"CLONE", "HARDLINK", "COPY"})
+    void theSharingEntryOfATreeFileIsTheEntryOfItsContent(Store.Mode mode) throws IOException {
+        Store s = store(mode);
+        Path t = target("Money.java");
+        s.place(MONEY, MONEY_DIGEST, t, false);
+        if (mode == Store.Mode.COPY) {
+            assertEquals(java.util.Optional.empty(), s.sharing(t), "a copy has no entry");
+        } else {
+            assertEquals(java.util.Optional.of(s.entry(MONEY_DIGEST)), s.sharing(t));
+        }
+        Path other = Files.writeString(target("Other.java"), "other\n");
+        assertEquals(java.util.Optional.empty(), s.sharing(other), "content the store does not hold");
+        assertEquals(java.util.Optional.empty(), s.sharing(target("missing")));
     }
 
     @Test

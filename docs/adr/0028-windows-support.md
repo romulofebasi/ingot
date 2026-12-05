@@ -3,7 +3,8 @@
 ## Status
 
 Accepted (2026-12-05). Implemented by ING-65 (core and bridges, #136) and ING-66 (Windows CLI,
-shipped in v0.11.1).
+shipped in v0.11.1). Amended by ING-88 (2026-12-05): the DOS read-only mark on Windows
+([amendment](#amendment-ing-88-2026-12-05)).
 
 ## Date
 
@@ -97,6 +98,41 @@ Windows-specific hazards for this codebase:
    - Windows arm64 uses the x64 binary under emulation until GraalVM supports it.
 9. **No new prerequisites.** Ingot needs git and a JDK, as on other systems. It never installs
    them itself. `ingot doctor` ([ADR-0029](0029-guided-adoption.md)) reports what is missing.
+
+## Amendment (ING-88, 2026-12-05)
+
+**Context.** Since ING-65 entries, tree files and compiled outputs were writable on Windows, which
+has no POSIX modes, and `auto` hard-links on NTFS, so a tool writing to a tree file changed the
+store entry and every tree linked to it ([#171](https://github.com/romulofebasi/ingot/issues/171)).
+The DOS read-only attribute stops such writes, but on NTFS it belongs to the file record and so is
+shared by every hard link, and Windows also refuses to delete a marked file or rename over one.
+
+**Decision.** Rômulo decided on 2026-12-05 to mark them read-only on Windows and accept the cost
+(option 3 of #171):
+
+1. Where the `dos` view exists and the `posix` view does not, Ingot sets the DOS read-only mark on
+   every store entry, every tree file and every file of a compiled output, right after writing it
+   and before it is renamed into view. Where POSIX modes exist nothing changes.
+2. Every delete or replace path that may meet a marked file clears the mark on that file only, and
+   only when Ingot owns it: inside `INGOT_HOME` or a project directory Ingot writes, not itself a
+   link, and with its directory still inside once links and junctions are resolved. Before
+   clearing, Ingot finds the store entry of a tree file's content; after the delete, whether it
+   succeeded or not, it marks that entry again, which marks every other link of the record. A
+   failed delete puts the mark back on the file. Java cannot read a link count on Windows without
+   native code, so the entry is marked again in every case. The exact algorithm is in
+   [store.md](../store.md#the-read-only-mark-on-windows).
+3. Hard links on NTFS stay the default (decision 7). Copy mode keeps a mark per file.
+4. `--verify` and the verification records are unchanged. The mark stops accidental writes; it does
+   not stop a user, a process or an administrator that clears it on purpose.
+5. A file Ingot copies out of `INGOT_HOME` into a user's directory (the `lib/` of a standalone
+   distribution) has the mark removed, since `Files.copy` carries DOS attributes on Windows.
+
+**Consequences.** Trees behave as on POSIX systems and as the docs say. Deleting
+`%USERPROFILE%\.ingot` in Explorer asks about each file; `Remove-Item -Recurse -Force` or
+`ingot store prune` do not. For the duration of one delete the other links of a record are
+writable, and a tree linked to an old copy of an entry Ingot has since written again loses its mark
+when it is removed; `--verify` reports such a tree. Tests run the rule against a fake disk on every
+system and against NTFS in the Windows job.
 
 ## Consequences
 

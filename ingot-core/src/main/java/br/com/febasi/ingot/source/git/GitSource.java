@@ -377,7 +377,7 @@ public final class GitSource implements PackageSource {
                 }
             } finally {
                 if (tmp != null) {
-                    deleteQuietly(tmp);
+                    deleteTree(tmp);
                 }
             }
         }
@@ -992,7 +992,7 @@ public final class GitSource implements PackageSource {
             throw new IngotException("cannot write sources to " + dir + ": " + e.getMessage(), e);
         } finally {
             if (tmp != null) {
-                deleteQuietly(tmp);
+                deleteTree(tmp);
             }
         }
     }
@@ -1035,7 +1035,7 @@ public final class GitSource implements PackageSource {
                 continue;
             }
             long size = size(tree);
-            deleteQuietly(tree);
+            deleteTree(tree);
             if (Files.exists(tree, LinkOption.NOFOLLOW_LINKS)) {
                 kept.add(tree);
             } else {
@@ -1046,7 +1046,7 @@ public final class GitSource implements PackageSource {
         int stale = 0;
         for (Path t : temporary) {
             if (olderThan(t, cutoff)) {
-                deleteQuietly(t);
+                deleteTree(t);
                 stale++;
             }
         }
@@ -1108,16 +1108,31 @@ public final class GitSource implements PackageSource {
         }
     }
 
-    private static void deleteQuietly(Path root) {
+    /**
+     * Deletes a source tree, or one being written. On Windows its files carry the DOS read-only
+     * mark, and a hard-linked file shares it with its store entry and every other tree linked to
+     * that entry: the mark is cleared on each file only to delete it, and the entry is marked
+     * again afterwards (ING-88, {@link HomeFiles#deleteOwned(Path, Path, HomeFiles.Sharing)}).
+     */
+    private void deleteTree(Path root) {
+        delete(root, home == null ? root : home, store::sharing);
+    }
+
+    /** Deletes a directory under the home that holds no tree file, such as a mirror being written; git may mark its files read-only. */
+    private void deleteQuietly(Path root) {
+        delete(root, home == null ? root : home, HomeFiles.ALONE);
+    }
+
+    private static void delete(Path root, Path owner, HomeFiles.Sharing sharing) {
         try (Stream<Path> walk = Files.walk(root)) {
             walk.sorted(Comparator.reverseOrder()).forEach(p -> {
                 try {
-                    HomeFiles.deleteIfExists(p);
+                    HomeFiles.deleteOwned(owner, p, sharing);
                 } catch (IOException ignored) {
                     // Best effort: a leftover .tmp- directory is ignored by every reader.
                 }
             });
-        } catch (IOException ignored) {
+        } catch (IOException | UncheckedIOException ignored) {
             // Same as above.
         }
     }
@@ -1281,7 +1296,7 @@ public final class GitSource implements PackageSource {
         try {
             Files.createDirectories(parent);
             try (Stream<Path> stale = Files.list(parent)) {
-                stale.filter(p -> p.getFileName().toString().startsWith(prefix)).forEach(GitSource::deleteQuietly);
+                stale.filter(p -> p.getFileName().toString().startsWith(prefix)).forEach(this::deleteQuietly);
             }
             tmp = Files.createTempDirectory(parent, prefix);
         } catch (IOException e) {
