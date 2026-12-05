@@ -63,7 +63,7 @@ class TagVerifierTimeoutTest {
                     return;
                 }
             }
-            fail("the verifier helper never started within " + TIMEOUTS.getLast().toSeconds() + " s, so its kill was never observed");
+            fail("the verifier helper never started within " + TIMEOUTS.get(TIMEOUTS.size() - 1).toSeconds() + " s, so its kill was never observed");
         }
     }
 

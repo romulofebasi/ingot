@@ -248,7 +248,7 @@
           "description": "Java release the package targets, as `javac --release`. Written as a string.",
           "type": "string",
           "pattern": "^[1-9][0-9]*$",
-          "default": "21",
+          "default": "17",
           "examples": ["25", "21", "17"]
         },
         "description": {

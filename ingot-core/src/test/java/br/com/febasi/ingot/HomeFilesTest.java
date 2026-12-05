@@ -108,7 +108,7 @@ class HomeFilesTest {
         assumeTrue(HomeFiles.WINDOWS, "only Windows refuses to delete a file that is open without FILE_SHARE_DELETE");
         Path file = Files.writeString(tmp.resolve("held.jar"), "jar");
         FileChannel held = FileChannel.open(file, StandardOpenOption.READ, ExtendedOpenOption.NOSHARE_DELETE);
-        Thread release = Thread.ofVirtual().start(() -> {
+        Thread release = br.com.febasi.ingot.parallel.Threads.start(() -> {
             try {
                 Thread.sleep(150);
                 held.close();

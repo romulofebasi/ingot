@@ -144,6 +144,19 @@ class DoctorTest {
     }
 
     @Test
+    void aBridgeBuildRunsOnTheBridgeJdkWhileStandaloneNeedsItsOwn() throws Exception {
+        // ING-76 spike: the floors come from gradle.properties (ingot.bridgeRelease, ingot.javaRelease).
+        env.put("JAVA_HOME", jdk("jdk-" + Doctor.BRIDGE_JDK, Doctor.BRIDGE_JDK + ".0.9").toString());
+        fails(check("jdk"), "set JAVA_HOME to a JDK " + Doctor.STANDALONE_JDK + " or newer");
+        Files.writeString(project.resolve("pom.xml"), "<project/>\n");
+        Check maven = check("jdk");
+        assertEquals(Check.Status.OK, maven.status(), maven.toString());
+        assertTrue(maven.summary().contains("Maven runs on JDK " + Doctor.BRIDGE_JDK), maven.summary());
+        env.put("JAVA_HOME", jdk("jdk-old", (Doctor.BRIDGE_JDK - 1) + ".0.9").toString());
+        fails(check("jdk"), "set JAVA_HOME to a JDK " + Doctor.BRIDGE_JDK + " or newer");
+    }
+
+    @Test
     void noJdkAtAllFailsAndAJavaHomeWithoutBinFails() throws Exception {
         env.remove("JAVA_HOME");
         fails(check("jdk"), "set JAVA_HOME");
@@ -166,25 +179,25 @@ class DoctorTest {
     void theGradleDaemonCriteriaDecideTheJdkOfAGradleBuild() throws Exception {
         Files.writeString(project.resolve("settings.gradle.kts"), "rootProject.name = \"app\"\n");
         Files.createDirectories(project.resolve("gradle"));
-        Files.writeString(project.resolve("gradle/gradle-daemon-jvm.properties"), "toolchainVersion=17\n");
-        fails(check("jdk"), "./gradlew updateDaemonJvm --jvm-version=21");
+        Files.writeString(project.resolve("gradle/gradle-daemon-jvm.properties"), "toolchainVersion=16\n");
+        fails(check("jdk"), "./gradlew updateDaemonJvm --jvm-version=17");
         Files.writeString(project.resolve("gradle/gradle-daemon-jvm.properties"), "toolchainVersion=25\n");
         assertEquals(Check.Status.OK, check("jdk").status());
     }
 
     @Test
-    void aGradleWrapperOlderThanNineFails() throws Exception {
+    void aGradleWrapperOlderThanTheFloorFails() throws Exception {
         Files.writeString(project.resolve("build.gradle"), "plugins { id 'java' }\n");
         warns(check("gradle"), "gradle --version");
         Files.createDirectories(project.resolve("gradle/wrapper"));
         Files.writeString(project.resolve("gradle/wrapper/gradle-wrapper.properties"),
-                "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.3-bin.zip\n");
+                "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-bin.zip\n");
         Check c = check("gradle");
         fails(c, "./gradlew wrapper --gradle-version");
-        assertTrue(c.summary().contains("Gradle 8.14.3"), c.summary());
+        assertTrue(c.summary().contains("Gradle 8.7; the plugin needs 8.8 or newer"), c.summary());
         Files.writeString(project.resolve("gradle/wrapper/gradle-wrapper.properties"),
-                "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.2.1-all.zip\n");
-        assertEquals("Gradle 9.2.1 (gradle/wrapper/gradle-wrapper.properties)", check("gradle").summary());
+                "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.8-all.zip\n");
+        assertEquals("Gradle 8.8 (gradle/wrapper/gradle-wrapper.properties)", check("gradle").summary());
     }
 
     @Test

@@ -61,7 +61,7 @@ public final class Batch<R> implements AutoCloseable {
             return;
         }
         pending = null;
-        executor = items.isEmpty() ? null : Executors.newVirtualThreadPerTaskExecutor();
+        executor = items.isEmpty() ? null : Threads.perTask();
         for (Map.Entry<String, List<Integer>> g : groups.entrySet()) {
             Semaphore permits = parallel.permits(g.getKey());
             executor.execute(() -> {
@@ -141,12 +141,16 @@ public final class Batch<R> implements AutoCloseable {
 
     /** Waits for item {@code i} and returns its result, or throws its failure unchanged. */
     public R value(int i) {
-        return switch (await(i)) {
-            case Done<R> d -> d.value();
-            case Failed<R> f -> throw rethrow(f.error());
-            case Skipped<R> s -> throw new IllegalStateException("item " + i + " was not run: an earlier item of its repository "
-                    + "failed or the batch was closed, so a caller reading in order never reaches it");
-        };
+        // ING-76 spike: an instanceof chain, not a pattern-matching switch (Java 21).
+        Outcome<R> o = await(i);
+        if (o instanceof Done<R> d) {
+            return d.value();
+        }
+        if (o instanceof Failed<R> f) {
+            throw rethrow(f.error());
+        }
+        throw new IllegalStateException("item " + i + " was not run: an earlier item of its repository "
+                + "failed or the batch was closed, so a caller reading in order never reaches it");
     }
 
     /** {@link #report} then {@link #value}. */
@@ -170,7 +174,7 @@ public final class Batch<R> implements AutoCloseable {
     public void close() {
         if (executor != null) {
             executor.shutdownNow();
-            executor.close();
+            Threads.close(executor);
         }
     }
 }

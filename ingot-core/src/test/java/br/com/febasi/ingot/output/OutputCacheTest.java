@@ -245,7 +245,7 @@ class OutputCacheTest {
                 outputs.add(f.get());
             }
             OutputCache cache = cache(JDK);
-            Output m = outputs.getFirst();
+            Output m = outputs.get(0);
             assertTrue(cache.verify(m), "the published entry is complete");
             assertEquals(2, cache.usage().entries());
             assertEquals(0, cache.usage().temporary(), "every loser removed its temporary directory");
@@ -283,7 +283,7 @@ class OutputCacheTest {
 
         IngotException e = assertThrows(IngotException.class, () -> cache.ensure(plan.get(MONEY), plan));
 
-        assertTrue(e.getMessage().startsWith("cannot compile " + DECIMAL + " 0.9.3 (javac --release 21 of "), e.getMessage());
+        assertTrue(e.getMessage().startsWith("cannot compile " + DECIMAL + " 0.9.3 (javac --release 17 of "), e.getMessage());
         assertTrue(e.getMessage().contains("src/main/java/com/acme/decimal/Broken.java:3: error: "), e.getMessage());
         assertFalse(cache.present(plan.get(DECIMAL)));
         assertFalse(cache.present(plan.get(MONEY)));
@@ -304,7 +304,7 @@ class OutputCacheTest {
 
         assertFalse(cache.verify(m));
 
-        assertTrue(warnings.getLast().contains("was changed: " + m.jar() + " does not match its recorded SHA-256"), warnings.toString());
+        assertTrue(warnings.get(warnings.size() - 1).contains("was changed: " + m.jar() + " does not match its recorded SHA-256"), warnings.toString());
         assertFalse(cache.present(m));
         assertTrue(cache.ensure(m, plan));
         assertArrayEquals(good, Files.readAllBytes(jar(cache, m)));
@@ -383,7 +383,7 @@ class OutputCacheTest {
                     Set.copyOf(files.map(p -> p.getFileName().toString()).toList()));
         }
         String module = Files.readString(version.resolve("money-1.4.0.module"));
-        assertTrue(module.contains("\"org.gradle.jvm.version\": 21"), module);
+        assertTrue(module.contains("\"org.gradle.jvm.version\": 17"), module);
         assertTrue(module.contains("\"sha256\": \"" + OutputCache.sha256(Files.readAllBytes(version.resolve("money-1.4.0.jar")))
                 + "\""), module);
         assertEquals(m, Output.decode(m.encode()));

@@ -171,7 +171,7 @@ class WorkspaceTest {
         workspace().lock(false, true);
         Map<String, Object> model = workspace().model(false);
         @SuppressWarnings("unchecked")
-        Map<String, Object> first = (Map<String, Object>) ((List<Object>) model.get("packages")).getFirst();
+        Map<String, Object> first = (Map<String, Object>) ((List<Object>) model.get("packages")).get(0);
         assertNull(first.get("directory"));
         assertEquals(Lockfile.read(app).orElseThrow().find(DECIMAL).orElseThrow().hash(), first.get("hash"));
     }

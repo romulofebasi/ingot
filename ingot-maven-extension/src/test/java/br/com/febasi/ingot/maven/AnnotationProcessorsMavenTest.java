@@ -78,7 +78,7 @@ class AnnotationProcessorsMavenTest {
                   <artifactId>billing</artifactId>
                   <version>1.0.0</version>
                   <properties>
-                    <maven.compiler.release>21</maven.compiler.release>
+                    <maven.compiler.release>17</maven.compiler.release>
                     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
                   </properties>
                   <repositories>
@@ -208,7 +208,7 @@ class AnnotationProcessorsMavenTest {
         Run pinning = maven("package");
         assertEquals(0, pinning.exit(), pinning.output());
         Path lock = app.resolve("ingot.lock");
-        String pinned = pinned().getFirst().hash();
+        String pinned = pinned().get(0).hash();
         String forged = "sha256:" + "0".repeat(64);
         Files.writeString(lock, Files.readString(lock).replace(pinned, forged));
 

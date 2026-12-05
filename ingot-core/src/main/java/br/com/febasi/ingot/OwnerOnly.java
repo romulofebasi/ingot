@@ -1,5 +1,6 @@
 package br.com.febasi.ingot;
 
+import br.com.febasi.ingot.parallel.Threads;
 import java.io.IOException;
 import java.time.Duration;
 import java.nio.file.DirectoryStream;
@@ -293,7 +294,7 @@ public final class OwnerOnly {
                     .redirectErrorStream(false).redirectError(ProcessBuilder.Redirect.DISCARD).start();
             p.getOutputStream().close();
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            Thread reader = Thread.ofVirtual().start(() -> {
+            Thread reader = Threads.start(() -> {
                 try (var in = p.getInputStream()) {
                     in.transferTo(out);
                 } catch (IOException ignored) {

@@ -55,12 +55,16 @@ distributions.main {
 val generateVersion by tasks.registering {
     val out = layout.buildDirectory.dir("generated/version")
     val v = project.version.toString()
+    // ING-76 spike: the JDK and build tool floors doctor checks, from gradle.properties.
+    val floors = listOf("ingot.bridgeRelease", "ingot.javaRelease", "ingot.gradleFloor", "ingot.mavenFloor")
+        .associateWith { providers.gradleProperty(it).get() }
     inputs.property("version", v)
+    inputs.property("floors", floors)
     outputs.dir(out)
     doLast {
         val f = out.get().file("br/com/febasi/ingot/cli/version.properties").asFile
         f.parentFile.mkdirs()
-        f.writeText("version=$v\n")
+        f.writeText("version=$v\n" + floors.entries.joinToString("") { "${it.key}=${it.value}\n" })
     }
 }
 sourceSets.main { resources.srcDir(generateVersion) }

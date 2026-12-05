@@ -176,7 +176,7 @@ class GitExecutableTest {
     void anInterruptKillsWhatXcrunStarted() throws Exception {
         Path pid = tmp.resolve("child.pid");
         xcrun("sleep 30 &\necho $! > '" + pid + "'\nwait");
-        Thread chooser = Thread.ofPlatform().start(() -> GitExecutable.choose(host(MAC, env())));
+        Thread chooser = br.com.febasi.ingot.parallel.Threads.start(() -> GitExecutable.choose(host(MAC, env())));
         long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
         while ((!Files.exists(pid) || Files.readString(pid).isBlank()) && System.nanoTime() < deadline) {
             Thread.sleep(20);
@@ -184,7 +184,7 @@ class GitExecutableTest {
         ProcessHandle child = ProcessHandle.of(Long.parseLong(Files.readString(pid).strip())).orElseThrow();
         try {
             chooser.interrupt();
-            chooser.join(Duration.ofSeconds(10));
+            chooser.join(10_000);
             child.onExit().completeOnTimeout(child, 5, TimeUnit.SECONDS).join();
 
             assertFalse(child.isAlive(), "the child of xcrun outlived the interrupted choice");

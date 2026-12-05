@@ -189,7 +189,7 @@ public final class CacheTransport {
                             + "\", not a cache entry");
                 }
                 b.verify(alone);
-                Provenance.Entry p = b.provenance().packages().getFirst();
+                Provenance.Entry p = b.provenance().packages().get(0);
                 Map<String, byte[]> files = new LinkedHashMap<>();
                 for (Provenance.FileDigest f : p.files()) {
                     files.put(f.path(), b.file(p, f.path()).orElseThrow());

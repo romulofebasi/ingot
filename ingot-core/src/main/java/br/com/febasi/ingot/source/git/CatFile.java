@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.source.git;
 
+import br.com.febasi.ingot.parallel.Threads;
 import br.com.febasi.ingot.IngotException;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
@@ -59,7 +60,7 @@ final class CatFile implements AutoCloseable {
         this.process = process;
         this.stdin = process.getOutputStream();
         this.stdout = new BufferedInputStream(process.getInputStream(), 1 << 16);
-        this.stderrReader = Thread.ofVirtual().start(this::drainStderr);
+        this.stderrReader = Threads.start(this::drainStderr);
     }
 
     /** Starts {@code git cat-file --batch} in {@code mirror}. */
@@ -102,7 +103,7 @@ final class CatFile implements AutoCloseable {
                 throw new IngotException("cannot read objects from " + mirror + ": its git cat-file process has ended");
             }
             CompletableFuture<List<GitObject>> answer = new CompletableFuture<>();
-            Thread exchange = Thread.ofVirtual().start(() -> {
+            Thread exchange = Threads.start(() -> {
                 try {
                     answer.complete(exchange(names));
                 } catch (Throwable t) {
@@ -129,7 +130,7 @@ final class CatFile implements AutoCloseable {
     }
 
     private List<GitObject> exchange(List<String> names) throws IOException, InterruptedException {
-        Thread writer = Thread.ofVirtual().start(() -> {
+        Thread writer = Threads.start(() -> {
             try {
                 StringBuilder request = new StringBuilder();
                 for (String name : names) {

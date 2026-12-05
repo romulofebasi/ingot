@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.source.git;
 
+import br.com.febasi.ingot.parallel.Threads;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.OwnerOnly;
 import java.io.ByteArrayOutputStream;
@@ -363,7 +364,7 @@ final class GitExecutable {
             return Optional.empty();
         }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Thread reader = Thread.ofVirtual().start(() -> {
+        Thread reader = Threads.start(() -> {
             try (InputStream in = p.getInputStream()) {
                 byte[] buffer = new byte[512];
                 int n;
@@ -382,7 +383,7 @@ final class GitExecutable {
                 p.destroyForcibly();
                 return Optional.empty();
             }
-            reader.join(timeout);
+            reader.join(Math.max(1, timeout.toMillis())); // ING-76 spike: join(Duration) is Java 19
         } catch (InterruptedException e) {
             p.descendants().forEach(ProcessHandle::destroyForcibly);
             p.destroyForcibly();

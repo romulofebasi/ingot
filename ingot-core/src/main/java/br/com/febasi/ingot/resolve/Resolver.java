@@ -550,16 +550,17 @@ public final class Resolver {
                 ref -> ahead != null ? new Listing(ahead.versions(ref), false)
                         : list(ref, wanted.get(ref.path()), tryCache.get(ref.path())))) {
             for (Step s : steps) {
-                switch (s) {
-                    case Report r -> r.notices().run();
-                    case Lookup l -> {
-                        Listing all = batch.get(index.get(l.want().ref().path()));
-                        if (!all.settled()) {
-                            online.add(l.want().ref().url());
-                        }
-                        next.add(new Node(l.want().ref().path(), find(l.want(), all.tags()), l.want().chain(), all.settled()));
+                // ING-76 spike: an instanceof chain, not a pattern-matching switch (Java 21).
+                if (s instanceof Report r) {
+                    r.notices().run();
+                } else if (s instanceof Lookup l) {
+                    Listing all = batch.get(index.get(l.want().ref().path()));
+                    if (!all.settled()) {
+                        online.add(l.want().ref().url());
                     }
-                    case Fail f -> throw f.error();
+                    next.add(new Node(l.want().ref().path(), find(l.want(), all.tags()), l.want().chain(), all.settled()));
+                } else if (s instanceof Fail f) {
+                    throw f.error();
                 }
             }
         }

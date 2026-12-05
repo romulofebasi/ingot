@@ -81,7 +81,7 @@ class GitSourceTest {
         GitFixture repo = money();
         PackageRef ref = new PackageRef("example.com/acme/money", repo.url());
         GitSource s = source();
-        String commit = s.versions(ref).getFirst().commit();
+        String commit = s.versions(ref).get(0).commit();
         assertEquals("money", s.manifest(ref, commit).pkg().name());
     }
 
@@ -122,7 +122,7 @@ class GitSourceTest {
         GitFixture repo = money();
         PackageRef ref = new PackageRef("example.com/acme/money", repo.url());
         GitSource s = source();
-        String commit = s.versions(ref).getFirst().commit();
+        String commit = s.versions(ref).get(0).commit();
         Materialized m = s.materialize(ref, "1.0.0", commit);
         Path file = m.directory().resolve("ingot.toml");
         file.toFile().setWritable(true);
@@ -136,7 +136,7 @@ class GitSourceTest {
     void sameCommitGivesTheSameHashThroughADifferentMirror() {
         GitFixture repo = money();
         PackageRef ref = new PackageRef("example.com/acme/money", repo.url());
-        String commit = source().versions(ref).getLast().commit();
+        String commit = source().versions(ref).stream().reduce((a, b) -> b).orElseThrow().commit();
         String first = source().materialize(ref, "1.2.0", commit).hash();
         String other = new GitSource(tmp.resolve("other-home"), new GitRunner(), warnings::add).materialize(ref, "1.2.0", commit).hash();
         assertEquals(first, other);
@@ -154,13 +154,13 @@ class GitSourceTest {
         GitFixture repo = money();
         PackageRef ref = new PackageRef("example.com/acme/money", repo.url());
         GitSource first = source();
-        first.manifest(ref, first.versions(ref).getFirst().commit()); // populates the mirror
+        first.manifest(ref, first.versions(ref).get(0).commit()); // populates the mirror
 
         Files.move(repo.directory(), tmp.resolve("moved-away"));
         List<TaggedVersion> offline = source().versions(ref);
         assertEquals(List.of("1.0.0", "1.2.0"), offline.stream().map(v -> v.version().toString()).toList());
         assertEquals(1, warnings.size());
-        assertTrue(warnings.getFirst().startsWith("cannot reach " + repo.url()), warnings.getFirst());
+        assertTrue(warnings.get(0).startsWith("cannot reach " + repo.url()), warnings.get(0));
     }
 
     @Test

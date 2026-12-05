@@ -235,32 +235,32 @@ public record LicensePolicy(Set<String> allow, Set<String> deny, boolean allowUn
 
     /** Empty when the expression can be complied with under this policy, otherwise the first reason it cannot. */
     private Optional<Verdict> check(LicenseExpression e) {
-        return switch (e) {
-            case LicenseExpression.Id id -> check(id);
-            case LicenseExpression.And and -> {
-                for (LicenseExpression p : and.parts()) {
-                    Optional<Verdict> v = check(p);
-                    if (v.isPresent()) {
-                        yield v;
-                    }
+        // ING-76 spike: an instanceof chain, not a pattern-matching switch (Java 21).
+        if (e instanceof LicenseExpression.Id id) {
+            return check(id);
+        }
+        if (e instanceof LicenseExpression.And and) {
+            for (LicenseExpression p : and.parts()) {
+                Optional<Verdict> v = check(p);
+                if (v.isPresent()) {
+                    return v;
                 }
-                yield Optional.empty();
             }
-            case LicenseExpression.Or or -> {
-                List<Verdict> problems = new ArrayList<>();
-                for (LicenseExpression p : or.parts()) {
-                    Optional<Verdict> v = check(p);
-                    if (v.isEmpty()) {
-                        yield Optional.empty();
-                    }
-                    problems.add(v.get());
-                }
-                // No choice is acceptable: a denied one is the stronger reason.
-                Outcome outcome = problems.stream().anyMatch(v -> v.outcome() == Outcome.DENIED) ? Outcome.DENIED : Outcome.NOT_ALLOWED;
-                yield Optional.of(new Verdict(outcome, "no choice of " + or.render() + " is acceptable: "
-                        + String.join("; ", problems.stream().map(Verdict::reason).toList())));
+            return Optional.empty();
+        }
+        LicenseExpression.Or or = (LicenseExpression.Or) e;
+        List<Verdict> problems = new ArrayList<>();
+        for (LicenseExpression p : or.parts()) {
+            Optional<Verdict> v = check(p);
+            if (v.isEmpty()) {
+                return Optional.empty();
             }
-        };
+            problems.add(v.get());
+        }
+        // No choice is acceptable: a denied one is the stronger reason.
+        Outcome outcome = problems.stream().anyMatch(v -> v.outcome() == Outcome.DENIED) ? Outcome.DENIED : Outcome.NOT_ALLOWED;
+        return Optional.of(new Verdict(outcome, "no choice of " + or.render() + " is acceptable: "
+                + String.join("; ", problems.stream().map(Verdict::reason).toList())));
     }
 
     private Optional<Verdict> check(LicenseExpression.Id id) {

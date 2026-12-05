@@ -44,7 +44,7 @@ import java.util.function.Supplier;
  */
 public final class Prefetch implements AutoCloseable {
     private final Parallel parallel;
-    private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
+    private final ExecutorService threads = Threads.perTask();
     private final Map<Object, Entry> started = new ConcurrentHashMap<>();
     private final Map<String, ReentrantLock> repositories = new ConcurrentHashMap<>();
     private final AtomicLong order = new AtomicLong();
@@ -204,7 +204,7 @@ public final class Prefetch implements AutoCloseable {
     public void close() {
         closed = true;
         threads.shutdownNow();
-        threads.close();
+        Threads.close(threads);
         for (Entry e : started.values()) {
             e.done.complete(new Held(null, new IngotException("cancelled"), List.of()));
         }

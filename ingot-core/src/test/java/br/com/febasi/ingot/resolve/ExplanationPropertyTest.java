@@ -85,11 +85,11 @@ class ExplanationPropertyTest {
             assertEquals(locked.version(), why.version(), where + ": the explanation selects what the resolver locked");
             List<Explanation.Requirement> chain = why.chain();
             assertFalse(chain.isEmpty(), where);
-            assertEquals(Explanation.By.ROOT, chain.getFirst().by(), where);
-            assertEquals(why.decisive(), chain.getLast(), where);
-            assertEquals(locked.path(), chain.getLast().path(), where);
-            assertEquals(locked.version(), chain.getLast().requirement(), where + ": the chain ends in a requirement equal to it");
-            assertEquals(Explanation.Effect.DECISIVE, chain.getLast().effect(), where);
+            assertEquals(Explanation.By.ROOT, chain.get(0).by(), where);
+            assertEquals(why.decisive(), chain.get(chain.size() - 1), where);
+            assertEquals(locked.path(), chain.get(chain.size() - 1).path(), where);
+            assertEquals(locked.version(), chain.get(chain.size() - 1).requirement(), where + ": the chain ends in a requirement equal to it");
+            assertEquals(Explanation.Effect.DECISIVE, chain.get(chain.size() - 1).effect(), where);
             for (int k = 1; k < chain.size(); k++) {
                 assertEquals(chain.get(k - 1).path(), chain.get(k).from(), where + ": link " + k);
                 assertEquals(chain.get(k - 1).requirement(), chain.get(k).fromVersion(), where + ": link " + k);

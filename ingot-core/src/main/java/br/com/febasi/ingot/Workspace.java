@@ -262,10 +262,10 @@ public final class Workspace {
         List<Prebuilt.Statement> mine = stated.stream().filter(st -> st.path().equals(p.path()) && st.version().equals(p.version()))
                 .toList();
         if (mine.size() == 1) {
-            return mine.getFirst().lockValue();
+            return mine.get(0).lockValue();
         }
         Parallel.warn(warnings, "prebuilt: tag " + p.tag() + " of " + p.path() + " states " + (mine.isEmpty() ? "a prebuilt jar for "
-                + stated.getFirst().path() + " " + stated.getFirst().version() : "more than one prebuilt jar") + "; none is recorded"
+                + stated.get(0).path() + " " + stated.get(0).version() : "more than one prebuilt jar") + "; none is recorded"
                 + " for " + p.path() + " " + p.version() + " (docs/prebuilt.md)");
         return "";
     }

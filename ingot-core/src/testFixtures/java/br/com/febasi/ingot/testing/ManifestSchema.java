@@ -86,17 +86,24 @@ public final class ManifestSchema {
     }
 
     private static JsonNode value(Object v) {
-        return switch (v) {
-            case String s -> JsonNodeFactory.instance.stringNode(s);
-            case Long l -> JsonNodeFactory.instance.numberNode(l);
-            case Boolean b -> JsonNodeFactory.instance.booleanNode(b);
-            case TomlTable t -> toJson(t);
-            case List<?> list -> {
-                ArrayNode array = JsonNodeFactory.instance.arrayNode();
-                list.forEach(item -> array.add(value(item)));
-                yield array;
-            }
-            default -> throw new IllegalArgumentException("unexpected TOML value " + v.getClass());
-        };
+        // ING-76 spike: an instanceof chain, not a pattern-matching switch (Java 21).
+        if (v instanceof String s) {
+            return JsonNodeFactory.instance.stringNode(s);
+        }
+        if (v instanceof Long l) {
+            return JsonNodeFactory.instance.numberNode(l);
+        }
+        if (v instanceof Boolean b) {
+            return JsonNodeFactory.instance.booleanNode(b);
+        }
+        if (v instanceof TomlTable t) {
+            return toJson(t);
+        }
+        if (v instanceof List<?> list) {
+            ArrayNode array = JsonNodeFactory.instance.arrayNode();
+            list.forEach(item -> array.add(value(item)));
+            return array;
+        }
+        throw new IllegalArgumentException("unexpected TOML value " + v.getClass());
     }
 }

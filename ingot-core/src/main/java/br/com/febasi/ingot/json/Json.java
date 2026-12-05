@@ -18,55 +18,58 @@ public final class Json {
     }
 
     private static void write(StringBuilder sb, Object value, int indent) {
-        switch (value) {
-            case null -> sb.append("null");
-            case String s -> string(sb, s);
-            case Number n -> sb.append(n);
-            case Boolean b -> sb.append(b);
-            case Map<?, ?> map -> {
-                if (map.isEmpty()) {
-                    sb.append("{}");
-                    return;
-                }
-                sb.append("{\n");
-                int i = 0;
-                for (Map.Entry<?, ?> e : map.entrySet()) {
-                    pad(sb, indent + 1);
-                    string(sb, String.valueOf(e.getKey()));
-                    sb.append(": ");
-                    write(sb, e.getValue(), indent + 1);
-                    sb.append(++i < map.size() ? ",\n" : "\n");
-                }
-                pad(sb, indent);
-                sb.append('}');
+        // ING-76 spike: an instanceof chain, not a pattern-matching switch (Java 21).
+        if (value == null) {
+            sb.append("null");
+        } else if (value instanceof String s) {
+            string(sb, s);
+        } else if (value instanceof Number n) {
+            sb.append(n);
+        } else if (value instanceof Boolean b) {
+            sb.append(b);
+        } else if (value instanceof Map<?, ?> map) {
+            if (map.isEmpty()) {
+                sb.append("{}");
+                return;
             }
-            case List<?> list -> {
-                if (list.isEmpty()) {
-                    sb.append("[]");
-                    return;
-                }
-                boolean simple = list.stream().allMatch(o -> o instanceof String || o instanceof Number);
-                if (simple) {
-                    sb.append('[');
-                    for (int i = 0; i < list.size(); i++) {
-                        if (i > 0) {
-                            sb.append(", ");
-                        }
-                        write(sb, list.get(i), indent);
-                    }
-                    sb.append(']');
-                    return;
-                }
-                sb.append("[\n");
+            sb.append("{\n");
+            int i = 0;
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                pad(sb, indent + 1);
+                string(sb, String.valueOf(e.getKey()));
+                sb.append(": ");
+                write(sb, e.getValue(), indent + 1);
+                sb.append(++i < map.size() ? ",\n" : "\n");
+            }
+            pad(sb, indent);
+            sb.append('}');
+        } else if (value instanceof List<?> list) {
+            if (list.isEmpty()) {
+                sb.append("[]");
+                return;
+            }
+            boolean simple = list.stream().allMatch(o -> o instanceof String || o instanceof Number);
+            if (simple) {
+                sb.append('[');
                 for (int i = 0; i < list.size(); i++) {
-                    pad(sb, indent + 1);
-                    write(sb, list.get(i), indent + 1);
-                    sb.append(i + 1 < list.size() ? ",\n" : "\n");
+                    if (i > 0) {
+                        sb.append(", ");
+                    }
+                    write(sb, list.get(i), indent);
                 }
-                pad(sb, indent);
                 sb.append(']');
+                return;
             }
-            default -> throw new IllegalArgumentException("cannot write " + value.getClass().getName() + " as JSON");
+            sb.append("[\n");
+            for (int i = 0; i < list.size(); i++) {
+                pad(sb, indent + 1);
+                write(sb, list.get(i), indent + 1);
+                sb.append(i + 1 < list.size() ? ",\n" : "\n");
+            }
+            pad(sb, indent);
+            sb.append(']');
+        } else {
+            throw new IllegalArgumentException("cannot write " + value.getClass().getName() + " as JSON");
         }
     }
 

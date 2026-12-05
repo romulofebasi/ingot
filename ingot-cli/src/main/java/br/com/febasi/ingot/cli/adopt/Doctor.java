@@ -47,10 +47,16 @@ public final class Doctor {
     /** The oldest git Ingot supports (docs/install.md). */
     static final int GIT_MAJOR = 2;
     static final int GIT_MINOR = 30;
-    /** Gradle 9.0 and Maven 3.9 are the oldest the bridges support. */
-    static final int GRADLE_MAJOR = 9;
-    static final int MAVEN_MAJOR = 3;
-    static final int MAVEN_MINOR = 9;
+    // ING-76 spike: the floors come from gradle.properties through version.properties, so doctor
+    // and the build agree: the JDK a bridge runs on, the JDK standalone runs on, the oldest Gradle
+    // and Maven. The default package release (PackageInfo.DEFAULT_JAVA) is a third, separate fact.
+    private static final Properties FLOORS = floors();
+    public static final int BRIDGE_JDK = Integer.parseInt(FLOORS.getProperty("ingot.bridgeRelease"));
+    public static final int STANDALONE_JDK = Integer.parseInt(FLOORS.getProperty("ingot.javaRelease"));
+    static final int GRADLE_MAJOR = Integer.parseInt(FLOORS.getProperty("ingot.gradleFloor").split("\\.")[0]);
+    static final int GRADLE_MINOR = Integer.parseInt(FLOORS.getProperty("ingot.gradleFloor").split("\\.")[1]);
+    static final int MAVEN_MAJOR = Integer.parseInt(FLOORS.getProperty("ingot.mavenFloor").split("\\.")[0]);
+    static final int MAVEN_MINOR = Integer.parseInt(FLOORS.getProperty("ingot.mavenFloor").split("\\.")[1]);
     /** Below this, free space under {@code INGOT_HOME} is a warning. */
     static final long LOW_SPACE = 1L << 30;
     /** Below this, it is a failure. */
@@ -170,10 +176,18 @@ public final class Doctor {
 
     // JDK
 
-    // ING-76 spike: the JDK a bridge runs on and the JDK standalone runs on are separate facts
-    // from the default package release (PackageInfo.DEFAULT_JAVA).
-    public static final int BRIDGE_JDK = 21;
-    public static final int STANDALONE_JDK = 25;
+    private static Properties floors() {
+        Properties p = new Properties();
+        try (InputStream in = Doctor.class.getResourceAsStream("/br/com/febasi/ingot/cli/version.properties")) {
+            if (in == null) {
+                throw new IllegalStateException("version.properties is missing from the CLI");
+            }
+            p.load(in);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return p;
+    }
 
     private Check jdk(Path dir, BuildMode mode) {
         int wanted = mode == BuildMode.GRADLE || mode == BuildMode.MAVEN ? BRIDGE_JDK : STANDALONE_JDK;
@@ -237,19 +251,21 @@ public final class Doctor {
             if (!Files.isRegularFile(file)) {
                 return Optional.of(Check.warn("gradle", "no Gradle wrapper (gradle/wrapper/gradle-wrapper.properties), so the Gradle"
                         + " version is not known without running Gradle", "check that `gradle --version` is " + GRADLE_MAJOR
-                        + ".0 or newer, or add a wrapper with `gradle wrapper`"));
+                        + "." + GRADLE_MINOR + " or newer, or add a wrapper with `gradle wrapper`"));
             }
             String url = properties(file).getProperty("distributionUrl", "");
             Matcher m = GRADLE_DISTRIBUTION.matcher(url);
             if (!m.find()) {
                 return Optional.of(Check.warn("gradle", "the Gradle version is not in the distributionUrl of"
-                        + " gradle/wrapper/gradle-wrapper.properties", "check that `./gradlew --version` is " + GRADLE_MAJOR + ".0 or newer"));
+                        + " gradle/wrapper/gradle-wrapper.properties", "check that `./gradlew --version` is " + GRADLE_MAJOR + "." + GRADLE_MINOR + " or newer"));
             }
             String version = m.group(1) + "." + m.group(2) + (m.group(3) == null ? "" : "." + m.group(3)) + m.group(4);
-            if (Integer.parseInt(m.group(1)) < GRADLE_MAJOR) {
+            int gradleMajor = Integer.parseInt(m.group(1));
+            int gradleMinor = Integer.parseInt(m.group(2));
+            if (gradleMajor < GRADLE_MAJOR || gradleMajor == GRADLE_MAJOR && gradleMinor < GRADLE_MINOR) {
                 return Optional.of(Check.fail("gradle", "the Gradle wrapper uses Gradle " + version + "; the plugin needs " + GRADLE_MAJOR
-                        + ".0 or newer", "./gradlew wrapper --gradle-version <" + GRADLE_MAJOR
-                        + ".0 or newer>, then commit the wrapper (docs/gradle-plugin.md#requirements)"));
+                        + "." + GRADLE_MINOR + " or newer", "./gradlew wrapper --gradle-version <" + GRADLE_MAJOR
+                        + "." + GRADLE_MINOR + " or newer>, then commit the wrapper (docs/gradle-plugin.md#requirements)"));
             }
             return Optional.of(Check.ok("gradle", "Gradle " + version + " (gradle/wrapper/gradle-wrapper.properties)"));
         }

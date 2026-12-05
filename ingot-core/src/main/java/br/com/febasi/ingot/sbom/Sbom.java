@@ -317,11 +317,14 @@ public final class Sbom {
 
     /** The {@code LicenseRef-} identifiers of this document in {@code e}; a {@code DocumentRef-} names another document. */
     private static List<String> refs(LicenseExpression e) {
-        return switch (e) {
-            case LicenseExpression.Id id -> id.license().startsWith("LicenseRef-") ? List.of(id.license()) : List.of();
-            case LicenseExpression.And a -> a.parts().stream().flatMap(p -> refs(p).stream()).toList();
-            case LicenseExpression.Or o -> o.parts().stream().flatMap(p -> refs(p).stream()).toList();
-        };
+        // ING-76 spike: an instanceof chain, not a pattern-matching switch (Java 21).
+        if (e instanceof LicenseExpression.Id id) {
+            return id.license().startsWith("LicenseRef-") ? List.of(id.license()) : List.of();
+        }
+        if (e instanceof LicenseExpression.And a) {
+            return a.parts().stream().flatMap(p -> refs(p).stream()).toList();
+        }
+        return ((LicenseExpression.Or) e).parts().stream().flatMap(p -> refs(p).stream()).toList();
     }
 
     private static String listVersion() {

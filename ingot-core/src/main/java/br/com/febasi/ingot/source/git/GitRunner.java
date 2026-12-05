@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.source.git;
 
+import br.com.febasi.ingot.parallel.Threads;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.source.GitUrl;
 import java.io.ByteArrayOutputStream;
@@ -123,7 +124,7 @@ public final class GitRunner {
     private Result run(Path dir, List<String> args, byte[] stdin, Map<String, String> environment, boolean isolated,
             Duration timeout) {
         Process p = launch(dir, args, environment, isolated);
-        Thread writer = Thread.ofVirtual().start(() -> {
+        Thread writer = Threads.start(() -> {
             try (OutputStream in = p.getOutputStream()) {
                 if (stdin != null) {
                     in.write(stdin);
@@ -133,9 +134,9 @@ public final class GitRunner {
             }
         });
         ByteArrayOutputStream err = new ByteArrayOutputStream();
-        Thread errReader = Thread.ofVirtual().start(() -> drain(p.getErrorStream(), err));
+        Thread errReader = Threads.start(() -> drain(p.getErrorStream(), err));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Thread outReader = Thread.ofVirtual().start(() -> drain(p.getInputStream(), out));
+        Thread outReader = Threads.start(() -> drain(p.getInputStream(), out));
         try {
             // Waiting here rather than reading here keeps the caller interruptible.
             if (timeout != null && !p.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {

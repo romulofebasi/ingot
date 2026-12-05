@@ -90,7 +90,7 @@ public final class TomlParser {
     }
 
     private static boolean isTableArray(List<?> list) {
-        return !list.isEmpty() && list.getFirst() instanceof TomlTable;
+        return !list.isEmpty() && list.get(0) instanceof TomlTable;
     }
 
     private void keyValue(TomlTable table) {

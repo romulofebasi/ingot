@@ -214,7 +214,7 @@ class InitTest {
 
                 rootProject.name = "solo"
                 """.formatted(version), read(dir.resolve("settings.gradle.kts")));
-        assertTrue(read(dir.resolve("ingot.toml")).contains("name = \"solo\"\nmodule = \"com.acme.solo\"\njava = \"21\"\n"));
+        assertTrue(read(dir.resolve("ingot.toml")).contains("name = \"solo\"\nmodule = \"com.acme.solo\"\njava = \"17\"\n"));
     }
 
     @Test
@@ -320,7 +320,7 @@ class InitTest {
                 include 'api', ':core'
                 """.formatted(version), read(dir.resolve("settings.gradle")));
         assertTrue(read(dir.resolve("core/ingot.toml")).contains("name = \"core\"\njava = \"17\"\n"));
-        assertTrue(read(dir.resolve("api/ingot.toml")).contains("name = \"api\"\njava = \"21\"\n"));
+        assertTrue(read(dir.resolve("api/ingot.toml")).contains("name = \"api\"\njava = \"17\"\n"));
         assertEquals(List.of(), ManifestSchema.validate(read(dir.resolve("api/ingot.toml"))));
         PrintStream sink = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
         assertEquals(0, new Main(sink, sink, Map.of("INGOT_HOME", tmp.resolve("home").toString()), dir).run(new String[] {"lock"}),
@@ -420,7 +420,7 @@ class InitTest {
                         + "    <configuration><release>${java.version}</release></configuration>\n  </plugin></plugins></build>\n");
         Path dir = project("merged", Map.of("pom.xml", pom, ".mvn/extensions.xml", extensions, ".gitignore", "target/\n.ingot/\n"));
         Run dry = run(dir);
-        assertTrue(dry.out().contains("  java    21 (the default); computed by the build: <release>${java.version} in pom.xml"), dry.out());
+        assertTrue(dry.out().contains("  java    17 (the default); computed by the build: <release>${java.version} in pom.xml"), dry.out());
         applyTwice(dir);
         assertEquals(extensions.replace("</extensions>", """
                     <extension>

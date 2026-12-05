@@ -207,8 +207,8 @@ class AutomaticModuleNameTest {
     void aPrebuiltJarNamesTheModuleToo() throws Exception {
         GitFixture repo = decimal("module = \"com.acme.decimal\"\n", Map.of());
 
-        Prebuilt.Published p = Prebuilt.build(DECIMAL, "1.0.0", "21", "com.acme.decimal", repo.directory(), List.of(), Map.of(), cache());
-        Prebuilt.Published plain = Prebuilt.build(DECIMAL, "1.0.0", "21", null, repo.directory(), List.of(), Map.of(), cache());
+        Prebuilt.Published p = Prebuilt.build(DECIMAL, "1.0.0", "17", "com.acme.decimal", repo.directory(), List.of(), Map.of(), cache());
+        Prebuilt.Published plain = Prebuilt.build(DECIMAL, "1.0.0", "17", null, repo.directory(), List.of(), Map.of(), cache());
 
         assertTrue(manifestText(p.jar()).contains("Automatic-Module-Name: com.acme.decimal"), manifestText(p.jar()));
         assertNotEquals(p.statement().jar(), plain.statement().jar(), "the attribute is part of the jar digest");

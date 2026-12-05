@@ -118,7 +118,7 @@ class CatFileTest {
         CatFile reader = CatFile.start(silent(), tmp);
         try {
             CompletableFuture<Throwable> failure = new CompletableFuture<>();
-            Thread t = Thread.ofVirtual().start(() -> {
+            Thread t = br.com.febasi.ingot.parallel.Threads.start(() -> {
                 try {
                     reader.read("HEAD");
                     failure.complete(null);
