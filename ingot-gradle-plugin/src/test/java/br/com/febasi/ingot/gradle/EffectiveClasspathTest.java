@@ -1,15 +1,21 @@
 package br.com.febasi.ingot.gradle;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import br.com.febasi.ingot.Workspace;
+import br.com.febasi.ingot.output.OutputCache;
+import br.com.febasi.ingot.source.git.GitRunner;
+import br.com.febasi.ingot.source.git.GitSource;
 import br.com.febasi.ingot.testing.GitFixture;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.jar.JarEntry;
@@ -17,6 +23,7 @@ import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.GradleRunner;
+import org.gradle.testkit.runner.TaskOutcome;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -102,6 +109,90 @@ class EffectiveClasspathTest {
         BuildResult binary = gradle(second, home, "run").build();
         assertNull(binary.task(":ingot:rates:compileJava"), "the second consumer consumes the shared jar");
         assertTrue(binary.getOutput().contains("compiled against helper 2"), binary.getOutput());
+    }
+
+    @Test
+    void aPlatformAddedAfterTheOutputWasChosenNeverRunsOnStaleBytecode() throws Exception {
+        Path home = tmp.resolve("home");
+        Path app = consumer("app", false);
+        assertCompiledAgainst(1, app, home);
+
+        consumer("app", true);
+        BuildResult changed = gradle(app, home, "run").run();
+
+        assertFalse(changed.getOutput().contains("compiled against helper 1"), "stale bytecode ran:\n" + changed.getOutput());
+        if (changed.getTasks().stream().anyMatch(t -> t.getOutcome() == TaskOutcome.FAILED)) {
+            assertTrue(changed.getOutput().contains("run the build again"), changed.getOutput());
+        }
+        assertCompiledAgainst(2, app, home);
+    }
+
+    @Test
+    void aClassPathRecordInTheProjectDirectoryHasNoEffect() throws Exception {
+        Path home = tmp.resolve("home");
+        Path plain = consumer("plain", false);
+        Path raised = consumer("raised", true);
+        assertCompiledAgainst(2, raised, home);
+        assertCompiledAgainst(1, plain, home);
+
+        // A record committed to the checkout (or planted in it) names the raised consumer's output.
+        String planned = plannedKey(plain, home);
+        List<String> raisedLines = recordedClasspath(home, "2");
+        Path forged = plain.resolve(".gradle/ingot/classpaths").resolve(planned);
+        Files.createDirectories(forged.getParent());
+        Files.writeString(forged, "ingot.classpath/1\n" + String.join("\n", raisedLines) + "\n");
+        delete(plain.resolve("build"));
+
+        BuildResult r = gradle(plain, home, "run").run();
+
+        assertFalse(r.getOutput().contains("compiled against helper 2"), "a project file chose the bytecode:\n" + r.getOutput());
+    }
+
+    @Test
+    void aFreshCheckoutWithAWarmHomeConsumesTheOutputAtOnce() throws Exception {
+        Path home = tmp.resolve("home");
+        Path first = consumer("ci", true);
+        assertCompiledAgainst(2, first, home);
+
+        // Another checkout of the same commit: ingot.lock and the sources, no .gradle and no build.
+        Path fresh = consumer("ci-fresh", true);
+        Files.copy(first.resolve("ingot.lock"), fresh.resolve("ingot.lock"), StandardCopyOption.REPLACE_EXISTING);
+        BuildResult r = gradle(fresh, home, "run", "-Pingot.locked=true").build();
+
+        assertTrue(r.getOutput().contains("compiled against helper 2"), r.getOutput());
+        assertNull(r.task(":ingot:rates:compileJava"), "the default key from ingot.lock finds the output:\n" + r.getOutput());
+    }
+
+    /** The planned key of rates for {@code consumer}, computed by the core from its lock, as the plugin does. */
+    private static String plannedKey(Path consumer, Path home) {
+        Workspace.LockResult r = new Workspace(consumer, new GitSource(home, new GitRunner(), w -> {})).lock(true, false);
+        return new OutputCache(home, w -> {}).plan(r.resolution(), r.sources(), r.lockfile()).get(RATES).key();
+    }
+
+    /** The class path lines of the stored rates output compiled against helper {@code version}. */
+    private static List<String> recordedClasspath(Path home, String version) throws IOException {
+        try (Stream<Path> s = Files.list(home.resolve("build"))) {
+            for (Path entry : s.filter(p -> p.getFileName().toString().length() == 64).toList()) {
+                List<String> lines = Files.readAllLines(entry.resolve("ingot-output"));
+                List<String> classpath = lines.stream().filter(l -> l.startsWith("classpath ")).map(l -> l.substring(10)).toList();
+                if (classpath.stream().anyMatch(l -> l.contains("helper") && l.contains(version + ".0.0"))) {
+                    return classpath;
+                }
+            }
+        }
+        throw new AssertionError("no output compiled against helper " + version);
+    }
+
+    private static void delete(Path root) throws IOException {
+        if (!Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path p : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                p.toFile().setWritable(true);
+                Files.delete(p);
+            }
+        }
     }
 
     /** Runs the consumer twice: the first build may compile from source, the second consumes the output cache. */

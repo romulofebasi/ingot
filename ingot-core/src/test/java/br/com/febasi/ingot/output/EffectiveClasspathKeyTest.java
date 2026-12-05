@@ -193,6 +193,59 @@ class EffectiveClasspathKeyTest {
     }
 
     @Test
+    void aRecordThatNamesAPathInsteadOfAKeyIsRefusedBeforeAnyPathIsResolved() throws Exception {
+        OutputCache cache = new OutputCache(workerHome, w -> {});
+        Map<String, Output> plan = plan(workerHome);
+        Output d = cache.store(plan.get(DECIMAL), new CompileClasspath().maven("com.acme:helper:2.0.0", helper2), List.of())
+                .orElseThrow();
+        Output m = cache.store(plan.get(MONEY), new CompileClasspath().output(d, cache.jar(d))
+                .maven("com.acme:helper:2.0.0", helper2), List.of()).orElseThrow();
+        Path dir = tmp.resolve("cache");
+        new CacheTransport(new Workspace(worker, new GitSource(workerHome, new GitRunner(), w -> {})), w -> {}).export(dir, "t", false);
+        // A writer leaves decimal out and names an existing directory instead of a key, as the entry money
+        // was compiled against; it names money's entry by the key that class path gives.
+        deleteTree(dir.resolve("outputs").resolve(d.key()));
+        List<String> forged = m.classpath().stream().map(l -> l.replace(d.key(), tmp.toAbsolutePath().toString())).toList();
+        String name = forgedKey(plan.get(MONEY), forged);
+        Path entry = dir.resolve("outputs").resolve(m.key());
+        Path record = entry.resolve(OutputCache.RECORD);
+        String text = Files.readString(record).replace(m.key(), name);
+        for (int i = 0; i < m.classpath().size(); i++) {
+            text = text.replace("classpath " + m.classpath().get(i), "classpath " + forged.get(i));
+        }
+        Files.writeString(record, text);
+        Files.move(entry, dir.resolve("outputs").resolve(name));
+
+        Path ci = tmp.resolve("ci");
+        Files.createDirectories(ci);
+        Files.copy(worker.resolve("ingot.toml"), ci.resolve("ingot.toml"));
+        Files.copy(worker.resolve("ingot.lock"), ci.resolve("ingot.lock"));
+        Path ciHome = tmp.resolve("ci-home");
+        List<String> warnings = new java.util.ArrayList<>();
+        CacheTransport.Imported imported = new CacheTransport(new Workspace(ci, new GitSource(ciHome, new GitRunner(), w -> {})),
+                warnings::add).importFrom(dir, true, 0);
+
+        assertEquals(0, imported.outputs(), "money's closure is not in the cache: " + warnings);
+        assertFalse(Files.exists(ciHome.resolve(OutputCache.DIRECTORY).resolve(name)));
+    }
+
+    /** The key {@code planned} would have under {@code lines}, computed the way ING-74 first did, without checking the lines. */
+    private static String forgedKey(Output planned, List<String> lines) {
+        StringBuilder key = new StringBuilder(Output.SCHEMA).append(" effective\nplanned ").append(planned.key()).append('\n');
+        lines.forEach(l -> key.append("classpath ").append(l).append('\n'));
+        return OutputCache.sha256(key.toString());
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        try (java.util.stream.Stream<Path> walk = Files.walk(root)) {
+            for (Path p : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                p.toFile().setWritable(true);
+                Files.delete(p);
+            }
+        }
+    }
+
+    @Test
     void pruneRemovesAnOldEntryUnderThePlannedKeyOfAPackageWithMavenArtifacts() throws Exception {
         OutputCache cache = new OutputCache(workerHome, w -> {});
         Output d = plan(workerHome).get(DECIMAL);
