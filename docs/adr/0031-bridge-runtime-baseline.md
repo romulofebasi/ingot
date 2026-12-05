@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted (2026-12-06, by the maintainer: bridges on Java 17, Gradle 8.8 floor, default package release 17)
 
 ## Date
 
