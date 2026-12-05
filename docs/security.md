@@ -418,16 +418,26 @@ The core runs on Windows inside the Gradle plugin and the Maven extension
   the check fails if it holds anything else, or if the directory is not empty once it is private.
   Every file and directory inside is created new, so an entry another process planted there (a
   keyring, an allowed signers file, a repository configuration) fails the check instead of being
-  used. On POSIX systems the directory is mode `0700`, with the same rules.
+  used. On POSIX systems the directory is mode `0700`, with the same rules. `INGOT_HOME/tmp` itself
+  must pass the owner check below (on POSIX systems: belong to you and not be writable by group or
+  others), or no tag is verified.
 - **Owner checks.** Where POSIX systems check that a file belongs to you and is not writable by
   group or others (`INGOT_GIT`, the [workspace root](#workspace-discovery)), Windows checks that it
   belongs to you, to Administrators or to LocalSystem (or, for `INGOT_GIT`, to TrustedInstaller),
   and that no entry of its ACL lets anyone else write it, delete it or change its ACL or owner;
   an entry whose rights the JDK cannot name (`GENERIC_ALL`, `GENERIC_WRITE`) counts as a write.
-  Principals compare by SID. LocalSystem and TrustedInstaller are found by names that do not change
-  with the language of Windows; Administrators by its English name, so on a Windows in another
-  language a file Administrators owns is refused rather than trusted. You are found as
-  `USERDOMAIN\user`.
+  Principals compare by SID, but the JDK finds a principal only by its name, and names change with
+  the language of Windows (`Administradores`, `Administratoren`). So the first owner check of a
+  process runs `%SystemRoot%\System32\whoami.exe /groups` once, by that absolute path and never
+  from `PATH`, and reads the names of your groups by SID. LocalSystem and TrustedInstaller have
+  names that do not change with the language. You are found as `USERDOMAIN\user`.
+  **Remaining cost:** `whoami` lists Administrators only when you are a member. If it is not, if
+  `whoami` is unavailable, or if it fails or takes more than 5 seconds, Ingot tries the English name
+  `BUILTIN\Administrators`. On a Windows in another language, a file that Administrators owns is
+  then refused rather than trusted, unless LocalSystem or TrustedInstaller owns it.
+  These checks apply to `INGOT_GIT`, to the workspace root and to `INGOT_HOME/tmp`. The git that
+  `PATH` finds is not checked, on any system: like the rest of `PATH`, it is your configuration
+  ([the git binary](#the-git-binary)).
   A workspace root in `C:\`, where every authenticated user may create files, is therefore not
   used.
 - **Long paths.** Git runs with `core.longpaths=true`, passed by Ingot on the command line, so

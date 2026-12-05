@@ -20,6 +20,7 @@ import java.nio.file.attribute.UserPrincipalLookupService;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -197,5 +198,74 @@ class OwnerOnlyTest {
             // The JDK does not resolve SID strings (CI evidence, ING-65); a name that does is used instead.
             assertEquals(lookup.lookupPrincipalByName(w.names().getLast()), OwnerOnly.find(lookup::lookupPrincipalByName, w), w.sid());
         }
+    }
+
+    private static final String WHOAMI_PT_BR = String.join("\r\n",
+            "\"Todos\",\"Grupo bem-conhecido\",\"S-1-1-0\",\"Grupo obrigat\u00f3rio, Habilitado por padr\u00e3o, Grupo habilitado\"",
+            "\"BUILTIN\\Administradores\",\"Alias\",\"S-1-5-32-544\",\"Grupo obrigat\u00f3rio, Habilitado por padr\u00e3o,"
+                    + " Grupo habilitado, Propriet\u00e1rio do grupo\"",
+            "\"BUILTIN\\Usu\u00e1rios\",\"Alias\",\"S-1-5-32-545\",\"Grupo obrigat\u00f3rio\"",
+            "\"AUTORIDADE NT\\Usu\u00e1rios autenticados\",\"Grupo bem-conhecido\",\"S-1-5-11\",\"Grupo obrigat\u00f3rio\"",
+            "");
+    private static final String WHOAMI_DE = String.join("\n",
+            "\"Jeder\",\"Bekannte Gruppe\",\"S-1-1-0\",\"Verbindliche Gruppe, Standardm\u00e4\u00dfig aktiviert, Aktivierte Gruppe\"",
+            "\"VORDEFINIERT\\Administratoren\",\"Alias\",\"S-1-5-32-544\",\"Verbindliche Gruppe, Gruppenbesitzer\"",
+            "\"NT-AUTORIT\u00c4T\\INTERAKTIV\",\"Bekannte Gruppe\",\"S-1-5-4\",\"Verbindliche Gruppe\"");
+
+    @Test
+    void whoamiOutputGivesTheLocalizedNameOfEachGroupBySid() {
+        assertEquals("BUILTIN\\Administradores", OwnerOnly.parseWhoami(WHOAMI_PT_BR).get("S-1-5-32-544"));
+        assertEquals("AUTORIDADE NT\\Usu\u00e1rios autenticados", OwnerOnly.parseWhoami(WHOAMI_PT_BR).get("S-1-5-11"));
+        assertEquals("VORDEFINIERT\\Administratoren", OwnerOnly.parseWhoami(WHOAMI_DE).get("S-1-5-32-544"));
+        assertEquals(Map.of(), OwnerOnly.parseWhoami(""), "a failed whoami gives nothing");
+        assertEquals(Map.of(), OwnerOnly.parseWhoami("ERRO: acesso negado"), "nor does an error line");
+    }
+
+    @Test
+    void onAPortugueseOrGermanWindowsAdministratorsIsFoundByItsLocalizedName() {
+        for (String whoami : List.of(WHOAMI_PT_BR, WHOAMI_DE)) {
+            Map<String, String> localized = OwnerOnly.parseWhoami(whoami);
+            String name = localized.get("S-1-5-32-544");
+            // Neither the SID string nor the English name resolves, as on a non-English Windows.
+            OwnerOnly.Lookup lookup = n -> switch (n) {
+                case "SYSTEM" -> SYSTEM;
+                default -> {
+                    if (n.equals(name)) {
+                        yield ADMINS;
+                    }
+                    throw new java.nio.file.attribute.UserPrincipalNotFoundException(n);
+                }
+            };
+            assertEquals(Set.of(ME, ADMINS, SYSTEM), OwnerOnly.trusted(lookup, ME, false, localized), name);
+            assertEquals(Set.of(ME, SYSTEM), OwnerOnly.trusted(lookup, ME, false), "without whoami Administrators stays unknown");
+            assertNull(OwnerOnly.aclProblem(Path.of("C:", "Program Files", "Git"), ADMINS,
+                    List.of(allow(ADMINS, AclEntryPermission.WRITE_DATA), allow(SYSTEM, AclEntryPermission.WRITE_DATA)),
+                    OwnerOnly.trusted(lookup, ME, true, localized)), "Git for Windows owned by " + name + " is trusted");
+        }
+    }
+
+    @Test
+    void aPrivateDirectoryIsOnlyMadeInAParentNobodyElseCanChange() throws Exception {
+        assumeTrue(tmp.getFileSystem().supportedFileAttributeViews().contains("posix"), "POSIX modes; ACLs are checked by aclProblem");
+        Path shared = Files.createDirectories(tmp.resolve("shared"));
+        Files.setPosixFilePermissions(shared, PosixFilePermissions.fromString("rwxrwxrwx"));
+        java.io.IOException e = assertThrows(java.io.IOException.class, () -> OwnerOnly.createDirectory(shared, "tag-"));
+        assertTrue(e.getMessage().contains("is writable by group or others"), e.getMessage());
+        try (var left = Files.list(shared)) {
+            assertEquals(0, left.count(), "nothing was created in it");
+        }
+    }
+
+    @Test
+    void onWindowsWhoamiNamesTheGroupsOfTheUser() {
+        assumeTrue(acl(tmp), "whoami is read on Windows only");
+        // The CI user is an administrator, so its groups include Administrators.
+        assertEquals("BUILTIN\\Administrators", OwnerOnly.localizedGroups().get("S-1-5-32-544"), OwnerOnly.localizedGroups().toString());
+    }
+
+    @Test
+    void elsewhereWhoamiIsNeverRun() {
+        assumeTrue(!acl(tmp), "on Windows whoami is read");
+        assertEquals(Map.of(), OwnerOnly.localizedGroups());
     }
 }

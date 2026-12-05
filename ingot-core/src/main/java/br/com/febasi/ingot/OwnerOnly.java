@@ -1,6 +1,7 @@
 package br.com.febasi.ingot;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
 import java.nio.file.Files;
@@ -12,6 +13,8 @@ import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
 import java.nio.file.attribute.UserPrincipalLookupService;
@@ -20,6 +23,7 @@ import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -67,6 +71,11 @@ public final class OwnerOnly {
      */
     public static Path createDirectory(Path parent, String prefix) throws IOException {
         Files.createDirectories(parent);
+        requireOwned(parent);
+        return create(parent, prefix);
+    }
+
+    private static Path create(Path parent, String prefix) throws IOException {
         Path dir = parent.resolve(prefix + Long.toHexString(ProcessHandle.current().pid()) + "-"
                 + Long.toHexString(ThreadLocalRandom.current().nextLong() & Long.MAX_VALUE));
         Set<String> views = parent.getFileSystem().supportedFileAttributeViews();
@@ -81,9 +90,38 @@ public final class OwnerOnly {
         return dir;
     }
 
-    /** {@link #createDirectory} in the system temporary directory, for tests and tools that need a short path. */
+    /**
+     * A private directory in the system temporary directory, for tests and tools that need a short
+     * path (a gpg-agent socket). The temporary directory is shared by design, so it is not
+     * owner-checked; the directory itself is private and must be empty, as in {@link #createDirectory}.
+     */
     public static Path createTempDirectory(String prefix) throws IOException {
-        return createDirectory(Path.of(System.getProperty("java.io.tmpdir")), prefix);
+        return create(Path.of(System.getProperty("java.io.tmpdir")), prefix);
+    }
+
+    /**
+     * Fails unless {@code dir} is a directory that belongs to the current user and that nobody
+     * else can change: owner and mode on POSIX systems (not writable by group or others), owner
+     * and ACL where there are ACLs ({@link #aclProblem(Path, boolean)}).
+     */
+    static void requireOwned(Path dir) throws IOException {
+        Set<String> views = dir.getFileSystem().supportedFileAttributeViews();
+        String problem = null;
+        if (views.contains("posix")) {
+            PosixFileAttributes a = Files.readAttributes(dir, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!a.isDirectory()) {
+                problem = dir + " is not a directory";
+            } else if (!a.owner().getName().equals(System.getProperty("user.name"))) {
+                problem = dir + " belongs to " + a.owner().getName() + ", not to you";
+            } else if (a.permissions().contains(PosixFilePermission.GROUP_WRITE) || a.permissions().contains(PosixFilePermission.OTHERS_WRITE)) {
+                problem = dir + " is writable by group or others";
+            }
+        } else if (views.contains("acl")) {
+            problem = aclProblem(dir, false);
+        }
+        if (problem != null) {
+            throw new IOException(problem + "; Ingot keeps private files there only when nobody else can change it");
+        }
     }
 
     private static void restrict(Path dir) throws IOException {
@@ -144,7 +182,7 @@ public final class OwnerOnly {
         }
         try {
             Set<UserPrincipal> trusted = trusted(p.getFileSystem().getUserPrincipalLookupService()::lookupPrincipalByName,
-                    currentUser(p.getFileSystem()), installer);
+                    currentUser(p.getFileSystem()), installer, LocalizedGroups.BY_SID);
             return aclProblem(p, view.getOwner(), view.getAcl(), trusted);
         } catch (IOException | RuntimeException e) {
             return "cannot read the owner and ACL of " + p + " (" + e.getMessage() + ")";
@@ -172,16 +210,23 @@ public final class OwnerOnly {
      * Principals compare by SID, so a localized display name never matters once a principal is
      * found. Each is looked up by its SID string first, then by names that do not change with the
      * language of Windows ({@code SYSTEM}, {@code NT SERVICE\TrustedInstaller}), and by its English
-     * name last. The JDK's lookup does not resolve SID strings today, so on a Windows in another
-     * language Administrators may stay unknown: a file it owns is then refused, never trusted.
+     * name last. The JDK's lookup does not resolve SID strings today, so the two-argument form is
+     * for systems where names are English; {@link #aclProblem(Path, boolean)} passes the localized
+     * names {@code whoami} gives. A principal no form finds stays unknown, and a file it owns is
+     * refused, never trusted.
      */
     static Set<UserPrincipal> trusted(Lookup lookup, UserPrincipal me, boolean installer) {
+        return trusted(lookup, me, installer, Map.of());
+    }
+
+    /** {@link #trusted(Lookup, UserPrincipal, boolean)}, trying the names {@code localized} gives SIDs after the SIDs themselves. */
+    static Set<UserPrincipal> trusted(Lookup lookup, UserPrincipal me, boolean installer, Map<String, String> localized) {
         Set<UserPrincipal> out = new HashSet<>();
         out.add(me);
         List<WellKnown> wellKnown = installer ? List.of(ADMINISTRATORS, LOCAL_SYSTEM, TRUSTED_INSTALLER)
                 : List.of(ADMINISTRATORS, LOCAL_SYSTEM);
         for (WellKnown w : wellKnown) {
-            UserPrincipal found = find(lookup, w);
+            UserPrincipal found = find(lookup, w, localized);
             if (found != null) {
                 out.add(found);
             }
@@ -191,8 +236,16 @@ public final class OwnerOnly {
 
     /** The principal of {@code w}, or {@code null} when none of its forms resolves. */
     static UserPrincipal find(Lookup lookup, WellKnown w) {
+        return find(lookup, w, Map.of());
+    }
+
+    /** {@link #find(Lookup, WellKnown)}, trying the localized name of its SID, when known, right after the SID. */
+    static UserPrincipal find(Lookup lookup, WellKnown w, Map<String, String> localized) {
         List<String> forms = new ArrayList<>();
         forms.add(w.sid());
+        if (localized.containsKey(w.sid())) {
+            forms.add(localized.get(w.sid()));
+        }
         forms.addAll(w.names());
         for (String form : forms) {
             try {
@@ -205,6 +258,108 @@ public final class OwnerOnly {
             }
         }
         return null;
+    }
+
+    /**
+     * The groups of the current user, SID to name in the language of this Windows, read once per
+     * JVM from {@code whoami /groups} on first use (an owner or ACL check on Windows). The JDK
+     * cannot look a principal up by its SID string, and {@code Administrators} is called
+     * {@code Administradores} or {@code Administratoren} elsewhere. Empty on other systems, and
+     * when {@code whoami} fails or takes more than 5 seconds: the English names are tried then.
+     */
+    private static final class LocalizedGroups {
+        static final Map<String, String> BY_SID = WINDOWS ? readWhoami(Duration.ofSeconds(5)) : Map.of();
+    }
+
+    /** The groups {@link LocalizedGroups} read; reading them the first time may run {@code whoami}. */
+    static Map<String, String> localizedGroups() {
+        return LocalizedGroups.BY_SID;
+    }
+
+    private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows");
+
+    /** Runs {@code %SystemRoot%\System32\whoami.exe} by its absolute path, never from {@code PATH}. */
+    private static Map<String, String> readWhoami(Duration timeout) {
+        String root = System.getenv("SystemRoot");
+        if (root == null || root.isBlank()) {
+            return Map.of();
+        }
+        Path whoami = Path.of(root, "System32", "whoami.exe");
+        if (!whoami.isAbsolute() || !Files.isRegularFile(whoami)) {
+            return Map.of();
+        }
+        try {
+            Process p = new ProcessBuilder(whoami.toString(), "/groups", "/fo", "csv", "/nh")
+                    .redirectErrorStream(false).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            p.getOutputStream().close();
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            Thread reader = Thread.ofVirtual().start(() -> {
+                try (var in = p.getInputStream()) {
+                    in.transferTo(out);
+                } catch (IOException ignored) {
+                    // The process was killed; nothing more to read.
+                }
+            });
+            if (!p.waitFor(timeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                p.destroyForcibly();
+                return Map.of();
+            }
+            reader.join(timeout.toMillis());
+            if (p.exitValue() != 0) {
+                return Map.of();
+            }
+            String charset = System.getProperty("native.encoding", "UTF-8");
+            return parseWhoami(out.toString(java.nio.charset.Charset.isSupported(charset)
+                    ? java.nio.charset.Charset.forName(charset) : java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException | RuntimeException e) {
+            return Map.of();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Map.of();
+        }
+    }
+
+    /**
+     * SID to group name from {@code whoami /groups /fo csv /nh}: one quoted CSV line per group,
+     * "Group Name","Type","SID","Attributes", in the language of the system.
+     */
+    static Map<String, String> parseWhoami(String csv) {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        for (String line : csv.split("\r?\n")) {
+            List<String> fields = csvFields(line.strip());
+            if (fields.size() >= 3 && fields.get(2).startsWith("S-1-") && !fields.get(0).isBlank()) {
+                out.putIfAbsent(fields.get(2), fields.get(0));
+            }
+        }
+        return Map.copyOf(out);
+    }
+
+    private static List<String> csvFields(String line) {
+        List<String> fields = new ArrayList<>();
+        StringBuilder field = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (quoted) {
+                if (c == '"' && i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    field.append('"');
+                    i++;
+                } else if (c == '"') {
+                    quoted = false;
+                } else {
+                    field.append(c);
+                }
+            } else if (c == '"') {
+                quoted = true;
+            } else if (c == ',') {
+                fields.add(field.toString());
+                field.setLength(0);
+            } else {
+                field.append(c);
+            }
+        }
+        fields.add(field.toString());
+        return fields;
     }
 
     /**
