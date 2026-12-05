@@ -132,7 +132,8 @@ itself needs nothing new.
 Every entry is keyed by what it holds, not by the lock as a whole:
 
 - a source entry by its lock entry (commit and content hash among them);
-- an output entry by its compile key, which covers the closure it was compiled against.
+- an output entry by its compile key, which covers the closure it was compiled against, and for a
+  package with Maven artifacts the class path its host resolved.
 
 So a cache written for an earlier lock still serves every package whose entry did not change.
 When one dependency moves, its sources and the outputs of it and of the packages compiled
@@ -221,8 +222,15 @@ attacker compiled. Ingot cannot tell who wrote a directory, so the defense has t
    The POM, the module metadata and the record written into `$INGOT_HOME/build` are generated
    locally; only the two jars come from the cache, and each must have the SHA-256 the record
    names. So a cache cannot place an output under another package, version or dependency set.
+   An output of a package with Maven artifacts carries the class path its host compiled it against
+   (ING-74, [ADR-0032](adr/0032-outputs-keyed-by-the-effective-class-path.md)): its key is computed
+   again from the lock and that class path, so a record whose class path was changed does not give
+   its name and is ignored. The class path itself is the writer's claim, which the importer cannot
+   check without the artifacts; it is trusted on the same terms as the jars. An entry of such a
+   package without a class path, written before ING-74, is never imported.
 3. **Closures complete.** An output is imported only when every package it compiles against is
-   imported with it or already compiled in this home. A writer cannot leave a dependency out to
+   imported with it or already compiled in this home, under the key its class path names for it
+   when it has one. A writer cannot leave a dependency out to
    keep a poisoned dependent away from the check: that dependent is skipped and compiled here.
 4. **A reproducibility check.** Binary mode's recipe gives the same bytes for the same inputs on
    the same JDK (sorted entries, fixed times). `--check-outputs <n>` (default 1) draws `n` outputs

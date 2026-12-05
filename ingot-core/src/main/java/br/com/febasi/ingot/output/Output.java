@@ -46,12 +46,17 @@ import java.util.Map;
  * @param moduleName the package's JPMS module name, its {@code [package] module} key (ING-75):
  *     the jar's manifest names it as {@code Automatic-Module-Name} unless the jar has a
  *     {@code module-info.class}. In the key; empty when the package declares none
+ * @param classpath the effective compile class path the host compiled against (ING-74), one
+ *     line per entry in class path order ({@link CompileClasspath}); {@link #key} is then the
+ *     effective key ({@link OutputCache#effective}). Empty for an output Ingot compiles alone,
+ *     whose key the plan already gives
  */
 public record Output(String key, String path, String version, String commit, String group, String name, String release,
         Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven, String compiler,
         List<String> kinds, List<String> processors, List<String> processorOptions, List<String> processorJars,
-        String moduleName) {
+        String moduleName, List<String> classpath) {
     public Output {
+        classpath = List.copyOf(classpath);
         dependencies = List.copyOf(dependencies);
         closure = List.copyOf(closure);
         trees = List.copyOf(trees);
@@ -61,6 +66,15 @@ public record Output(String key, String path, String version, String commit, Str
         processorOptions = List.copyOf(processorOptions);
         processorJars = List.copyOf(processorJars);
         moduleName = moduleName == null ? "" : moduleName;
+    }
+
+    /** An output whose class path the plan gives (no effective class path). */
+    public Output(String key, String path, String version, String commit, String group, String name, String release,
+            Path sources, List<String> dependencies, List<String> closure, List<String> trees, List<String> maven, String compiler,
+            List<String> kinds, List<String> processors, List<String> processorOptions, List<String> processorJars,
+            String moduleName) {
+        this(key, path, version, commit, group, name, release, sources, dependencies, closure, trees, maven, compiler, kinds,
+                processors, processorOptions, processorJars, moduleName, List.of());
     }
 
     /** An output without a module name. */
@@ -166,6 +180,7 @@ public record Output(String key, String path, String version, String commit, Str
         processors.forEach(v -> line(sb, "processor", v));
         processorOptions.forEach(v -> line(sb, "processor-option", v));
         processorJars.forEach(v -> line(sb, "processor-jar", v));
+        classpath.forEach(v -> line(sb, "classpath", v));
         return sb.toString();
     }
 
@@ -180,7 +195,7 @@ public record Output(String key, String path, String version, String commit, Str
     public static Output decode(String text) {
         Map<String, String> single = new LinkedHashMap<>();
         Map<String, List<String>> lists = new LinkedHashMap<>();
-        for (String f : Arrays.asList("dependency", "closure", "tree", "maven", "kind", "processor", "processor-option", "processor-jar")) {
+        for (String f : Arrays.asList("dependency", "closure", "tree", "maven", "kind", "processor", "processor-option", "processor-jar", "classpath")) {
             lists.put(f, new ArrayList<>());
         }
         for (String line : text.split("\n")) {
@@ -202,7 +217,8 @@ public record Output(String key, String path, String version, String commit, Str
         return new Output(field(single, "key"), field(single, "path"), field(single, "version"), field(single, "commit"),
                 field(single, "group"), field(single, "name"), field(single, "release"), Path.of(field(single, "sources")),
                 lists.get("dependency"), lists.get("closure"), lists.get("tree"), lists.get("maven"), single.getOrDefault("compiler", ""), lists.get("kind"),
-                lists.get("processor"), lists.get("processor-option"), lists.get("processor-jar"), single.getOrDefault("module", ""));
+                lists.get("processor"), lists.get("processor-option"), lists.get("processor-jar"), single.getOrDefault("module", ""),
+                lists.get("classpath"));
     }
 
     private static String field(Map<String, String> fields, String name) {

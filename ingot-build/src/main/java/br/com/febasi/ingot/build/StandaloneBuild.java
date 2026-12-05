@@ -8,10 +8,12 @@ import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.GitDependency;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.Manifest;
+import br.com.febasi.ingot.maven.MavenArtifact;
 import br.com.febasi.ingot.maven.MavenResolution;
 import br.com.febasi.ingot.maven.MavenResolver;
 import br.com.febasi.ingot.maven.MavenScope;
 import br.com.febasi.ingot.output.Output;
+import br.com.febasi.ingot.output.CompileClasspath;
 import br.com.febasi.ingot.output.OutputCache;
 import br.com.febasi.ingot.prebuilt.GitHubReleases;
 import br.com.febasi.ingot.prebuilt.ReleaseAssets;
@@ -272,21 +274,31 @@ public final class StandaloneBuild {
         if (!visiting.add(o.path())) {
             throw new IngotException(o.path() + " depends on itself through " + o.closure() + "; it cannot be compiled");
         }
-        List<Path> classpath = new ArrayList<>();
+        // ING-74: the class path the output is compiled against enters its key when it has Maven
+        // artifacts: the packages of its closure by entry key, the artifacts by their locked SHA-256.
+        CompileClasspath classpath = new CompileClasspath();
         for (String c : o.closure()) {
-            classpath.add(compiled(plan.get(c), plan, cache, maven, processorPaths, options, done, visiting));
+            Path jar = compiled(plan.get(c), plan, cache, maven, processorPaths, options, done, visiting);
+            classpath.module(plan.get(c).module(), jar, cache.root());
         }
-        boolean present = verify ? cache.verify(o) : cache.present(o);
+        if (!o.selfContained()) {
+            for (MavenArtifact a : maven.artifacts()) {
+                if (MavenScope.COMPILE.includes(a.scope())) {
+                    classpath.maven(a.artifact() + ":" + a.version(), a.file(), a.hash());
+                }
+            }
+        }
+        Output effective = OutputCache.effective(o, classpath.lines());
+        boolean present = verify ? cache.verify(effective) : cache.present(effective);
         if (!present) {
             if (o.selfContained()) {
                 cache.ensure(o, plan);
             } else {
-                classpath.addAll(maven.classpath(MavenScope.COMPILE));
                 cache.store(o, classpath, processorPaths.getOrDefault(o.path(), List.of()));
             }
             progress.println("compiled " + o.path() + " " + o.version() + " into the output cache");
         }
-        Path jar = cache.jar(o);
+        Path jar = cache.jar(effective);
         done.put(o.path(), jar);
         return jar;
     }
