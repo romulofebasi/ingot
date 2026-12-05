@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -225,25 +226,32 @@ final class TagVerifier {
     /** How long one check may take before it is killed and the tag is refused. */
     static final Duration TIMEOUT = Duration.ofSeconds(60);
 
-    /** Verifies the tag object {@code oid} of {@code mirror} against {@code allowed}. */
-    static TagSignature verify(GitRunner git, Path mirror, String oid, Kind kind, List<TrustPolicy.Signer> allowed) {
-        return verify(git, mirror, oid, kind, allowed, Programs.DEFAULT, TIMEOUT);
+    /**
+     * Verifies the tag object {@code oid} of {@code mirror} against {@code allowed}, in a private
+     * directory created in {@code scratch}, a directory of {@code INGOT_HOME}.
+     */
+    static TagSignature verify(GitRunner git, Path scratch, Path mirror, String oid, Kind kind, List<TrustPolicy.Signer> allowed) {
+        return verify(git, scratch, mirror, oid, kind, allowed, Programs.DEFAULT, TIMEOUT);
     }
 
+    /** Runs after the private directory is made and before anything is written in it; tests plant entries here. */
+    static volatile java.util.function.Consumer<Path> beforeWrites = dir -> {};
+
     /**
-     * {@link #verify(GitRunner, Path, String, Kind, List)} with {@code programs}, killed after
+     * {@link #verify(GitRunner, Path, Path, String, Kind, List)} with {@code programs}, killed after
      * {@code timeout}: a verifier that hangs (a gpg waiting for an agent, a stuck ssh-keygen) never
      * holds up a command, and the tag is refused.
      */
-    static TagSignature verify(GitRunner git, Path mirror, String oid, Kind kind, List<TrustPolicy.Signer> allowed, Programs programs,
-            Duration timeout) {
+    static TagSignature verify(GitRunner git, Path scratch, Path mirror, String oid, Kind kind, List<TrustPolicy.Signer> allowed,
+            Programs programs, Duration timeout) {
         if (!HEX.matcher(oid).matches()) {
             throw new IllegalArgumentException("not an object id: " + oid);
         }
         Path tmp;
         try {
-            // Private to the current user: mode 0700, or an ACL with only that user on Windows (ING-65).
-            tmp = OwnerOnly.createTempDirectory("ingot-tag-");
+            // Private to the current user: mode 0700, or an ACL with only that user on Windows, inside
+            // INGOT_HOME rather than a shared temporary directory, and empty when it is used (ING-65).
+            tmp = OwnerOnly.createDirectory(scratch, "tag-");
         } catch (IOException e) {
             throw new IngotException("cannot create a directory to verify tag signatures in: " + e.getMessage(), e);
         }
@@ -252,12 +260,15 @@ final class TagVerifier {
             Path gnupg = tmp.resolve("gnupg");
             Path signers = tmp.resolve("allowed_signers");
             Path global = tmp.resolve("empty-config");
-            Files.createDirectories(repo.resolve("objects"));
-            Files.createDirectories(repo.resolve("refs"));
-            Files.createDirectories(gnupg);
-            Files.writeString(repo.resolve("HEAD"), "ref: refs/heads/main\n", StandardCharsets.UTF_8);
-            Files.writeString(global, "", StandardCharsets.UTF_8);
-            Files.writeString(repo.resolve("config"), config(oid.length() == 64, signers, programs), StandardCharsets.UTF_8);
+            beforeWrites.accept(tmp);
+            // Every entry is new: one that exists was put there by someone else, and fails the check.
+            Files.createDirectory(repo);
+            Files.createDirectory(repo.resolve("objects"));
+            Files.createDirectory(repo.resolve("refs"));
+            Files.createDirectory(gnupg);
+            writeNew(repo.resolve("HEAD"), "ref: refs/heads/main\n".getBytes(StandardCharsets.UTF_8));
+            writeNew(global, new byte[0]);
+            writeNew(repo.resolve("config"), config(oid.length() == 64, signers, programs).getBytes(StandardCharsets.UTF_8));
             StringBuilder lines = new StringBuilder();
             ByteArrayOutputStream keyring = new ByteArrayOutputStream();
             for (TrustPolicy.Signer s : allowed) {
@@ -269,10 +280,10 @@ final class TagVerifier {
                     keyring.write(s.key());
                 }
             }
-            Files.writeString(signers, lines.toString(), StandardCharsets.UTF_8);
+            writeNew(signers, lines.toString().getBytes(StandardCharsets.UTF_8));
             if (keyring.size() > 0) {
                 // A keyring in the legacy format: gpg uses pubring.gpg when there is no pubring.kbx.
-                Files.write(gnupg.resolve("pubring.gpg"), keyring.toByteArray());
+                writeNew(gnupg.resolve("pubring.gpg"), keyring.toByteArray());
             }
             Map<String, String> env = new LinkedHashMap<>();
             env.put("GIT_DIR", repo.toString());
@@ -295,6 +306,10 @@ final class TagVerifier {
         } finally {
             deleteQuietly(tmp);
         }
+    }
+
+    private static void writeNew(Path file, byte[] content) throws IOException {
+        Files.write(file, content, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
     }
 
     /** The configuration of the temporary repository: the only configuration git reads for the check. */

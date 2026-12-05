@@ -611,7 +611,7 @@ public final class GitSource implements PackageSource {
                     + " Ingot does not verify yet");
             // Checked before the signature: a message that does not name the package fails either way (ING-60).
             default -> bound && !t.names(ref.path()) ? TagSignature.of(TagSignature.Status.UNBOUND, "", "")
-                    : TagVerifier.verify(git, mirror, o.oid(), t.signature(), allowed);
+                    : TagVerifier.verify(git, home.resolve("tmp"), mirror, o.oid(), t.signature(), allowed);
         };
         if (result.status() == TagSignature.Status.VERIFIED) {
             signatures.write(ref.url(), tag, commit, result.signer(), binding);
@@ -651,7 +651,7 @@ public final class GitSource implements PackageSource {
         if (message.lines().noneMatch(l -> l.startsWith(marker))) {
             return Optional.empty();
         }
-        TagSignature s = TagVerifier.verify(git, mirror, o.oid(), t.signature(), allowed);
+        TagSignature s = TagVerifier.verify(git, home.resolve("tmp"), mirror, o.oid(), t.signature(), allowed);
         return s.status() == TagSignature.Status.VERIFIED ? Optional.of(new SignedTag(s.signer(), message)) : Optional.empty();
     }
 

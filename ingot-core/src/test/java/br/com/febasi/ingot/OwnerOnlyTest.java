@@ -3,6 +3,7 @@ package br.com.febasi.ingot;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -15,9 +16,11 @@ import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
+import java.nio.file.attribute.UserPrincipalLookupService;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -85,5 +88,113 @@ class OwnerOnlyTest {
     void withoutAclsNothingIsReported() throws Exception {
         assumeTrue(!acl(tmp), "a file system with ACLs is checked");
         assertNull(OwnerOnly.aclProblem(tmp, false));
+    }
+
+    /** A principal that compares by its SID, as the JDK's Windows principals do; the name is for display only. */
+    private record Fake(String sid, String name) implements UserPrincipal {
+        @Override
+        public String getName() {
+            return name;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Fake f && f.sid.equals(sid);
+        }
+
+        @Override
+        public int hashCode() {
+            return sid.hashCode();
+        }
+    }
+
+    private static final Fake ME = new Fake("S-1-5-21-1-2-3-1001", "PC\\ana");
+    private static final Fake ADMINS = new Fake("S-1-5-32-544", "VORDEFINIERT\\Administratoren");
+    private static final Fake SYSTEM = new Fake("S-1-5-18", "NT-AUTORIT\u00c4T\\SYSTEM");
+    private static final Fake INSTALLER = new Fake(OwnerOnly.TRUSTED_INSTALLER.sid(), "NT SERVICE\\TrustedInstaller");
+    private static final Fake USERS = new Fake("S-1-5-32-545", "VORDEFINIERT\\Benutzer");
+
+    /** A German Windows on which names do not resolve in English and SID strings do. */
+    private static OwnerOnly.Lookup bySidOnly() {
+        return name -> {
+            for (Fake f : List.of(ADMINS, SYSTEM, INSTALLER, USERS)) {
+                if (f.sid().equals(name)) {
+                    return f;
+                }
+            }
+            throw new java.nio.file.attribute.UserPrincipalNotFoundException(name);
+        };
+    }
+
+    @Test
+    void wellKnownPrincipalsAreFoundByTheirSidWhateverTheLanguageOfWindows() {
+        Set<UserPrincipal> trusted = OwnerOnly.trusted(bySidOnly(), ME, true);
+        assertEquals(Set.of(ME, ADMINS, SYSTEM, INSTALLER), trusted);
+        assertEquals(Set.of(ME, ADMINS, SYSTEM), OwnerOnly.trusted(bySidOnly(), ME, false), "TrustedInstaller only for git");
+        Path p = Path.of("x");
+        assertNull(OwnerOnly.aclProblem(p, ADMINS, List.of(allow(SYSTEM, AclEntryPermission.WRITE_DATA)), trusted),
+                "owned by Administrators, written by LocalSystem: trusted under any display name");
+    }
+
+    @Test
+    void whereSidStringsDoNotResolveTheNamesThatDoNotChangeWithTheLanguageAreTried() {
+        OwnerOnly.Lookup names = name -> switch (name) {
+            case "SYSTEM" -> SYSTEM;
+            case "BUILTIN\\Administrators" -> ADMINS;
+            default -> throw new java.nio.file.attribute.UserPrincipalNotFoundException(name);
+        };
+        assertEquals(Set.of(ME, ADMINS, SYSTEM), OwnerOnly.trusted(names, ME, false));
+    }
+
+    private static AclEntry allow(UserPrincipal who, AclEntryPermission... rights) {
+        AclEntry.Builder b = AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(who);
+        if (rights.length > 0) {
+            b.setPermissions(rights);
+        }
+        return b.build();
+    }
+
+    @Test
+    void anOwnerOrAWriterOutsideTheTrustedSetIsAProblem() {
+        Set<UserPrincipal> trusted = OwnerOnly.trusted(bySidOnly(), ME, false);
+        Path p = Path.of("C:", "ingot.toml");
+        assertTrue(OwnerOnly.aclProblem(p, USERS, List.of(), trusted).contains("belongs to VORDEFINIERT\\Benutzer"));
+        assertTrue(OwnerOnly.aclProblem(p, ME, List.of(allow(USERS, AclEntryPermission.APPEND_DATA)), trusted)
+                .contains("can be changed by VORDEFINIERT\\Benutzer"));
+        assertNull(OwnerOnly.aclProblem(p, ME, List.of(allow(USERS, AclEntryPermission.READ_DATA)), trusted), "reading is fine");
+    }
+
+    @Test
+    void anAllowEntryWhoseRightsTheJdkCannotNameCountsAsAWrite() {
+        // GENERIC_ALL or GENERIC_WRITE alone come back from the JDK as an empty set.
+        Set<UserPrincipal> trusted = OwnerOnly.trusted(bySidOnly(), ME, false);
+        String problem = OwnerOnly.aclProblem(Path.of("x"), ME, List.of(allow(USERS)), trusted);
+        assertTrue(problem != null && problem.contains("can be changed by"), String.valueOf(problem));
+    }
+
+    @Test
+    void aDirectoryThatIsNotEmptyOnceItIsPrivateIsRefused() throws Exception {
+        Path dir = Files.createDirectory(tmp.resolve("planted"));
+        OwnerOnly.requireEmpty(dir);
+        Files.writeString(dir.resolve("gnupg"), "x");
+        java.io.IOException e = assertThrows(java.io.IOException.class, () -> OwnerOnly.requireEmpty(dir));
+        assertTrue(e.getMessage().contains("gnupg"), e.getMessage());
+    }
+
+    @Test
+    void aPrivateDirectoryIsCreatedInTheGivenParentWithAFreshName() throws Exception {
+        Path a = OwnerOnly.createDirectory(tmp.resolve("home/tmp"), "tag-");
+        Path b = OwnerOnly.createDirectory(tmp.resolve("home/tmp"), "tag-");
+        assertEquals(tmp.resolve("home/tmp"), a.getParent());
+        assertTrue(!a.equals(b) && Files.isDirectory(a) && Files.isDirectory(b));
+    }
+
+    @Test
+    void onWindowsTheWellKnownSidsResolve() throws Exception {
+        assumeTrue(acl(tmp), "SID strings are looked up on Windows only");
+        UserPrincipalLookupService lookup = tmp.getFileSystem().getUserPrincipalLookupService();
+        for (OwnerOnly.WellKnown w : List.of(OwnerOnly.ADMINISTRATORS, OwnerOnly.LOCAL_SYSTEM, OwnerOnly.TRUSTED_INSTALLER)) {
+            assertEquals(lookup.lookupPrincipalByName(w.names().getLast()), lookup.lookupPrincipalByName(w.sid()), w.sid());
+        }
     }
 }
