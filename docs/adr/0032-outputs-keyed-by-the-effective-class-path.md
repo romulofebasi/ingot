@@ -37,73 +37,107 @@ anything. Only a task knows the class path Gradle resolved.
 
 1. **The effective key.** A package whose compile closure has Maven artifacts is stored under
    its effective key: the SHA-256 of the planned key and one line per entry of the class path
-   it was compiled against, in class path order (`OutputCache.effective`). An entry is a Maven
-   artifact as the host resolved it with the SHA-256 of its file, a package of the output cache
-   by the key of its entry (which already covers what that package was compiled against), or any
-   other file or directory by its SHA-256. The record names the class path (`classpath` lines),
-   so the key can be computed again from a lock and the record.
+   it was compiled against (`OutputCache.effective`). The lines have one canonical format and
+   order, shared by every bridge and by the key computed from the lock (rule 4):
+   - `package <group:name:version> <key>`: a package of the output cache, by the key of its
+     entry, which already covers what that package was compiled against;
+   - `maven <artifact> <version> sha256:<hex>`: a Maven artifact as the host resolved it, the
+     artifact written as in `ingot.lock`, with the SHA-256 of its file;
+   - `file sha256:<hex>`: anything else (a project of the host build, a file or directory added
+     to the class path by hand) by the SHA-256 of its content; its path and name do not enter;
+   - sorted: `package` lines, then `maven`, then `file`, each group in string order. The order
+     the host lists the class path in plays no part; `javac` still gets it in that order.
+
+   A line that does not have this form, such as a `package` line whose key is not 64 hex
+   digits, is refused before anything resolves it as a path. The record names the class path
+   (`classpath` lines), so the key can be computed again from a lock and the record.
 2. **Other keys do not change.** A package without Maven artifacts in its closure is compiled by
    Ingot alone against a class path the plan fixes; its key stays the planned one, the recipe
    stays 1, and existing caches keep their hits. That includes packages with annotation
    processors and no Maven artifact, whose processor jars the key already pins (ADR-0020).
 3. **The host passes the class path it resolved** (ADR-0006): the Gradle plugin the resolved
-   artifacts of the compile class path with their component identities, standalone mode the
-   artifacts of its Maven resolution with the SHA-256 the lock recorded. Ingot never resolves it
-   again.
-4. **Gradle remembers the class path per build.** `ingotCompile` records the class path lines of
-   the output it stored, or found already stored, in `.gradle/ingot/classpaths/<planned key>` of
-   the root project. The next configuration reads that record, computes the effective key and
-   consumes the entry when it exists, and when every package the record names by key is the
-   output this build consumes. Without a record the package is built as a project once more,
-   and its `ingotCompile` finds the entry another project stored when the class paths agree,
-   compiling nothing with Ingot. `-Pingot.refresh=true` ignores the records, so a change of
-   build logic that changes the class path of packages takes effect.
-5. **A package compiled against a pending package** compiles, in its `ingotCompile`, against
-   that package's stored output instead of the project's classes, after that package's
-   `ingotCompile`. Its output is then the same whether its dependency was pending or binary.
-6. **Cache directories carry the semantics** (ING-33): export and import compute an entry's key
+   artifacts of the compile class path with their component identities, plus any file of the
+   source set's class path outside a configuration; standalone mode the artifacts of its Maven
+   resolution with the SHA-256 the lock recorded. Ingot never resolves it again.
+4. **The lock records the class path.** A Gradle build without `ingot.locked` records the Maven
+   artifacts of each such package's class path in `ingot.lock`, `[[classpath]]` entries
+   (package, artifact, version, hash), as it records processor jars. The configuration computes
+   the default effective key from them and from the keys of the closure's outputs, without
+   resolving anything, so another checkout of the same lock with a warm `INGOT_HOME` (a CI job)
+   consumes the output at once. Standalone mode needs no such entries: its class path is its
+   `[[maven]]` section, and its key uses the same line format and order.
+5. **The machine records the class path per checkout, outside it.** `ingotCompile` and
+   `ingotCheck` also record the class path lines under
+   `$INGOT_HOME/bindings/<SHA-256 of the checkout's real path>/<planned key>`. The configuration
+   prefers that record to the lock's key when there is one, for a locked build whose class path
+   differs from the lock. Nothing is ever read from the checkout, so a committed or planted file
+   cannot choose bytecode. `-Pingot.refresh=true` ignores the records.
+6. **Checked on every build.** A package consumed this way also has a project without sources
+   whose `ingotCheck` resolves its class path again, as `ingotCompile` would, and compares the
+   key with the output consumed; every `JavaCompile` task of the build's own projects runs after
+   it. On a difference (a platform added, a repository serving other bytes, an edited lock or a
+   forged record), it compiles and records the output of the class path Gradle resolves now and
+   fails the build with "run the build again": no task compiles against, or runs, the other
+   output, and the next build consumes the right one. The check is an ordinary incremental task,
+   up to date while its class path does not change. So the records of rules 4 and 5 are hints:
+   a wrong one can only cost one failed build.
+7. **Every output is consumed only with the outputs it was compiled against.** The configuration
+   consumes an output only when every package its class path names by key is the output the
+   build consumes, or a package the build compiles from source. A package compiled against a
+   pending package compiles, in its `ingotCompile`, against that package's stored output instead
+   of the project's classes, after that package's `ingotCompile`.
+8. **Cache directories carry the semantics** (ING-33): export and import compute an entry's key
    again from the lock and the recorded class path; a record whose class path does not give its
-   name, or a record of a package with Maven artifacts without a class path, is not this lock's
-   and is not imported. An output is imported only when every package its class path names by
-   key is imported with it or present. The class path lines are a claim of the writer, trusted
-   on the same terms as the output (`--trust-outputs`).
-7. **Prebuilt jars are unchanged** (ADR-0027): only a package Ingot compiles alone is eligible,
+   name, has a malformed line, or belongs to a package with Maven artifacts without a class path,
+   is not imported. An output is imported only when every package its class path names by key is
+   imported with it or present. The class path lines are a claim of the writer, trusted on the
+   same terms as the output (`--trust-outputs`).
+9. **Prebuilt jars are unchanged** (ADR-0027): only a package Ingot compiles alone is eligible,
    so its statement's closure digest and its key are both planned. A package with Maven
    artifacts is never eligible, as before.
-8. **Old entries.** An entry of a package with Maven artifacts under its planned key, written
-   before this decision, is never read again; prune removes it after the grace period even
-   while its trees are locked.
+10. **Old entries.** An entry of a package with Maven artifacts under its planned key, written
+    before this decision, is never read again; prune removes it after the grace period even
+    while its trees are locked, as it removes an entry whose record cannot be read. Every other
+    entry whose trees are locked is kept.
 
 ## Consequences
 
 ### Positive
-- No build-order dependence: a project consumes bytecode compiled against the class path its
-  own build resolves, in every order and with a clean or a shared cache.
-- Projects whose effective class paths agree still share one output (the same entry, written
-  once).
+- No build-order dependence and no stale bytecode: a build consumes only an output compiled
+  against the class path it resolves, in every order, with a clean or a shared cache, and after
+  build logic changes.
+- Projects whose effective class paths agree share one output (the same entry, written once),
+  and a fresh checkout of a lock with recorded class paths consumes it without compiling.
 - Standalone mode, which compiles against the whole project's Maven class path, gets the same
   guarantee.
 - Packages without Maven artifacts, the common case of the generated benchmark graphs, keep
   their keys and their hits.
 
 ### Negative
-- The first build of each project compiles its packages that need Maven artifacts as Gradle
-  projects once, even when another project already stored the same output. Before, it consumed
-  the jar at once (and could consume the wrong one). A fresh CI checkout pays this on every run,
-  since `.gradle/` is not part of the checkout; outputs restored with a cache directory are found
-  by `ingotCompile` instead of compiled by Ingot, but the Gradle compile remains.
-- Standalone projects with different Maven class paths no longer share outputs of packages with
-  Maven artifacts, even when the package's own artifacts are the same: the class path is the
-  project's.
+- Each binary package with Maven artifacts has a project without sources and an `ingotCheck`
+  task: configuration of one more project, and a resolution and a hash of its class path when
+  the check is not up to date. IDEs show these empty projects.
+- A project whose lock records no class path for a package (its first build, or another lock)
+  compiles the package as a Gradle project once, even when the machine holds the same output.
+- A build without `ingot.locked` writes `[[classpath]]` entries into `ingot.lock`, as it writes
+  processor entries; the diff is reviewed and committed.
+- **Known limit: standalone over-keying.** Standalone mode compiles a package against the whole
+  project's Maven compile class path, not the package's own artifacts, so two standalone
+  projects share an output of a package with Maven artifacts only when their whole Maven class
+  paths agree. The key states what was compiled against; narrowing the class path to the
+  package's own graph is a separate change.
 
 ### Risks
-- A record can go stale within one project: changing build logic that changes a package's class
-  path (adding a platform to every project) keeps the recorded output until
-  `-Pingot.refresh=true` or a deleted `.gradle/`. Mitigation: documented; the cross-project case,
-  the reported bug, cannot happen, since every project resolves its own record. Checking the
-  record on every build would need the synthesized project and a resolution per package.
+- A check that never runs: `ingotCheck` orders `JavaCompile` tasks only. A Kotlin or Groovy
+  compile task that does not depend on `compileJava`, or a task that reads the jar without
+  compiling, is not ordered after it. Mitigation: documented; Java compiles run first in the
+  usual layouts.
+- A member of the workspace that a binary package compiles against cannot wait for that
+  package's check, since the check needs the member's classes: its own compile is not ordered
+  after the check.
 - The class path lines of a cache directory cannot be checked without the artifacts. Mitigation:
-  outputs of a cache directory are trusted only from a trusted writer (ING-33), as before.
+  outputs of a cache directory are trusted only from a trusted writer (ING-33), as before, and
+  `ingotCheck` checks the output consumed against what Gradle resolves.
 
 ## Alternatives Considered
 
@@ -112,11 +146,15 @@ anything. Only a task knows the class path Gradle resolved.
 - Resolve the class path during configuration: rejected, Ingot does not resolve Maven artifacts
   in the bridges (ADR-0009, ADR-0006), and Gradle cannot resolve the synthesized project's
   configuration in the value source.
-- One record per machine (in `$INGOT_HOME`) keyed by the planned key: rejected, it reintroduces
-  the bug, the last project to build would decide for the others.
-- Always build packages with Maven artifacts as projects and swap the compile for the cached
-  jar at execution: rejected for now, it changes what IDEs import and how Gradle wires project
-  variants, a larger change than this fix.
+- One record per machine keyed by the planned key alone: rejected, it reintroduces the bug, the
+  last project to build would decide for the others.
+- Records in the checkout (`.gradle/ingot/classpaths`, the first iteration): rejected, a file the
+  project controls chose bytecode, and a stale record ran old bytecode after build logic changed.
+- Check against the consumer's own compile class path instead of the package's: rejected, a
+  consumer that depends on a newer version directly would never match the package's class path,
+  and the check would fail on every other build.
+- Class path order in the key (the first iteration): rejected, the lock cannot state the order a
+  host resolves, so a key from the lock would never match.
 - Hash path, size and modification time of each jar (the issue's first sketch): rejected, paths
   differ between machines and projects, which would split outputs of identical class paths.
 
@@ -126,7 +164,9 @@ anything. Only a task knows the class path Gradle resolved.
   ING-32 and ING-33 amendments, ADR-0018, ADR-0020, ADR-0027
 - `ingot-core`: `output/OutputCache.java` (`effective`), `output/CompileClasspath.java`,
   `output/OutputTransport.java`
-- `ingot-gradle-plugin`: `StoreOutput.java`, `ClasspathBindings.java`, `ResolveBuild.java`
+- `ingot-gradle-plugin`: `StoreOutput.java` (`ingotCompile`, `ingotCheck`), `ClasspathBindings.java`,
+  `ResolveBuild.java`, `ConfigureProject.java`
+- `ingot-core`: `lock/ClasspathLockEntry.java`, `output/ClasspathPins.java`
 - `ingot-build`: `StandaloneBuild.java`
 - [gradle-plugin.md](../gradle-plugin.md#binary-mode), [store.md](../store.md#compiled-outputs),
-  [cache.md](../cache.md)
+  [cache.md](../cache.md), [lockfile.md](../lockfile.md#class-paths-of-compiled-packages)

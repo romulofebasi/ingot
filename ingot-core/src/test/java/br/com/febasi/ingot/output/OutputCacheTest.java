@@ -335,8 +335,8 @@ class OutputCacheTest {
         assertEquals(List.of("com.acme:helper:1.0.0"), d.dependencies());
         assertThrows(IllegalArgumentException.class, () -> cache.ensure(m, plan));
 
-        Output storedD = cache.store(d, new CompileClasspath().file("helper", helperClasses), List.of()).orElseThrow();
-        Output storedM = cache.store(m, new CompileClasspath().file("helper", helperClasses)
+        Output storedD = cache.store(d, new CompileClasspath().file(helperClasses), List.of()).orElseThrow();
+        Output storedM = cache.store(m, new CompileClasspath().file(helperClasses)
                 .output(storedD, jar(cache, storedD)), List.of()).orElseThrow();
 
         assertTrue(cache.verify(storedD));

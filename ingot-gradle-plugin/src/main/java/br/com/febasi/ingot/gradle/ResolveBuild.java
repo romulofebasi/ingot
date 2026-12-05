@@ -132,8 +132,8 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                 }
             }
             Binary binary = mode.equals(IngotSettings.BINARY)
-                    ? new Binary(home, r, verify, workspace, ClasspathBindings.directory(root), getParameters().getRefresh().get(),
-                            fromSource)
+                    ? new Binary(home, r, verify, workspace, ClasspathBindings.directory(home, root),
+                            getParameters().getRefresh().get(), fromSource)
                     : null;
             List<IngotBuild.Package> packages = new ArrayList<>();
             for (ResolvedPackage p : r.resolution().packages()) {
@@ -165,6 +165,11 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                     if (available != null) {
                         consumed = IngotBuild.BINARY;
                         repository = binary.cache.repository(available).toString();
+                        if (!o.maven().isEmpty()) {
+                            // ING-74: ingotCheck resolves its class path again before anything compiles against it.
+                            output = Base64.getEncoder().encodeToString(o.encode().getBytes(StandardCharsets.UTF_8)) + ":"
+                                    + available.key();
+                        }
                     } else {
                         consumed = IngotBuild.PENDING;
                         output = Base64.getEncoder().encodeToString(o.encode().getBytes(StandardCharsets.UTF_8));
@@ -181,7 +186,7 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                     .map(m -> new IngotBuild.Member(m.path(), m.directory().toAbsolutePath().normalize().toString(), "")).toList();
             IngotBuild build = new IngotBuild(packages, members);
 
-            if (!build.projects().isEmpty()) {
+            if (!build.synthesized().isEmpty()) {
                 Files.createDirectories(Path.of(getParameters().getBuildRoot().get()));
             }
             return build.encode();
@@ -206,6 +211,7 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
         private final Path bindings;
         private final boolean refresh;
         private final Set<String> fromSource;
+        private final br.com.febasi.ingot.lock.Lockfile lock;
         private final Map<String, Optional<Output>> consumed = new HashMap<>();
 
         Binary(Path home, Workspace.LockResult r, boolean verify, Workspace workspace, Path bindings, boolean refresh,
@@ -219,6 +225,7 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
             this.bindings = bindings;
             this.refresh = refresh;
             this.fromSource = fromSource;
+            this.lock = r.lockfile();
         }
 
         /**
@@ -238,23 +245,36 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
             if (o.maven().isEmpty()) {
                 return available(o) ? o : null;
             }
-            // ING-74: the output is keyed by the class path Gradle resolved for it in this build,
-            // which only an earlier ingotCompile knows; -Pingot.refresh=true resolves it once more.
+            // ING-74: the output is keyed by the class path Gradle resolves for it, which only a task
+            // knows. The key ingot.lock records ([[classpath]]) stands for it, unless this machine
+            // recorded another class path for this checkout; ingotCheck checks either one against
+            // what Gradle resolves before anything compiles against it. -Pingot.refresh=true
+            // ignores this machine's records.
+            Map<String, String> closure = new HashMap<>();
+            for (String c : o.closure()) {
+                Output d = fromSource.contains(c) ? null : consumable(plan.get(c));
+                if (d != null) {
+                    closure.put(plan.get(c).module(), d.key());
+                } else if (!fromSource.contains(c)) {
+                    return null;
+                }
+            }
             Optional<Output> bound = refresh ? Optional.empty() : ClasspathBindings.read(bindings, o);
-            if (bound.isEmpty()) {
+            Optional<Output> chosen = bound.isPresent() ? bound : OutputCache.pinned(o, closure, lock);
+            if (chosen.isEmpty()) {
                 return null;
             }
-            Output e = bound.get();
+            Output e = chosen.get();
             // Every package it was compiled against must be the output this build consumes, unless
             // the build compiles that package from source.
-            Map<String, String> against = OutputCache.packageKeys(e);
-            for (String c : o.closure()) {
-                if (fromSource.contains(c)) {
-                    continue;
-                }
-                Output d = consumable(plan.get(c));
-                String key = against.get(plan.get(c).module());
-                if (d == null || !d.key().equals(key)) {
+            Map<String, String> against;
+            try {
+                against = OutputCache.packageKeys(e);
+            } catch (br.com.febasi.ingot.IngotException malformed) {
+                return null;
+            }
+            for (Map.Entry<String, String> c : closure.entrySet()) {
+                if (!c.getValue().equals(against.get(c.getKey()))) {
                     return null;
                 }
             }

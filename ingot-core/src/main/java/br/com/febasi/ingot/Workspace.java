@@ -6,6 +6,7 @@ import br.com.febasi.ingot.bundle.Provenance;
 import br.com.febasi.ingot.freshness.Freshness;
 import br.com.febasi.ingot.freshness.FreshnessRecords;
 import br.com.febasi.ingot.lock.LockEntry;
+import br.com.febasi.ingot.lock.ClasspathLockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.lock.ProcessorLockEntry;
 import br.com.febasi.ingot.lock.ProcessorPath;
@@ -608,7 +609,13 @@ public final class Workspace {
         // so a hand edit of them still fails their digest.
         List<ProcessorPath> paths = existing.map(Lockfile::processorPaths).orElse(List.of()).stream()
                 .filter(r -> processing.contains(r.pkg())).toList();
-        Lockfile next = new Lockfile(entries, "", existing.map(Lockfile::maven).orElse(null), pinned, paths).withInputs(resolutionRoot());
+        // ING-74: the class paths a bridge recorded are kept for the packages still in the build list.
+        Set<String> listed = new HashSet<>();
+        packages.forEach(p -> listed.add(p.path()));
+        List<ClasspathLockEntry> classpaths = existing.map(Lockfile::classpaths).orElse(List.of()).stream()
+                .filter(e -> listed.contains(e.pkg())).toList();
+        Lockfile next = new Lockfile(entries, "", existing.map(Lockfile::maven).orElse(null), pinned, paths, classpaths)
+                .withInputs(resolutionRoot());
         if (locked) {
             // --locked guards the build list. A lock that only lacks the current inputs digest
             // (written by Ingot 0.2.0, or before a manifest edit that left the build list as

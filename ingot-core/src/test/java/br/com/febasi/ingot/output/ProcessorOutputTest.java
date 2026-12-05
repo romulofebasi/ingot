@@ -125,7 +125,7 @@ class ProcessorOutputTest {
     private Path store(Path home, Output o, Map<String, Output> plan, List<Path> classpath, String processor) throws IOException {
         OutputCache cache = new OutputCache(home, JDK, w -> {});
         CompileClasspath cp = new CompileClasspath();
-        classpath.forEach(p -> cp.file(p.getFileName().toString(), p));
+        classpath.forEach(p -> cp.file(p));
         cache.store(o, cp, List.of(processorJar(processor)));
         return cache.entry(o).resolve(o.jar());
     }

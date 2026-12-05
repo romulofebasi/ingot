@@ -90,19 +90,23 @@ class EffectiveClasspathKeyTest {
     }
 
     @Test
-    void theEffectiveKeyNamesEveryEntryOfTheClassPathInOrder() {
+    void theEffectiveKeyNamesEveryEntryOfTheClassPathInCanonicalOrder() {
         Output d = plan(workerHome).get(DECIMAL);
-        String a = "maven com.acme:helper:1.0.0 sha256:" + "a".repeat(64);
-        String b = "maven com.acme:helper:2.0.0 sha256:" + "a".repeat(64);
-        String c = "maven com.acme:helper:1.0.0 sha256:" + "b".repeat(64);
-        String other = "maven com.acme:other:1.0.0 sha256:" + "c".repeat(64);
+        String a = "maven com.acme:helper 1.0.0 sha256:" + "a".repeat(64);
+        String b = "maven com.acme:helper 2.0.0 sha256:" + "a".repeat(64);
+        String c = "maven com.acme:helper 1.0.0 sha256:" + "b".repeat(64);
+        String other = "maven com.acme:other 1.0.0 sha256:" + "c".repeat(64);
+        String file = "file sha256:" + "d".repeat(64);
         String key = OutputCache.effective(d, List.of(a, other)).key();
 
         assertNotEquals(d.key(), key);
         assertEquals(key, OutputCache.effective(d, List.of(a, other)).key(), "the same class path, the same key");
         assertNotEquals(key, OutputCache.effective(d, List.of(b, other)).key(), "another version");
         assertNotEquals(key, OutputCache.effective(d, List.of(c, other)).key(), "other bytes under the same coordinates");
-        assertNotEquals(key, OutputCache.effective(d, List.of(other, a)).key(), "another order");
+        assertEquals(key, OutputCache.effective(d, List.of(other, a)).key(), "the order the host lists them in plays no part");
+        assertEquals(List.of(a, other, file), OutputCache.effective(d, List.of(file, other, a)).classpath(),
+                "packages, then Maven artifacts, then other files");
+        assertNotEquals(key, OutputCache.effective(d, List.of(a, other, file)).key(), "one entry more");
         assertNotEquals(key, OutputCache.effective(d, List.of(a)).key(), "one entry fewer");
         assertNotEquals(key, OutputCache.effective(plan(tmp.resolve("other-jdk-home")).get(MONEY), List.of(a, other)).key(),
                 "another package");
@@ -111,13 +115,40 @@ class EffectiveClasspathKeyTest {
     }
 
     @Test
+    void theClassPathRecordedInTheLockGivesTheKeyTheHostComputedAndSurvivesALockRewrite() throws Exception {
+        OutputCache cache = new OutputCache(workerHome, w -> {});
+        Map<String, Output> plan = plan(workerHome);
+        Output d = cache.store(plan.get(DECIMAL), new CompileClasspath().maven("com.acme:helper", "2.0.0", helper2), List.of())
+                .orElseThrow();
+        Output m = cache.store(plan.get(MONEY), new CompileClasspath().maven("com.acme:helper", "2.0.0", helper2)
+                .output(d, cache.jar(d)), List.of()).orElseThrow();
+        assertTrue(OutputCache.pinned(plan.get(DECIMAL), Map.of(), br.com.febasi.ingot.lock.Lockfile.read(worker).orElseThrow())
+                .isEmpty(), "nothing recorded yet");
+
+        assertTrue(ClasspathPins.record(worker, d));
+        assertTrue(ClasspathPins.record(worker, m));
+        assertFalse(ClasspathPins.record(worker, m), "unchanged: not written again");
+        br.com.febasi.ingot.lock.Lockfile lock = br.com.febasi.ingot.lock.Lockfile.read(worker).orElseThrow();
+
+        assertEquals(d.key(), OutputCache.pinned(plan.get(DECIMAL), Map.of(), lock).orElseThrow().key());
+        assertEquals(m.key(), OutputCache.pinned(plan.get(MONEY), Map.of(d.module(), d.key()), lock).orElseThrow().key(),
+                "the same canonical lines, whoever lists them");
+        assertTrue(OutputCache.pinned(plan.get(MONEY), Map.of(), lock).isEmpty(), "a package of the closure without a key");
+        assertEquals(lock, br.com.febasi.ingot.lock.Lockfile.parse("ingot.lock", lock.render()));
+        assertTrue(lock.render().contains("[[classpath]]"), lock.render());
+
+        Workspace.LockResult again = new Workspace(worker, new GitSource(workerHome, new GitRunner(), w -> {})).lock(false, true);
+        assertEquals(lock.classpaths(), again.lockfile().classpaths(), "ingot lock keeps the recorded class paths");
+    }
+
+    @Test
     void hostsThatResolveDifferentJarsStoreTwoOutputsAndTheSameJarsShareOne() throws Exception {
         OutputCache cache = new OutputCache(workerHome, w -> {});
         Output d = plan(workerHome).get(DECIMAL);
 
-        Output first = cache.store(d, new CompileClasspath().maven("com.acme:helper:1.0.0", helper1), List.of()).orElseThrow();
-        Output raised = cache.store(d, new CompileClasspath().maven("com.acme:helper:2.0.0", helper2), List.of()).orElseThrow();
-        Output again = cache.store(d, new CompileClasspath().maven("com.acme:helper:1.0.0", helper1), List.of()).orElseThrow();
+        Output first = cache.store(d, new CompileClasspath().maven("com.acme:helper", "1.0.0", helper1), List.of()).orElseThrow();
+        Output raised = cache.store(d, new CompileClasspath().maven("com.acme:helper", "2.0.0", helper2), List.of()).orElseThrow();
+        Output again = cache.store(d, new CompileClasspath().maven("com.acme:helper", "1.0.0", helper1), List.of()).orElseThrow();
 
         assertNotEquals(first.key(), raised.key());
         assertEquals(first.key(), again.key());
@@ -130,27 +161,27 @@ class EffectiveClasspathKeyTest {
     void aJarOfTheOutputCacheEntersTheClassPathByItsEntryKey() throws Exception {
         OutputCache cache = new OutputCache(workerHome, w -> {});
         Map<String, Output> plan = plan(workerHome);
-        Output d = cache.store(plan.get(DECIMAL), new CompileClasspath().maven("com.acme:helper:1.0.0", helper1), List.of())
+        Output d = cache.store(plan.get(DECIMAL), new CompileClasspath().maven("com.acme:helper", "1.0.0", helper1), List.of())
                 .orElseThrow();
 
-        CompileClasspath byModule = new CompileClasspath().module(d.module(), cache.jar(d), cache.root());
+        CompileClasspath byModule = new CompileClasspath().module(d.group() + ":" + d.name(), d.version(), cache.jar(d), cache.root());
         CompileClasspath byOutput = new CompileClasspath().output(d, cache.jar(d));
 
         assertEquals(List.of("package " + d.module() + " " + d.key()), byModule.lines());
         assertEquals(byOutput.lines(), byModule.lines());
         assertEquals(Map.of(d.module(), d.key()), OutputCache.packageKeys(OutputCache.effective(plan.get(MONEY), byModule.lines())));
-        assertTrue(new CompileClasspath().module("com.acme:helper:1.0.0", helper1, cache.root()).lines().getFirst()
-                .startsWith("maven com.acme:helper:1.0.0 sha256:"));
+        assertTrue(new CompileClasspath().module("com.acme:helper", "1.0.0", helper1, cache.root()).lines().getFirst()
+                .startsWith("maven com.acme:helper 1.0.0 sha256:"));
     }
 
     @Test
     void anOutputCompiledByAHostTravelsThroughACacheDirectoryUnderItsEffectiveKey() throws Exception {
         OutputCache cache = new OutputCache(workerHome, w -> {});
         Map<String, Output> plan = plan(workerHome);
-        Output d = cache.store(plan.get(DECIMAL), new CompileClasspath().maven("com.acme:helper:2.0.0", helper2), List.of())
+        Output d = cache.store(plan.get(DECIMAL), new CompileClasspath().maven("com.acme:helper", "2.0.0", helper2), List.of())
                 .orElseThrow();
         Output m = cache.store(plan.get(MONEY), new CompileClasspath().output(d, cache.jar(d))
-                .maven("com.acme:helper:2.0.0", helper2), List.of()).orElseThrow();
+                .maven("com.acme:helper", "2.0.0", helper2), List.of()).orElseThrow();
         Path dir = tmp.resolve("cache");
         CacheTransport.Exported exported = new CacheTransport(new Workspace(worker, new GitSource(workerHome, new GitRunner(), w -> {})),
                 w -> {}).export(dir, "t", false);
@@ -173,13 +204,13 @@ class EffectiveClasspathKeyTest {
     @Test
     void aClassPathChangedInTheRecordIsNotImported() throws Exception {
         OutputCache cache = new OutputCache(workerHome, w -> {});
-        Output d = cache.store(plan(workerHome).get(DECIMAL), new CompileClasspath().maven("com.acme:helper:2.0.0", helper2),
+        Output d = cache.store(plan(workerHome).get(DECIMAL), new CompileClasspath().maven("com.acme:helper", "2.0.0", helper2),
                 List.of()).orElseThrow();
         Path dir = tmp.resolve("cache");
         new CacheTransport(new Workspace(worker, new GitSource(workerHome, new GitRunner(), w -> {})), w -> {}).export(dir, "t", false);
         // A writer claims the output was compiled against helper 1.0.0, keeping the entry's name.
         Path record = dir.resolve("outputs").resolve(d.key()).resolve(OutputCache.RECORD);
-        Files.writeString(record, Files.readString(record).replace("com.acme:helper:2.0.0", "com.acme:helper:1.0.0"));
+        Files.writeString(record, Files.readString(record).replace("com.acme:helper 2.0.0", "com.acme:helper 1.0.0"));
 
         Path ci = tmp.resolve("ci");
         Files.createDirectories(ci);
@@ -196,10 +227,10 @@ class EffectiveClasspathKeyTest {
     void aRecordThatNamesAPathInsteadOfAKeyIsRefusedBeforeAnyPathIsResolved() throws Exception {
         OutputCache cache = new OutputCache(workerHome, w -> {});
         Map<String, Output> plan = plan(workerHome);
-        Output d = cache.store(plan.get(DECIMAL), new CompileClasspath().maven("com.acme:helper:2.0.0", helper2), List.of())
+        Output d = cache.store(plan.get(DECIMAL), new CompileClasspath().maven("com.acme:helper", "2.0.0", helper2), List.of())
                 .orElseThrow();
         Output m = cache.store(plan.get(MONEY), new CompileClasspath().output(d, cache.jar(d))
-                .maven("com.acme:helper:2.0.0", helper2), List.of()).orElseThrow();
+                .maven("com.acme:helper", "2.0.0", helper2), List.of()).orElseThrow();
         Path dir = tmp.resolve("cache");
         new CacheTransport(new Workspace(worker, new GitSource(workerHome, new GitRunner(), w -> {})), w -> {}).export(dir, "t", false);
         // A writer leaves decimal out and names an existing directory instead of a key, as the entry money
@@ -226,14 +257,16 @@ class EffectiveClasspathKeyTest {
                 warnings::add).importFrom(dir, true, 0);
 
         assertEquals(0, imported.outputs(), "money's closure is not in the cache: " + warnings);
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("not the key of a compiled output") || w.contains("not a class path entry")),
+                warnings.toString());
         assertFalse(Files.exists(ciHome.resolve(OutputCache.DIRECTORY).resolve(name)));
     }
 
-    /** The key {@code planned} would have under {@code lines}, computed the way ING-74 first did, without checking the lines. */
+    /** The key {@code planned} would have under {@code lines}, computed without checking the lines, as a writer can. */
     private static String forgedKey(Output planned, List<String> lines) {
-        StringBuilder key = new StringBuilder(Output.SCHEMA).append(" effective\nplanned ").append(planned.key()).append('\n');
-        lines.forEach(l -> key.append("classpath ").append(l).append('\n'));
-        return OutputCache.sha256(key.toString());
+        List<String> sorted = new java.util.ArrayList<>(lines);
+        sorted.sort(CompileClasspath.ORDER);
+        return OutputCache.effectiveKey(planned.key(), sorted);
     }
 
     private static void deleteTree(Path root) throws IOException {
@@ -251,7 +284,7 @@ class EffectiveClasspathKeyTest {
         Output d = plan(workerHome).get(DECIMAL);
         // As Ingot before ING-74 stored it: the planned key, no class path in the record.
         cache.publish(d, JavaCompilation.compile(d, List.of(helper1), List.of()));
-        Output kept = cache.store(d, new CompileClasspath().maven("com.acme:helper:1.0.0", helper1), List.of()).orElseThrow();
+        Output kept = cache.store(d, new CompileClasspath().maven("com.acme:helper", "1.0.0", helper1), List.of()).orElseThrow();
         assertTrue(cache.present(d));
 
         StoreMaintenance.prune(new GitSource(workerHome, new GitRunner(), w -> {}), Instant.now().plusSeconds(3600));

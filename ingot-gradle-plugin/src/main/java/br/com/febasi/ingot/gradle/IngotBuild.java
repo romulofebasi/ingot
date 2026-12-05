@@ -45,8 +45,10 @@ final class IngotBuild {
      * @param provides Maven coordinates ({@code group:artifact}) this package replaces in every configuration
      * @param mode how the build consumes it: {@link #SOURCE}, {@link #BINARY} or {@link #PENDING}
      * @param repository the Maven repository of its compiled output for {@link #BINARY}, empty otherwise
-     * @param output the Base64 of the {@link Output} the {@code ingotCompile} task stores for
-     *     {@link #PENDING}, empty otherwise
+     * @param output the Base64 of the planned {@link Output} the {@code ingotCompile} task stores
+     *     for {@link #PENDING}; for a {@link #BINARY} package whose class path Gradle resolves
+     *     (ING-74), that Base64, a colon and the key of the output consumed, which
+     *     {@code ingotCheck} checks; empty otherwise
      * @param kinds {@code <label> <target>} for each entry of {@code dependencies} (a package path)
      *     or {@code maven} ({@code group:artifact:version}) that is not {@code compile}, with
      *     {@link DependencyKind#label()} (ADR-0017)
@@ -100,6 +102,32 @@ final class IngotBuild {
             return !BINARY.equals(mode);
         }
 
+        /**
+         * A module of the output cache compiled against a class path Gradle resolves (ING-74): it
+         * also has a project without sources whose {@code ingotCheck} resolves that class path
+         * again and checks it against the output consumed.
+         */
+        boolean checked() {
+            return BINARY.equals(mode) && !output.isEmpty();
+        }
+
+        /** Whether the build has a project for it: {@link #project()} or {@link #checked()}. */
+        boolean synthesized() {
+            return project() || checked();
+        }
+
+        /** The Base64 of the planned output, for {@link #PENDING} and {@link #checked()}. */
+        String plannedOutput() {
+            int colon = output.indexOf(':');
+            return colon < 0 ? output : output.substring(0, colon);
+        }
+
+        /** The key of the output a {@link #checked()} package is consumed as, empty otherwise. */
+        String consumedKey() {
+            int colon = output.indexOf(':');
+            return colon < 0 ? "" : output.substring(colon + 1);
+        }
+
         /** {@code group:name:version}. */
         String module() {
             return coordinate(path) + ":" + version;
@@ -148,6 +176,11 @@ final class IngotBuild {
     /** The packages that are projects of the build. */
     List<Package> projects() {
         return packages.values().stream().filter(Package::project).toList();
+    }
+
+    /** The packages that have a project in the build: {@link #projects()} and the {@link Package#checked()} ones. */
+    List<Package> synthesized() {
+        return packages.values().stream().filter(Package::synthesized).toList();
     }
 
     Optional<Package> find(String path) {

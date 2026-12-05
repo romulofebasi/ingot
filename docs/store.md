@@ -42,6 +42,7 @@ $INGOT_HOME
 ├── build/
 │   ├── <key>/                        one compiled package (binary mode, ING-32)
 │   └── tmp/                          outputs being written
+├── bindings/<checkout>/<key>         class paths Gradle resolved per checkout (ING-74)
 └── projects/<key>                    projects that use this home, for prune
 ```
 
@@ -226,9 +227,11 @@ and the package's `module` name, which its jar's manifest names as `Automatic-Mo
 unless the package has a `module-info.java` ([manifest](manifest.md#package)). A package with
 Maven artifacts in that closure is compiled by the host build, and its entry is named by its
 effective key instead: the SHA-256 of that planned key and of every entry of the class path the
-host compiled it against, in order, each with its digest (a Maven artifact by its coordinates as
-resolved and the SHA-256 of its file, a package by the key of its entry), so two projects that
-resolve different artifacts never share it
+host compiled it against, each with its digest, in one canonical format and order (packages by
+the key of their entry, then Maven artifacts by their coordinates as resolved and the SHA-256 of
+their file, then any other file by the SHA-256 of its content, each group sorted), so two
+projects that resolve different artifacts never share it, and the key `ingot.lock` records
+for it (`[[classpath]]`) is the key the host computes
 ([ADR-0032](adr/0032-outputs-keyed-by-the-effective-class-path.md)). The record names that class
 path (`classpath` lines). An entry holds:
 
@@ -394,7 +397,11 @@ the project is already recorded. Prune then:
 4. Removes every compiled output whose record names a tree that no lock references: the
    package itself or any package it was compiled against. An output compiled against
    `decimal-java 0.9.0` goes when no lock selects that version any more, even if `money-java`
-   is still used with another `decimal-java`.
+   is still used with another `decimal-java`. Two more kinds of output go after the grace
+   period although their trees are locked: one whose record cannot be read (nothing can tell
+   which trees it was compiled from, and no build can verify it), and one of a package with
+   Maven artifacts stored under its planned key by Ingot before ING-74, which no build reads.
+   Every other output whose trees are locked is kept.
 
 Mirrors in `git/` are never removed, so a pruned tree that is needed again is extracted from
 its mirror without the network.

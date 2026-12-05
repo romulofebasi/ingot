@@ -122,7 +122,12 @@ public final class OutputTransport {
             } catch (IngotException e) {
                 continue;
             }
-            Output expected = expected(record, resolution, sources);
+            Output expected;
+            try {
+                expected = expected(record, resolution, sources);
+            } catch (IngotException e) {
+                continue;
+            }
             if (expected == null || !expected.key().equals(key)) {
                 continue;
             }
@@ -183,9 +188,13 @@ public final class OutputTransport {
             if (!r.compiler().isEmpty()) {
                 plan(r.compiler(), resolution, sources).values().forEach(o -> used.add(o.key()));
                 // ING-74: an output compiled by a host is used under the key its class path gives.
-                Output e = expected(r, resolution, sources);
-                if (e != null) {
-                    used.add(e.key());
+                try {
+                    Output e = expected(r, resolution, sources);
+                    if (e != null) {
+                        used.add(e.key());
+                    }
+                } catch (IngotException ignored) {
+                    // Reported with its entry below.
                 }
             }
         }
@@ -206,7 +215,16 @@ public final class OutputTransport {
                         + " names no JDK, so its key cannot be computed again");
                 continue;
             }
-            Output expected = expected(record, resolution, sources);
+            Output expected;
+            try {
+                expected = expected(record, resolution, sources);
+                if (expected != null) {
+                    OutputCache.packageKeys(expected);
+                }
+            } catch (IngotException refused) {
+                skipOrFail(entry, used.contains(name), entry + "/" + OutputCache.RECORD + " is refused: " + refused.getMessage());
+                continue;
+            }
             if (expected == null || !expected.key().equals(name)) {
                 continue;
             }
@@ -347,6 +365,9 @@ public final class OutputTransport {
         String key = compiledAgainst.get(planned.module());
         if (key == null) {
             return found.containsKey(planned.path()) || cache.present(planned);
+        }
+        if (!KEY.matcher(key).matches()) {
+            return false;
         }
         Valid v = found.get(planned.path());
         return v != null && v.output().key().equals(key) || Files.isDirectory(cache.root().resolve(key), LinkOption.NOFOLLOW_LINKS);

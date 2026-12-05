@@ -279,12 +279,13 @@ public final class StandaloneBuild {
         CompileClasspath classpath = new CompileClasspath();
         for (String c : o.closure()) {
             Path jar = compiled(plan.get(c), plan, cache, maven, processorPaths, options, done, visiting);
-            classpath.module(plan.get(c).module(), jar, cache.root());
+            Output d = plan.get(c);
+            classpath.module(d.group() + ":" + d.name(), d.version(), jar, cache.root());
         }
         if (!o.selfContained()) {
             for (MavenArtifact a : maven.artifacts()) {
                 if (MavenScope.COMPILE.includes(a.scope())) {
-                    classpath.maven(a.artifact() + ":" + a.version(), a.file(), a.hash());
+                    classpath.maven(a.artifact(), a.version(), a.file(), a.hash());
                 }
             }
         }

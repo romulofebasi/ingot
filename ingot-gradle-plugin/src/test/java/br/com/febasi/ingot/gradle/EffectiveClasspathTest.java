@@ -121,9 +121,9 @@ class EffectiveClasspathTest {
         BuildResult changed = gradle(app, home, "run").run();
 
         assertFalse(changed.getOutput().contains("compiled against helper 1"), "stale bytecode ran:\n" + changed.getOutput());
-        if (changed.getTasks().stream().anyMatch(t -> t.getOutcome() == TaskOutcome.FAILED)) {
-            assertTrue(changed.getOutput().contains("run the build again"), changed.getOutput());
-        }
+        assertEquals(TaskOutcome.FAILED, changed.task(":ingot:rates:ingotCheck").getOutcome(), changed.getOutput());
+        assertTrue(changed.getOutput().contains("run the build again"), changed.getOutput());
+        assertNull(changed.task(":compileJava"), "nothing compiled against the old output");
         assertCompiledAgainst(2, app, home);
     }
 
@@ -146,6 +146,18 @@ class EffectiveClasspathTest {
         BuildResult r = gradle(plain, home, "run").run();
 
         assertFalse(r.getOutput().contains("compiled against helper 2"), "a project file chose the bytecode:\n" + r.getOutput());
+        assertTrue(r.getOutput().contains("compiled against helper 1"), "a project file is not even read:\n" + r.getOutput());
+
+        // The same record planted where Ingot keeps them, in the Ingot home: at most a loud failure.
+        try (Stream<Path> dirs = Files.list(home.resolve("bindings"))) {
+            for (Path d : dirs.toList()) {
+                Files.writeString(d.resolve(planned), "ingot.classpath/1\n" + String.join("\n", raisedLines) + "\n");
+            }
+        }
+        BuildResult planted = gradle(plain, home, "run").run();
+        assertFalse(planted.getOutput().contains("compiled against helper 2"), "a planted record chose the bytecode:\n"
+                + planted.getOutput());
+        assertCompiledAgainst(1, plain, home);
     }
 
     @Test
@@ -161,6 +173,35 @@ class EffectiveClasspathTest {
 
         assertTrue(r.getOutput().contains("compiled against helper 2"), r.getOutput());
         assertNull(r.task(":ingot:rates:compileJava"), "the default key from ingot.lock finds the output:\n" + r.getOutput());
+    }
+
+    @Test
+    void aDirectoryAddedToTheClassPathByHandEntersTheKeyByItsContentNotItsPath() throws Exception {
+        Path home = tmp.resolve("home");
+        Path one = withExtra(consumer("one", false), "extra-one", "a");
+        Path two = withExtra(consumer("two", false), "extra-two", "a");
+        Path three = withExtra(consumer("three", false), "extra-three", "b");
+
+        assertCompiledAgainst(1, one, home);
+        assertCompiledAgainst(1, two, home);
+        assertEquals(1, outputs(home), "the same content under another path shares the output");
+        assertCompiledAgainst(1, three, home);
+        assertEquals(2, outputs(home), "other content is another class path");
+    }
+
+    /** Adds a directory holding {@code content} to the main compile class path of every Java project, rates included. */
+    private Path withExtra(Path consumer, String name, String content) throws IOException {
+        Path extra = tmp.resolve(name);
+        write(extra, "extra.txt", content);
+        Files.writeString(consumer.resolve("build.gradle.kts"), Files.readString(consumer.resolve("build.gradle.kts")) + """
+
+                allprojects {
+                    pluginManager.withPlugin("java") {
+                        extensions.getByType<SourceSetContainer>()["main"].compileClasspath += files("%s")
+                    }
+                }
+                """.formatted(extra.toString().replace("\\", "/")));
+        return consumer;
     }
 
     /** The planned key of rates for {@code consumer}, computed by the core from its lock, as the plugin does. */

@@ -8,33 +8,48 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * The effective compile class path of each package this build compiled with {@code ingotCompile}
- * (ING-74): one file per planned key under {@code .gradle/ingot/classpaths} of the root project,
- * holding the class path lines ({@code CompileClasspath#lines}). Only a task knows the class path
- * Gradle resolves; the next configuration reads it here to find the output under its effective key
- * ({@link OutputCache#effective}) without resolving anything. It belongs to this build, not to the
- * machine: another project resolves its own class path once and finds the shared output when the
- * two agree.
+ * The effective compile class path this machine resolved for a package of one checkout (ING-74,
+ * ADR-0032): one file per planned key under {@code $INGOT_HOME/bindings/<SHA-256 of the checkout's
+ * real path>/}, holding the class path lines ({@code CompileClasspath}). {@code ingotCompile} and
+ * {@code ingotCheck} write it; the next configuration prefers it to the class path
+ * {@code ingot.lock} records. It lives in the Ingot home, never in the checkout, so a file
+ * committed to a repository cannot choose bytecode; a forged record can at most make
+ * {@code ingotCheck} fail, since it checks the output against what Gradle resolves.
  */
 final class ClasspathBindings {
-    /** Where the bindings live, relative to the root project directory. */
-    static final String DIRECTORY = ".gradle/ingot/classpaths";
+    /** Where the records live, relative to the Ingot home. */
+    static final String DIRECTORY = "bindings";
 
     private static final String HEADER = "ingot.classpath/1";
 
     private ClasspathBindings() {}
 
-    static Path directory(Path rootDirectory) {
-        return rootDirectory.resolve(DIRECTORY);
+    /** The records of the checkout {@code rootDirectory} in the Ingot home {@code home}. */
+    static Path directory(Path home, Path rootDirectory) {
+        Path root;
+        try {
+            root = rootDirectory.toRealPath();
+        } catch (IOException e) {
+            root = rootDirectory.toAbsolutePath().normalize();
+        }
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(root.toString().getBytes(StandardCharsets.UTF_8));
+            return home.toAbsolutePath().resolve(DIRECTORY).resolve(HexFormat.of().formatHex(d));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("every JDK provides SHA-256", e);
+        }
     }
 
-    /** The output of {@code planned} under the class path this build recorded for it, or empty when it recorded none. */
+    /** The output of {@code planned} under the class path this machine recorded for it, or empty when it recorded none or the record is malformed. */
     static Optional<Output> read(Path directory, Output planned) {
         Path file = directory.resolve(planned.key());
         if (!Files.isRegularFile(file)) {
@@ -45,7 +60,9 @@ final class ClasspathBindings {
             if (lines.isEmpty() || !lines.getFirst().equals(HEADER)) {
                 return Optional.empty();
             }
-            return Optional.of(OutputCache.effective(planned, lines.subList(1, lines.size())));
+            Output e = OutputCache.effective(planned, lines.subList(1, lines.size()));
+            OutputCache.packageKeys(e);
+            return Optional.of(e);
         } catch (IOException | RuntimeException e) {
             return Optional.empty();
         }
