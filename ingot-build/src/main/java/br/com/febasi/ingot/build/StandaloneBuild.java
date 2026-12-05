@@ -637,7 +637,9 @@ public final class StandaloneBuild {
         try (Stream<Path> walk = Files.walk(root)) {
             for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
                 // A jar just written or run can be held for a moment on Windows (a virus scanner).
-                HomeFiles.deleteIfExists(p);
+                // Ingot owns the directory it deletes here (a unit's build output), so a read-only
+                // mark carried over by a copy is cleared.
+                HomeFiles.deleteOwned(root, p);
             }
         } catch (IOException | UncheckedIOException e) {
             throw new IngotException("cannot remove " + root + ": " + e.getMessage(), e);
@@ -848,6 +850,8 @@ public final class StandaloneBuild {
             try {
                 Files.createDirectories(lib);
                 Files.copy(r, lib.resolve(name));
+                // A jar of the output cache is read-only on Windows, and the copy would keep the mark.
+                HomeFiles.clearCopiedMark(lib.resolve(name));
             } catch (IOException e) {
                 throw new IngotException("cannot copy " + r + " to " + lib + ": " + e.getMessage(), e);
             }

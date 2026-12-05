@@ -110,7 +110,9 @@ Entries are mode `0444`. Tree files are `0444`, or `0555` when git records the f
 executable (`100755`), as in Ingot 0.2. The content hash ignores modes, so one entry serves
 files that differ only in their mode: a clone or a copy gets the tree file's own mode, and an
 executable is never hard-linked, because a hard link shares its mode with the entry. An entry
-whose mode was changed is set back to `0444` before it is cloned again.
+whose mode was changed is set back to `0444` before it is cloned again. On Windows the DOS
+read-only attribute takes the place of these modes, and nothing is executable
+([the read-only mark on Windows](#the-read-only-mark-on-windows)).
 
 ### Hard links
 
@@ -287,13 +289,11 @@ The store works on Windows as elsewhere, with these differences (ING-65,
 - **Link mode.** `auto` hard-links on NTFS, the file system Windows installs on, and copies on
   FAT, exFAT and ReFS: FAT cannot link, and block cloning on ReFS is a later optimization.
   `INGOT_STORE_LINK` is honoured as on other systems.
-- **No read-only modes.** Windows has no POSIX modes, so entries and tree files are not
-  read-only and a hard-linked tree file can be written through. The [mitigations](#hard-links)
-  still apply: an entry is compared with the content git serves before it is linked into a new
-  tree, and `--verify` hashes every tree again. Set `INGOT_STORE_LINK=copy` where trees are edited
-  in place. This is a known difference from POSIX systems; whether to set the DOS read-only mark
-  instead, which Windows also enforces on deletes, is tracked in
-  [#171](https://github.com/romulofebasi/ingot/issues/171).
+- **The read-only mark.** Windows has no POSIX modes, so Ingot sets the DOS read-only attribute
+  instead (ING-88, [ADR-0028](adr/0028-windows-support.md#amendment-ing-88-2026-12-05)): on every
+  store entry, every tree file (in every link mode, so a copy carries its own mark) and every file
+  of a compiled output, right after it is written and before it is renamed into view. Where POSIX
+  modes exist nothing changes. Details are [below](#the-read-only-mark-on-windows).
 - **Files in use.** An antivirus scanner that opens a new file, or a Gradle daemon or an IDE that
   holds a jar open, makes a delete or a rename fail for a moment. Deletes and renames under
   `INGOT_HOME` (store entries, trees, compiled outputs, records) retry with a growing pause for
@@ -302,6 +302,53 @@ The store works on Windows as elsewhere, with these differences (ING-65,
   under its final name. Excluding `INGOT_HOME` from real-time scanning avoids the wait.
 - **Long paths.** Git runs with `core.longpaths=true`, so trees deeper than 260 characters below
   `%USERPROFILE%\.ingot` are fetched ([security.md](security.md#windows)).
+
+### The read-only mark on Windows
+
+**What it protects against.** Accidental writes: an editor, an IDE refactoring, a formatter or a
+script that opens a tree file for writing fails instead of changing it. On NTFS the mark belongs
+to the file record, so every hard link of an entry shares it: a write through any tree linked to
+an entry fails, as a write to a `0444` file does on Linux.
+
+**What it does not protect against.** A user or a process that clears the attribute on purpose
+(Explorer's "Read-only" box, `attrib -R`, an editor that offers to make the file writable), and
+administrators. Clearing it on one link clears it on the entry and on every tree linked to it, and
+a write then changes all of them. The [mitigations](#hard-links) of POSIX systems still apply
+unchanged: a store entry is compared with the content git serves before it is linked into a new
+tree, an entry found without its mark gets it back when it is next used (which marks every tree
+linked to it again), and `--verify` hashes every tree again; verification records are not
+changed. Set `INGOT_STORE_LINK=copy` where trees are edited in place: each copy then has its own
+mark, and clearing it changes that file only.
+
+**How Ingot deletes a marked file.** Windows refuses to delete a read-only file, or to rename
+another file over it. Every path where Ingot removes or replaces such a file (`store prune`, a
+tree removed or replaced, the cleanup of a failed write and of temporary files, a compiled output
+that is evicted or found changed, a unit's build output) goes through one rule:
+
+1. Delete the file. Where nothing is marked (POSIX, or a file without the mark) this is all.
+2. On "access denied", go on only if the file carries the mark and Ingot owns it: its path is
+   inside `INGOT_HOME` (or the project directory Ingot is writing), it is not itself a symbolic
+   link or junction, and its directory, with links and junctions resolved, is still inside. Ingot
+   never follows a link to clear a mark. Otherwise the delete fails with a message that says the
+   mark was left in place.
+3. For a tree file, read it and find the store entry of its content, which may be another link of
+   the same record.
+4. Clear the mark on the file being removed. On NTFS this clears it on every link of the record.
+5. Delete it. If that fails, put the mark back on the file before reporting the failure.
+6. Whether or not step 5 succeeded, set the mark again on the entry of step 3 if it still exists,
+   which marks again every other tree linked to it.
+
+Windows has no link count that Java can read without native code, so Ingot does not ask whether
+other links remain; it marks the entry again in every case, which is harmless when the entry is
+the only name left. An entry that `store prune` removes is held by no remaining tree, so it has
+no other link to restore. Between steps 4 and 6 the other links are writable for the duration of
+one delete. One case is not restored: a tree linked to an old copy of an entry that Ingot has
+since written again (a damaged entry, see [hard links](#hard-links)) loses its mark when that tree
+or that copy is removed; it already differs from its lock, and `--verify` reports it.
+
+**Deleting `INGOT_HOME` by hand.** Explorer asks about each read-only file. Use
+`Remove-Item -Recurse -Force $env:USERPROFILE\.ingot` in PowerShell, or `attrib -R /S /D` on the
+directory first, or `ingot store prune` to remove what no lock uses.
 
 ## `ingot store prune`
 

@@ -448,6 +448,12 @@ The core runs on Windows inside the Gradle plugin and the Maven extension
   `INGOT_HOME` fail for a moment. Ingot retries for about 1.5 seconds and then fails with a message
   that names the file and the likely holder; it never leaves a partly written entry under its final
   name ([store.md](store.md#windows)).
+- **Read-only files.** Store entries, tree files and compiled outputs carry the DOS read-only
+  attribute where POSIX systems use mode `0444` (ING-88). It stops accidental writes, not a user,
+  a process or an administrator that clears it on purpose. Ingot clears it only on a file it is
+  removing, only inside `INGOT_HOME` or a project directory it writes, never through a link or a
+  junction, and then marks the store entry that may share the file's record again
+  ([store.md](store.md#the-read-only-mark-on-windows)).
 - **Line endings.** Trees are read from git objects, never from a checkout, so `core.autocrlf`,
   `core.eol` and `.gitattributes` never change what is hashed or written; a test locks a package
   with all three asking for CRLF and gets the committed bytes.
