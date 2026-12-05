@@ -127,15 +127,17 @@ Every command: [commands](docs/commands.md).
 
 | Outcome | How | Guide |
 | :-- | :-- | :-- |
-| Use private libraries without tokens | git's own credentials; Ingot never handles them | [Security](docs/security.md#what-ingot-guarantees) |
+| Use private libraries without tokens | git's own credentials; Ingot never handles your git credentials | [Security](docs/security.md#what-ingot-guarantees) |
 | Ship a fix from your fork | `provides = ["maven:group:artifact"]` in the fork | [Forks](docs/manifest.md#forks-and-provides) |
-| Catch a moved tag | The lock pins commit and content hash; `ingot lock --refresh` | [Lockfile](docs/lockfile.md#the-hallmark) |
-| Build pull requests without git credentials | `ingot vendor` or a trusted export; PR code still reads the sources | [Trusted export](docs/trusted-export.md) |
+| Catch a moved tag | The lock pins commit and content hash; a moved tag fails when the host is read (`ingot lock --refresh`, scheduled in CI) | [Lockfile](docs/lockfile.md#the-hallmark) |
+| Build pull requests without the libraries' git credentials | `ingot vendor` or a trusted export; the exporting worker keeps the credential and PR code still reads the sources | [Trusted export](docs/trusted-export.md) |
 | Accept only signed tags | A trust policy of SSH or OpenPGP keys | [Trust](docs/trust.md) |
 | Skip compiling | Prebuilt jars vouched for by a signed tag | [Prebuilt](docs/prebuilt.md) |
 | Ship an SBOM and a license gate | `ingot sbom`, `ingot licenses --policy` | [SBOM](docs/sbom.md) |
 | Release with checked semver | `ingot release`, `ingot api-diff` | [Releases](docs/release.md) |
 | Step into dependency sources | `ingot ide sync`, `ingot lsp`, the [IntelliJ plugin](docs/intellij-plugin.md) | [IDEs](docs/ide-integration.md) |
+
+What each guarantee depends on, and what Ingot does not guarantee: [guarantees](docs/guarantees.md).
 
 ## Use cases
 
@@ -151,6 +153,8 @@ Every command: [commands](docs/commands.md).
 - Java libraries in git with the standard `src/main/java` layout, next to Maven Central artifacts.
 - Ingot never runs a library's build: code generation, Kotlin or Scala sources and unusual
   layouts need adapting ([build customization](docs/build-customization.md)).
+- A dependency runs no code while it is resolved; annotation processors run only when the root
+  manifest allows them ([processors](docs/manifest.md#annotation-processors)).
 - Libraries already in a private Maven repository stay there, with Maven.
 - A deleted repository cannot be fetched: vendor what is critical ([limits](docs/security.md#what-ingot-does-not-guarantee),
   [comparison](docs/comparison.md)).
