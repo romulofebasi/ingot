@@ -283,7 +283,7 @@ class OutputCacheTest {
 
         IngotException e = assertThrows(IngotException.class, () -> cache.ensure(plan.get(MONEY), plan));
 
-        assertTrue(e.getMessage().startsWith("cannot compile " + DECIMAL + " 0.9.3 (javac --release 25 of "), e.getMessage());
+        assertTrue(e.getMessage().startsWith("cannot compile " + DECIMAL + " 0.9.3 (javac --release 21 of "), e.getMessage());
         assertTrue(e.getMessage().contains("src/main/java/com/acme/decimal/Broken.java:3: error: "), e.getMessage());
         assertFalse(cache.present(plan.get(DECIMAL)));
         assertFalse(cache.present(plan.get(MONEY)));
@@ -383,7 +383,7 @@ class OutputCacheTest {
                     Set.copyOf(files.map(p -> p.getFileName().toString()).toList()));
         }
         String module = Files.readString(version.resolve("money-1.4.0.module"));
-        assertTrue(module.contains("\"org.gradle.jvm.version\": 25"), module);
+        assertTrue(module.contains("\"org.gradle.jvm.version\": 21"), module);
         assertTrue(module.contains("\"sha256\": \"" + OutputCache.sha256(Files.readAllBytes(version.resolve("money-1.4.0.jar")))
                 + "\""), module);
         assertEquals(m, Output.decode(m.encode()));

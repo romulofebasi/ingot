@@ -321,7 +321,7 @@ class BinaryModeTest {
 
         String out = gradle(app, "run").buildAndFail().getOutput();
 
-        assertTrue(out.contains("ingot: cannot compile " + DECIMAL + " 0.9.1 (javac --release 25 of "), out);
+        assertTrue(out.contains("ingot: cannot compile " + DECIMAL + " 0.9.1 (javac --release 21 of "), out);
         assertTrue(out.contains("src/main/java/com/acme/decimal/Broken.java:3: error: "), out);
         assertTrue(out.contains("ingot { source(\"" + DECIMAL + "\") }"), out);
     }

@@ -153,7 +153,7 @@ public final class ProcessorFixture {
                     return source(version);
                 }
             };
-            Boolean ok = javac.getTask(null, memory, diagnostics, List.of("--release", "25", "-proc:none"), null, List.of(file))
+            Boolean ok = javac.getTask(null, memory, diagnostics, List.of("--release", "21", "-proc:none"), null, List.of(file))
                     .call();
             if (!Boolean.TRUE.equals(ok)) {
                 throw new IllegalStateException("cannot compile the test processor: " + diagnostics.getDiagnostics());
