@@ -113,6 +113,7 @@ class WindowsReadOnlyTest {
             assertFalse(Files.exists(entry(shared)), "copy mode keeps no entry, only a per-file mark");
         }
         assertEquals("package com.acme; final class Rounding {}\n", Files.readString(shared, StandardCharsets.UTF_8));
+        assertEquals(List.of(), warnings, "a read-only entry is linked without falling back to a copy");
     }
 
     @Test
@@ -136,6 +137,7 @@ class WindowsReadOnlyTest {
         assertReadOnly(entry);
         assertReadOnly(shared);
         assertEquals(Lockfile.read(b).orElseThrow().find(DECIMAL).orElseThrow().hash(), ContentHash.ofDirectory(kept));
+        assertEquals(List.of(), warnings);
     }
 
     @Test

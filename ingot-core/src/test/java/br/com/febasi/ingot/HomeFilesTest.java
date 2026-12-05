@@ -263,6 +263,13 @@ class HomeFilesTest {
         assertThrows(FileSystemException.class, () -> HomeFiles.deleteClearingReadOnly(home(), tree, f -> Optional.of(entry), disk));
         assertTrue(record[0], "the file and every name of its record are read-only again");
         assertTrue(disk.exists(tree));
+
+        // Without an entry to mark again, the file itself gets its mark back.
+        Path alone = home().resolve("build/" + "a".repeat(64) + "/repo/decimal-1.0.jar");
+        boolean[] own = disk.file(alone, true);
+        disk.held.add(alone);
+        assertThrows(FileSystemException.class, () -> HomeFiles.deleteClearingReadOnly(home(), alone, HomeFiles.ALONE, disk));
+        assertTrue(own[0], "a file whose delete failed is read-only again");
     }
 
     @Test

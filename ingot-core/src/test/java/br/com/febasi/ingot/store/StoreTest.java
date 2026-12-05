@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import br.com.febasi.ingot.HomeFiles;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.hash.ContentHash;
 import java.io.IOException;
@@ -384,7 +385,8 @@ class StoreTest {
             @Override
             public void clone(Path entry, Path target) throws IOException {
                 if (calls.getAndIncrement() == 0) {
-                    Files.delete(entry);
+                    // As prune deletes it: the entry is read-only on Windows too (ING-88).
+                    HomeFiles.deleteOwned(tmp, entry);
                 }
                 defaults.clone(entry, target);
             }
@@ -392,7 +394,8 @@ class StoreTest {
             @Override
             public void link(Path entry, Path target) throws IOException {
                 if (calls.getAndIncrement() == 0) {
-                    Files.delete(entry);
+                    // As prune deletes it: the entry is read-only on Windows too (ING-88).
+                    HomeFiles.deleteOwned(tmp, entry);
                 }
                 defaults.link(entry, target);
             }
