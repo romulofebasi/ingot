@@ -152,7 +152,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ingot-export
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # Install ingot on the PATH here (see the README).
@@ -166,7 +166,7 @@ jobs:
             '!f() { echo username=x-access-token; echo "password=${INGOT_READ_TOKEN}"; }; f'
           ingot lock --locked --refresh
           ingot fetch --export ingot-bundle
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ingot-bundle-${{ hashFiles('ingot.lock') }}
           path: ingot-bundle
@@ -189,7 +189,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # Install ingot on the PATH here (see the README).
@@ -200,26 +200,30 @@ jobs:
         run: |
           # gh 2.40 or newer, as preinstalled on GitHub-hosted runners.
           # Only runs of the export workflow from this repository's main branch, started by
-          # schedule or workflow_dispatch (never pull_request or push), and pre-merge exports
-          # started by pull_request_target, which runs the workflow file of main. Every
-          # commit must be on main.
+          # schedule or workflow_dispatch (never pull_request or push), whose commit is on main;
+          # and pre-merge exports started by pull_request_target, which runs the workflow file
+          # of the pull request's base branch and gets the credential only for main.
           runs=$(
             gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ingot-export.yml/runs?branch=main&status=success&per_page=30" \
               --jq '.workflow_runs[]
                     | select(.event == "schedule" or .event == "workflow_dispatch")
                     | select(.head_repository.full_name == env.GITHUB_REPOSITORY)
                     | "\(.id) \(.head_sha)"'
-            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ingot-export-pr.yml/runs?branch=main&event=pull_request_target&status=success&per_page=30" \
+            # No branch filter and no commit check here: which head_branch and head_sha a
+            # pull_request_target run reports is not what these filters assume (see below).
+            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ingot-export-pr.yml/runs?event=pull_request_target&status=success&per_page=30" \
               --jq '.workflow_runs[]
                     | select(.event == "pull_request_target")
-                    | select(.head_repository.full_name == env.GITHUB_REPOSITORY)
-                    | "\(.id) \(.head_sha)"' || true
+                    | select(.repository.full_name == env.GITHUB_REPOSITORY)
+                    | "\(.id) -"' || true
           )
           rm -rf ingot-bundle   # never merge into a directory the pull request committed
           echo "$runs" | while read -r id sha; do
             [ -n "$id" ] || continue
-            status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${sha}...main" --jq .status) || continue
-            case "$status" in ahead|identical) ;; *) continue ;; esac
+            if [ "$sha" != "-" ]; then
+              status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${sha}...main" --jq .status) || continue
+              case "$status" in ahead|identical) ;; *) continue ;; esac
+            fi
             dir=$(mktemp -d)
             if gh run download "$id" --repo "$GITHUB_REPOSITORY" --name "$BUNDLE" --dir "$dir"; then
               mv "$dir" ingot-bundle
@@ -292,12 +296,23 @@ Every entry of the lock must pass, in this order (the rule name is in the error)
 | `host` | No `[[allow]]` names its host (compared in lower case, port included) |
 | `prefix` | No rule for that host has a prefix of its path: `acme/` covers `acme/money.git`, not `acmeevil/money.git` nor `acme` itself |
 | `scheme` | The matching rules do not allow its scheme (`user@host:path` counts as `ssh`) |
-| `revision` | It pins a commit without a tag (`rev`), unless it is unchanged from the base lock |
+| `revision` | It pins a commit without a tag (`rev`). With `packages = "base"`, an unchanged `rev` entry of the base lock passes; with `packages = "any"` there is no base, so every `rev` entry is refused |
 | `new-package` | With `packages = "base"`: the base lock does not have it |
 | `source` | With `packages = "base"`: its source or subdirectory differs from the base lock |
 | `same-version` | With `packages = "base"`: the same version as the base lock, another commit |
 | `raised-version` | With `packages = "base"`: a version that is not higher than the base lock's |
-| `tag` | After the checks above pass: its host has no such tag, or the tag names another commit. Only tags are read (`ls-remote`); no tree is fetched before every entry passes |
+| `tag` | After the checks above pass: its host has no such tag, or the tag names another commit or another version. Only tags are read (`ls-remote`); no tree is fetched before every entry passes |
+
+Every lock, with or without a policy, must also call a tagged entry by the version of its tag
+(`version = "1.4.0"` with `tag = "v1.4.0"`, or `lib/v1.4.0` in `lib`); otherwise reading the lock
+fails, so the commit of `v1.0.0` can never pass as an upgrade to `9.9.9`.
+
+With `--policy`, git never follows an HTTP redirect (`http.followRedirects=false`, which wins over
+the worker's git configuration). A renamed or transferred repository redirects to its new path,
+and following it would send the worker's credential to a path the policy did not allow; the
+export fails instead, saying the host redirected. Put the repository's new URL in `ingot.lock`
+(through a manifest change and `ingot lock`). Other commands keep git's default, which follows
+the first redirect: there is no policy to escape, and renamed repositories keep working.
 
 ```console
 $ ingot fetch --export bundle --policy .github/ingot-export-policy.toml --base-lock base.lock
@@ -353,7 +368,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4 # the base branch: pull_request_target never checks out the pull request
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1; the base branch, never the pull request
         with:
           persist-credentials: false
       - name: Read ingot.lock of the head commit, as data
@@ -368,6 +383,18 @@ jobs:
             | base64 -d > "$RUNNER_TEMP/pr.lock"
       - name: Show what an approval covers
         run: |
+          # diff exits 1 when the files differ and 2 on trouble; only 0 and 1 are expected.
+          status=0
+          diff -u ingot.lock "$RUNNER_TEMP/pr.lock" > "$RUNNER_TEMP/lock.diff" || status=$?
+          [ "$status" -le 1 ] || exit 1
+          # The summary must show the whole change, so a lock or diff that may not fit fails the run.
+          cap=262144
+          for f in "$RUNNER_TEMP/pr.lock" "$RUNNER_TEMP/lock.diff"; do
+            if [ "$(wc -c < "$f")" -gt "$cap" ]; then
+              echo "::error::$(basename "$f") is larger than ${cap} bytes; review and export this lock by hand."
+              exit 1
+            fi
+          done
           {
             echo "### ingot.lock of #${PR} at ${HEAD_SHA}"
             echo
@@ -375,7 +402,7 @@ jobs:
             echo "as far as .github/ingot-export-policy.toml of the default branch allows. Diff against the base:"
             echo
             # Indented, never fenced: a lock cannot close the code block and restyle the summary.
-            diff -u ingot.lock "$RUNNER_TEMP/pr.lock" | sed 's/^/    /' || true
+            sed 's/^/    /' "$RUNNER_TEMP/lock.diff"
           } >> "$GITHUB_STEP_SUMMARY"
 
   export:
@@ -386,7 +413,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check that the approved commit is still the head of the open pull request
@@ -421,7 +448,7 @@ jobs:
             '!f() { echo username=x-access-token; echo "password=${INGOT_READ_TOKEN}"; }; f'
           ingot fetch --export "$RUNNER_TEMP/ingot-bundle" \
             --policy .github/ingot-export-policy.toml --base-lock "$RUNNER_TEMP/base.lock"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ingot-bundle-${{ hashFiles('ingot.lock') }}
           path: ${{ runner.temp }}/ingot-bundle
@@ -456,11 +483,13 @@ that takes the package path as a `workflow_dispatch` input, behind the same envi
 | The pull request edits `ingot.toml`, the trust policy or the export policy to widen what the worker reads | Those come from the base checkout. A change to them takes effect after it merges |
 | The lock names a repository outside the organization, an encoded path (`%2e%2e`), a `..` segment, a look-alike host, a port, a local path or a remote helper | Refused by `--policy` before any git process starts (rules `url`, `local`, `host`, `prefix`, `scheme`) |
 | The lock names an allowed repository but an unreleased commit (a branch, a fork in the network) | Rule `revision` for a `rev` entry; rule `tag` when the locked tag does not name that commit on the host |
+| The lock labels a downgrade as an upgrade (`version = "9.9.9"` with `tag = "v1.0.0"`) | Reading the lock fails: a tagged entry's version must be its tag's. Rule `tag` checks it again against the host |
+| An allowed repository was renamed or transferred, and its old URL redirects outside the prefix | With `--policy` git does not follow redirects; the export fails and the lock needs the new URL |
 | Push after approval: the author pushes a new lock between review and approval, or while the export runs | Each run exports the lock of the SHA in its own event, read by SHA, so it cannot change under the run. The SHA is in the run name and the reviewed diff is in that run's summary. A new push cancels a run still waiting for approval (concurrency), and the approved job fails if the head moved. A later lock gets no bundle without a new approval, since import checks the bundle against the pull request's own lock |
 | Approving a stale run: two pending runs, the reviewer approves the older one | The newer push cancelled the older run; if both were somehow pending, the older one fails its head check |
 | A label applied by someone with triage access, or a label that survives a push | Not used: the gate is the environment's required reviewers |
 | A pull request from a fork, or into another base branch with its own copy of the workflow | `describe` (and so `export`) runs only for same-repository pull requests into the default branch, and the environment allows only the default branch, so a pull request based on another branch never gets the secret |
-| Artifact poisoning: another run uploads `ingot-bundle-<hash>` for the pull-request job to take | The pull-request job takes pre-merge bundles only from `pull_request_target` runs of `ingot-export-pr.yml` in this repository whose commit is on main; a run started by `pull_request`, `workflow_dispatch` on a branch or a fork is skipped. Import then checks every file against the pull request's own lock, so a foreign bundle can at most match what that lock already pins |
+| Artifact poisoning: another run uploads `ingot-bundle-<hash>` for the pull-request job to take | The pull-request job takes pre-merge bundles only from `pull_request_target` runs of `ingot-export-pr.yml` in this repository; a run started by `pull_request`, by `workflow_dispatch` on a branch or from a fork is skipped. A `pull_request_target` run of a pull request into another base branch runs that branch's workflow file, without the credential (the environment allows only main), so it can upload a bundle but not read a private library. Import checks every file against the pull request's own lock, so a foreign bundle can at most match what that lock already pins, which the pull request could build from its own code anyway. The lookup does not filter pre-merge runs by branch or commit, because the `head_branch` and `head_sha` GitHub reports for `pull_request_target` runs are not documented; [ING-83](https://github.com/romulofebasi/ingot/issues/162) checks them end to end |
 | Cache poisoning: the worker restores a cache that pull-request code wrote, or saves one that later main builds restore | The worker uses no `actions/cache` and a fresh `INGOT_HOME` under `RUNNER_TEMP`. Do not add one: a `pull_request_target` run has the cache scope of the base branch |
 | The worker's token is used for more than reading the lock | `permissions: {}` at the top; `describe` gets `contents: read`, `export` adds `pull-requests: read`. The checkout does not persist the token. The library token is only in `export`, behind the approval |
 | A self-hosted runner shared with pull-request jobs | Out of the recipe: use GitHub-hosted runners, or a runner only trusted jobs use |

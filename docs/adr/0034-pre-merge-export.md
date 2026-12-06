@@ -52,8 +52,18 @@ against the pull request's own lock.
 
    After those offline checks pass, the worker reads the tags of the allowed repositories from
    their hosts (no tree is fetched yet) and refuses an entry whose tag does not name the locked
-   commit there (rule `tag`). Without that, a lock could pass off any commit of an allowed
-   repository as a release, and its content hash would agree.
+   commit and version there (rule `tag`). Without that, a lock could pass off any commit of an
+   allowed repository as a release, and its content hash would agree. Independently of any
+   policy, reading a lock fails when a tagged entry's `version` is not the version its tag names
+   (with the subdirectory prefix), so a lock cannot label the commit of `v1.0.0` as `9.9.9` and
+   pass it for an upgrade in base-lock mode (adversarial review of this ADR).
+
+   With `--policy`, every git process runs with `http.followRedirects=false`, passed the way
+   `git -c` is so it wins over the worker's configuration: a renamed or transferred repository
+   redirects, and git would carry the host's credential to a path the policy did not allow. A
+   renamed repository then needs its new URL in the lock. Other commands keep git's default
+   (follow the initial redirect): without a policy there is no prefix to escape, and developers
+   rely on renamed repositories still resolving.
 3. **Base-lock mode.** `packages = "base"` in the policy makes `--base-lock <file>` (the lock of
    the protected branch) mandatory. Every entry must then be in the base lock with the same
    source and subdirectory, either unchanged (same version, same commit) or at a strictly higher
