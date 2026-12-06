@@ -1,0 +1,6 @@
+[package]
+name = "commons-cli"
+module = "org.apache.commons.cli"
+java = "8"
+license = "Apache-2.0"
+provides = ["maven:commons-cli:commons-cli"]

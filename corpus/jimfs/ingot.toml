@@ -1,0 +1,16 @@
+[package]
+name = "jimfs"
+module = "com.google.common.jimfs"
+java = "8"
+license = "Apache-2.0"
+provides = ["maven:com.google.jimfs:jimfs"]
+
+[dependencies]
+"maven:com.google.guava:guava" = "32.1.1-jre"
+"maven:com.ibm.icu:icu4j" = { version = "73.2", optional = true }
+"maven:com.google.auto.service:auto-service-annotations" = { version = "1.1.1", kind = "compile-only" }
+"maven:com.google.code.findbugs:jsr305" = { version = "3.0.2", kind = "compile-only" }
+"maven:org.checkerframework:checker-qual" = { version = "3.35.0", kind = "compile-only" }
+
+[build]
+annotation-processors = ["maven:com.google.auto.service:auto-service:1.1.1"]

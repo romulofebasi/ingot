@@ -1,0 +1,9 @@
+[package]
+name = "slf4j-simple"
+module = "org.slf4j.simple"
+java = "8"
+license = "MIT"
+provides = ["maven:org.slf4j:slf4j-simple"]
+
+[dependencies]
+"maven:org.slf4j:slf4j-api" = "2.0.16"

@@ -11,6 +11,7 @@ grouped by what you are doing.
 | [Install](install.md) | The native binary, the Gradle plugin, the Maven extension, checking signatures, building from source |
 | [Commands](commands.md) | Every `ingot` command, the shared options and the environment variables |
 | [Manifest reference](manifest.md) | Every key of `ingot.toml`, packages in repository subdirectories and workspaces |
+| [Which libraries Ingot can build](eligibility.md) | The eligibility matrix (works, works with adaptation, not supported) and the corpus of real libraries behind it |
 
 ## Use it with your build
 

@@ -199,7 +199,11 @@ A package runs the annotation processors it declares under `[build]`
   options or system properties.
 - No code generation steps and no test fixtures shared between members.
 - Tests compile on the class path; a module (`module-info.java`) is compiled on the module path,
-  but its tests are not patched into it.
+  but its tests are not patched into it. A root package or member with a `module-info.java` does
+  not compile yet (`file should be on source path`,
+  [ING-110](https://github.com/romulofebasi/ingot/issues/215)); git packages with one do.
+- Only Java sources in `src/main/java` are compiled, and no build step of a library runs:
+  [which libraries Ingot can build](eligibility.md).
 - The `run` and `test` JVMs are the JDK that runs Ingot.
 
 ## Building Ingot itself

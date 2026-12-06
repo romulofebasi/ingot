@@ -1,0 +1,6 @@
+[package]
+name = "smoke"
+main = "smoke.Main"
+
+[dependencies]
+"example.com/corpus/gson/gson" = { version = "2.13.1", path = "gson", git = "@GIT@" }

@@ -1,0 +1,9 @@
+[package]
+name = "picnic"
+module = "com.jakewharton.picnic"
+java = "8"
+license = "Apache-2.0"
+provides = ["maven:com.jakewharton.picnic:picnic"]
+
+[dependencies]
+"maven:org.jetbrains.kotlin:kotlin-stdlib" = "1.9.10"

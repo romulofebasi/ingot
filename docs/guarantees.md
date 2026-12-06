@@ -153,5 +153,8 @@ jars Ingot compiles (on the same JDK), not for everything a build produces.
 
 - That the code of a dependency, a processor or a prebuilt jar is safe.
 - That a repository, a tag or a release asset stays available.
+- That a library builds as an Ingot package: Ingot runs no library build, so generated sources,
+  Kotlin or Scala and unusual layouts need adapting or are not supported
+  ([which libraries Ingot can build](eligibility.md)).
 - Protection against code that already runs as you, or against the `git`, JDK, `gpg` and
   `ssh-keygen` you choose ([the git binary](security.md#the-git-binary)).
