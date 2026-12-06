@@ -35,7 +35,7 @@ if [ -z "$bridge" ] || [ "$bridge" -ge "$expected" ]; then
         "${bridge:-nothing}" "$expected" >&2
     status=1
 fi
-floor=$(major "$(sed -n 's/^ *BRIDGE_JAVA: *//p' .github/workflows/ci.yml)")
+floor=$(major "$(sed -n 's/^ *BRIDGE_JAVA: *//p' .github/workflows/ci.yml | sort -u)")
 if [ "$floor" != "$bridge" ]; then
     printf 'check-versions: .github/workflows/ci.yml tests the bridges on Java %s, gradle.properties declares ingot.bridgeRelease=%s\n' \
         "${floor:-nothing}" "$bridge" >&2

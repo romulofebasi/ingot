@@ -80,7 +80,7 @@ class CacheTransportBuildTest {
         List<String> all = new ArrayList<>(List.of(args));
         all.addAll(List.of("--configuration-cache", "--stacktrace", "--warning-mode=fail", "-Pingot.home=" + home,
                 "-Pingot.locked=true"));
-        return GradleRunner.create()
+        return Runners.create()
                 .withProjectDir(dir.toFile())
                 .withPluginClasspath()
                 .withTestKitDir(Path.of(System.getProperty("ingot.testKitDir")).toFile())

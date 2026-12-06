@@ -143,7 +143,7 @@ class IngotSettingsPluginTest {
         all.add("-Pingot.home=" + home);
         // This suite covers source mode (ING-8); binary mode, the default, is BinaryModeTest.
         all.add("-Pingot.mode=source");
-        return GradleRunner.create()
+        return Runners.create()
                 .withProjectDir(app.toFile())
                 .withPluginClasspath()
                 .withTestKitDir(Path.of(System.getProperty("ingot.testKitDir")).toFile())
