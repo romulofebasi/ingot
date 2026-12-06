@@ -26,6 +26,8 @@ import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -315,6 +317,34 @@ class IngotMavenExtensionTest {
         assertTrue(r.says("ingot: wrote " + app.resolve("ingot.lock")), r.output());
         Lockfile lock = Lockfile.read(app).orElseThrow();
         assertEquals(List.of(DECIMAL, MONEY), lock.entries().stream().map(LockEntry::path).toList());
+    }
+
+    /**
+     * A package without {@code java} compiles for {@code PackageInfo.DEFAULT_JAVA}, 25 today, so
+     * only a JDK 25 build can compile it: this runs in the Gate and is skipped by the floor JDK
+     * job. ING-101 lowers the default to 17; it then expects class file version 61 here and
+     * removes the {@code EnabledForJreRange} gate.
+     */
+    @Test
+    @EnabledForJreRange(min = JRE.JAVA_25)
+    void aPackageWithoutJavaCompilesForTheDefaultRelease() throws Exception {
+        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.commit("decimal without java");
+        decimal.tag("v0.9.1");
+        manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
+                + "\"" + DECIMAL + "\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }\n");
+
+        Run r = maven("package").succeeded();
+
+        assertTrue(r.says("total: 12.50 BRL"), r.output());
+        assertEquals(69, classFileVersion(".ingot/maven/decimal/target/classes/com/acme/decimal/Decimal.class"),
+                "Java 25, the default");
+        assertEquals(61, classFileVersion(".ingot/maven/money/target/classes/com/acme/money/Money.class"),
+                "Java 17, as money declares");
+    }
+
+    private int classFileVersion(String classFile) throws IOException {
+        return Files.readAllBytes(app.resolve(classFile))[7];
     }
 
     @Test

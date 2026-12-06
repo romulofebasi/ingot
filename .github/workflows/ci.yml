@@ -99,6 +99,7 @@ jobs:
   bridges:
     name: Bridges on the floor JDK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       # ingot.bridgeRelease in gradle.properties; scripts/check-versions.sh keeps them equal.
       BRIDGE_JAVA: "17"
@@ -144,13 +145,39 @@ jobs:
 
       # The Maven and Gradle builds the functional tests start run on the test JVM, so on the floor
       # JDK too. The Maven extension's check runs its tests on Maven 3.9, 3.10 and 4.0.
+      # --info logs the command line of every test JVM, so the next step can check that they all
+      # ran on the floor JDK: the tests also pass on 25, so a wrong launcher would go unnoticed.
       - name: Tests on the floor JDK
         if: steps.scope.outputs.code == 'true'
-        run: >-
-          ./gradlew --no-daemon
-          "-Pingot.bridgeTestJava=$BRIDGE_JAVA"
-          "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_${BRIDGE_JAVA}_X64"
-          :ingot-core:test :ingot-maven-resolver:test :ingot-maven-extension:check :ingot-gradle-plugin:test
+        run: |
+          status=0
+          ./gradlew --no-daemon --info \
+            "-Pingot.bridgeTestJava=$BRIDGE_JAVA" \
+            "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_${BRIDGE_JAVA}_X64" \
+            :ingot-core:test :ingot-maven-resolver:test :ingot-maven-extension:check :ingot-gradle-plugin:test \
+            > gradle.log 2>&1 || status=$?
+          grep -E '^> Task .*:test|tests completed|FAILED|BUILD' gradle.log
+          [ "$status" = 0 ] || tail -200 gradle.log
+          exit "$status"
+
+      - name: The test JVMs ran on the floor JDK
+        if: steps.scope.outputs.code == 'true'
+        run: |
+          grep "Starting process 'Gradle Test Executor" gradle.log > executors.txt || true
+          # core, resolver, plugin, and the extension on three Maven versions.
+          if [ "$(wc -l < executors.txt)" -lt 6 ]; then
+            echo "::error title=Bridges::expected at least 6 test JVMs in the log, found $(wc -l < executors.txt)"
+            exit 1
+          fi
+          sed -n 's/.* Command: \([^ ]*\) .*/\1/p' executors.txt | sort -u > javas.txt
+          while read -r java; do
+            version=$("$java" -version 2>&1 | head -1)
+            echo "$java: $version"
+            case "$version" in
+              *"version \"$BRIDGE_JAVA."* | *"version \"$BRIDGE_JAVA\""*) ;;
+              *) echo "::error title=Bridges::a test JVM ran on $java, not JDK $BRIDGE_JAVA"; exit 1 ;;
+            esac
+          done < javas.txt
 
       - name: Report
         if: always() && steps.scope.outputs.code != 'true'

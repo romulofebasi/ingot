@@ -58,7 +58,8 @@ jobs:
       - name: Tests, virtual threads forced, two carriers
         run: |
           status=0
-          ./gradlew --no-daemon --info \
+          # Never from a cache: a cached test result would make the run prove nothing.
+          ./gradlew --no-daemon --info --rerun-tasks --no-build-cache \
             -Pingot.bridgeTestJava=21 \
             -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64 \
             "-Pingot.testJvmArgs=-Dingot.threads=virtual -Djdk.virtualThreadScheduler.parallelism=2 -Djdk.tracePinnedThreads=full" \

@@ -14,12 +14,15 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.jar.JarFile;
 import java.util.stream.Stream;
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.GradleRunner;
 import org.gradle.testkit.runner.TaskOutcome;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -199,6 +202,39 @@ class BinaryModeTest {
         }
         assertFalse(r.getOutput().contains("a package build script ran"), r.getOutput());
         assertFalse(Files.exists(app.resolve("build/ingot/money")), "nothing is built in the project");
+    }
+
+    /**
+     * A package without {@code java} compiles for {@code PackageInfo.DEFAULT_JAVA}, 25 today, so
+     * only a JDK 25 build can compile it: this runs in the Gate and is skipped by the floor JDK
+     * job. ING-101 lowers the default to 17; it then expects class file version 61 here and
+     * removes the {@code EnabledForJreRange} gate.
+     */
+    @Test
+    @EnabledForJreRange(min = JRE.JAVA_25)
+    void aPackageWithoutJavaCompilesForTheDefaultRelease() throws Exception {
+        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.commit("decimal without java");
+        decimal.tag("v0.9.1");
+        write(app, "ingot.toml", "[package]\nname = \"app\"\njava = \"17\"\n\n[dependencies]\n"
+                + "\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
+                + "\"" + DECIMAL + "\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }\n");
+
+        BuildResult r = gradle(app, "run").build();
+
+        assertTrue(r.getOutput().contains("total: 12.50 BRL"), r.getOutput());
+        assertEquals(69, classFileVersion("decimal-0.9.1.jar", "com/acme/decimal/Decimal.class"), "Java 25, the default");
+        assertEquals(61, classFileVersion("money-1.4.0.jar", "com/acme/money/Money.class"), "Java 17, as money declares");
+    }
+
+    /** The class file major version of {@code entry} in the compiled jar {@code jar} of the machine cache. */
+    private int classFileVersion(String jar, String entry) throws IOException {
+        try (Stream<Path> s = Files.walk(home.resolve("build"))) {
+            Path found = s.filter(p -> p.getFileName().toString().equals(jar)).findFirst().orElseThrow();
+            try (JarFile j = new JarFile(found.toFile())) {
+                return j.getInputStream(j.getEntry(entry)).readNBytes(8)[7];
+            }
+        }
     }
 
     @Test
