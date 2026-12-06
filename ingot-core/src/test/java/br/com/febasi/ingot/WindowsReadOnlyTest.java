@@ -219,7 +219,7 @@ class WindowsReadOnlyTest {
         Path copy = Files.copy(jar, Files.createDirectories(tmp.resolve("app/build/dist/lib")).resolve("decimal.jar"));
         assertTrue(readOnly(copy), "on Windows Files.copy carries the DOS attributes into the copy");
 
-        HomeFiles.clearCopiedMark(copy);
+        HomeFiles.clearCopiedMark(home, copy);
         assertFalse(readOnly(copy));
         Files.delete(copy);
         assertTrue(readOnly(jar), "the cached output keeps its own mark");

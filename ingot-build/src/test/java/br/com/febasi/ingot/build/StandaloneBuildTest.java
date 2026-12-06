@@ -310,6 +310,47 @@ class StandaloneBuildTest {
         assertEquals("hello BRL 2 y", java(tmp, "-jar", moved.toString(), "y"), "a fat jar runs alone");
     }
 
+    /**
+     * ING-89: the libraries of a distribution are copies of jars Ingot marks read-only (compiled
+     * outputs under {@code INGOT_HOME/build}; the DOS attribute on Windows, which a copy keeps
+     * there). The copies are writable, so packaging again replaces {@code build/dist}.
+     */
+    @Test
+    void packagedLibrariesAreWritableAndPackagingAgainReplacesThem() throws Exception {
+        application();
+        StandaloneBuild.Packaged thin = standalone(app).pack(StandaloneBuild.Options.DEFAULT, null, false);
+        List<Path> cached;
+        try (Stream<Path> s = Files.walk(tmp.resolve("home/build"))) {
+            cached = s.filter(f -> f.toString().endsWith(".jar") && !f.toString().endsWith("-sources.jar")).toList();
+        }
+        assertFalse(cached.isEmpty(), "the libraries come from the output cache");
+        for (Path jar : cached) {
+            assertTrue(marked(jar), jar + " is marked read-only in the cache");
+        }
+        List<Path> libraries;
+        try (Stream<Path> s = Files.list(thin.lib())) {
+            libraries = s.toList();
+        }
+        assertEquals(2, libraries.size(), libraries.toString());
+        for (Path jar : libraries) {
+            assertFalse(marked(jar), jar + " is writable");
+        }
+
+        StandaloneBuild.Packaged again = standalone(app).pack(StandaloneBuild.Options.DEFAULT, null, false);
+
+        assertEquals(2, again.libraries());
+        assertEquals("hello BRL 2 x", java(app, "-jar", again.jar().toString(), "x"));
+    }
+
+    /** Whether {@code file} carries Ingot's mark: the DOS attribute where it stands in for POSIX modes, no write permission elsewhere. */
+    private static boolean marked(Path file) throws IOException {
+        var views = file.getFileSystem().supportedFileAttributeViews();
+        if (views.contains("dos") && !views.contains("posix")) {
+            return Boolean.TRUE.equals(Files.getAttribute(file, "dos:readonly", java.nio.file.LinkOption.NOFOLLOW_LINKS));
+        }
+        return !Files.isWritable(file);
+    }
+
     private static String java(Path dir, String... args) throws Exception {
         List<String> command = new java.util.ArrayList<>(List.of(Processes.java().toString()));
         command.addAll(List.of(args));
