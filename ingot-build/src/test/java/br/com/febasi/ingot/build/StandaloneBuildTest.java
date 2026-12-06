@@ -179,13 +179,11 @@ class StandaloneBuildTest {
         }
     }
 
-    /** A git package {@code example.com/acme/<name>} 1.0.0 with {@code files} (path, content) and no others. */
-    private GitFixture gitPackage(String name, String... files) {
+    /** A git package {@code example.com/acme/<name>} 1.0.0 with {@code files} (path to content) and no others. */
+    private GitFixture gitPackage(String name, Map<String, String> files) {
         GitFixture f = GitFixture.create(tmp.resolve("repos").resolve(name));
         f.manifest(GitFixture.packageManifest(name));
-        for (int i = 0; i < files.length; i += 2) {
-            f.file(files[i], files[i + 1]);
-        }
+        files.forEach(f::file);
         f.commit(name);
         f.tag("v1.0.0");
         return f;
@@ -201,8 +199,8 @@ class StandaloneBuildTest {
     @Test
     void aGitPackageWithOnlyKotlinSourcesFailsAndSaysWhy() throws Exception {
         // ING-111: it used to compile into an empty jar, and the consumer failed with "package table does not exist".
-        GitFixture table = gitPackage("table", "src/main/kotlin/table/Table.kt", "package table\nclass Table\n",
-                "src/main/kotlin/table/Row.kt", "package table\nclass Row\n");
+        GitFixture table = gitPackage("table", Map.of("src/main/kotlin/table/Table.kt", "package table\nclass Table\n",
+                "src/main/kotlin/table/Row.kt", "package table\nclass Row\n"));
         consumerOf(table, "table", "System.out.println(new table.Table());");
 
         IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
@@ -230,7 +228,7 @@ class StandaloneBuildTest {
 
     @Test
     void aGitPackageWithNothingToBuildFails() throws Exception {
-        GitFixture empty = gitPackage("empty", "README.md", "nothing here\n");
+        GitFixture empty = gitPackage("empty", Map.of("README.md", "nothing here\n"));
         consumerOf(empty, "empty", "");
 
         IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
@@ -242,7 +240,7 @@ class StandaloneBuildTest {
 
     @Test
     void aGitPackageWithJavaOutsideSrcMainJavaNamesTheDirectory() throws Exception {
-        GitFixture old = gitPackage("old", "src/java/old/Old.java", Samples.type("old.Old", ""));
+        GitFixture old = gitPackage("old", Map.of("src/java/old/Old.java", Samples.type("old.Old", "")));
         consumerOf(old, "old", "");
 
         IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
@@ -252,7 +250,7 @@ class StandaloneBuildTest {
 
     @Test
     void aGitPackageWithResourcesOnlyStaysValid() throws Exception {
-        GitFixture messages = gitPackage("messages", "src/main/resources/messages.txt", "hello from resources\n");
+        GitFixture messages = gitPackage("messages", Map.of("src/main/resources/messages.txt", "hello from resources\n"));
         consumerOf(messages, "messages",
                 "System.out.println(new String(App.class.getResourceAsStream(\"/messages.txt\").readAllBytes()).strip());");
 
