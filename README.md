@@ -1,53 +1,53 @@
 # Ingot benchmark history
 
-Generated from 16 recorded runs under `runs/`; `index.html` has the charts. Latest run: `9236ab1` on 2026-12-06 (schedule, main). See docs/benchmarks.md on `main` for the method.
+Generated from 17 recorded runs under `runs/`; `index.html` has the charts. Latest run: `9236ab1` on 2026-12-06 (schedule, main). See docs/benchmarks.md on `main` for the method.
 
 ## Scenarios (median wall clock)
 
 | Scenario | Packages | Latency | Latest | Previous | Change | Runs |
 | :-- | --: | --: | --: | --: | --: | --: |
-| add-one | 10 | 0 ms | 449 ms | 354 ms | +27.0% | 16 |
-| clean-ci | 10 | 0 ms | 924 ms | 779 ms | +18.5% | 16 |
-| cold | 10 | 0 ms | 920 ms | 787 ms | +17.0% | 16 |
-| no-op | 10 | 0 ms | 221 ms | 163 ms | +35.7% | 16 |
-| shared-3 | 10 | 0 ms | 2.19 s | 1.81 s | +20.7% | 16 |
-| update-one | 10 | 0 ms | 386 ms | 289 ms | +33.4% | 16 |
-| warm | 10 | 0 ms | 614 ms | 524 ms | +17.2% | 16 |
-| add-one | 10 | 50 ms | 542 ms | 412 ms | +31.6% | 16 |
-| clean-ci | 10 | 50 ms | 1.33 s | 1.15 s | +15.4% | 16 |
-| cold | 10 | 50 ms | 1.30 s | 1.14 s | +13.9% | 16 |
-| no-op | 10 | 50 ms | 237 ms | 162 ms | +46.8% | 16 |
-| shared-3 | 10 | 50 ms | 3.31 s | 2.77 s | +19.5% | 16 |
-| update-one | 10 | 50 ms | 452 ms | 346 ms | +30.7% | 16 |
-| warm | 10 | 50 ms | 922 ms | 816 ms | +13.1% | 16 |
-| add-one | 50 | 0 ms | 775 ms | 497 ms | +55.8% | 16 |
-| clean-ci | 50 | 0 ms | 1.96 s | 1.46 s | +33.9% | 16 |
-| cold | 50 | 0 ms | 1.55 s | 1.10 s | +40.9% | 16 |
-| no-op | 50 | 0 ms | 297 ms | 201 ms | +47.6% | 16 |
-| shared-3 | 50 | 0 ms | 3.63 s | 2.55 s | +42.4% | 16 |
-| update-one | 50 | 0 ms | 658 ms | 424 ms | +55.4% | 16 |
-| warm | 50 | 0 ms | 1.03 s | 743 ms | +38.7% | 16 |
-| add-one | 50 | 50 ms | 823 ms | 570 ms | +44.3% | 16 |
-| clean-ci | 50 | 50 ms | 2.70 s | 2.19 s | +23.1% | 16 |
-| cold | 50 | 50 ms | 2.07 s | 1.61 s | +28.6% | 16 |
-| no-op | 50 | 50 ms | 305 ms | 188 ms | +62.3% | 16 |
-| shared-3 | 50 | 50 ms | 4.83 s | 3.83 s | +26.2% | 16 |
-| update-one | 50 | 50 ms | 702 ms | 471 ms | +49.1% | 16 |
-| warm | 50 | 50 ms | 1.37 s | 1.10 s | +24.8% | 16 |
+| add-one | 10 | 0 ms | 376 ms | 449 ms | -16.3% | 17 |
+| clean-ci | 10 | 0 ms | 799 ms | 924 ms | -13.5% | 17 |
+| cold | 10 | 0 ms | 779 ms | 920 ms | -15.4% | 17 |
+| no-op | 10 | 0 ms | 185 ms | 221 ms | -16.4% | 17 |
+| shared-3 | 10 | 0 ms | 1.84 s | 2.19 s | -15.9% | 17 |
+| update-one | 10 | 0 ms | 303 ms | 386 ms | -21.5% | 17 |
+| warm | 10 | 0 ms | 514 ms | 614 ms | -16.3% | 17 |
+| add-one | 10 | 50 ms | 429 ms | 542 ms | -20.7% | 17 |
+| clean-ci | 10 | 50 ms | 1.17 s | 1.33 s | -11.8% | 17 |
+| cold | 10 | 50 ms | 1.16 s | 1.30 s | -10.5% | 17 |
+| no-op | 10 | 50 ms | 168 ms | 237 ms | -29.1% | 17 |
+| shared-3 | 10 | 50 ms | 2.79 s | 3.31 s | -15.5% | 17 |
+| update-one | 10 | 50 ms | 357 ms | 452 ms | -21.1% | 17 |
+| warm | 10 | 50 ms | 797 ms | 922 ms | -13.6% | 17 |
+| add-one | 50 | 0 ms | 500 ms | 775 ms | -35.4% | 17 |
+| clean-ci | 50 | 0 ms | 1.52 s | 1.96 s | -22.4% | 17 |
+| cold | 50 | 0 ms | 1.18 s | 1.55 s | -24.2% | 17 |
+| no-op | 50 | 0 ms | 184 ms | 297 ms | -38.1% | 17 |
+| shared-3 | 50 | 0 ms | 2.55 s | 3.63 s | -29.7% | 17 |
+| update-one | 50 | 0 ms | 423 ms | 658 ms | -35.8% | 17 |
+| warm | 50 | 0 ms | 741 ms | 1.03 s | -28.0% | 17 |
+| add-one | 50 | 50 ms | 549 ms | 823 ms | -33.3% | 17 |
+| clean-ci | 50 | 50 ms | 2.22 s | 2.70 s | -17.8% | 17 |
+| cold | 50 | 50 ms | 1.62 s | 2.07 s | -21.5% | 17 |
+| no-op | 50 | 50 ms | 182 ms | 305 ms | -40.4% | 17 |
+| shared-3 | 50 | 50 ms | 3.87 s | 4.83 s | -20.0% | 17 |
+| update-one | 50 | 50 ms | 476 ms | 702 ms | -32.3% | 17 |
+| warm | 50 | 50 ms | 1.08 s | 1.37 s | -21.0% | 17 |
 
 ## Microbenchmarks (JMH score)
 
 | Benchmark | Latest | Previous | Change | Runs |
 | :-- | --: | --: | --: | --: |
-| ContentHashBenchmark.hash (fileBytes=4096, files=10) | 28.943 us/op | 24.365 us/op | +18.8% | 16 |
-| ContentHashBenchmark.hash (fileBytes=4096, files=100) | 291.315 us/op | 246.945 us/op | +18.0% | 16 |
-| ContentHashBenchmark.hash (fileBytes=4096, files=1000) | 2946.271 us/op | 2588.284 us/op | +13.8% | 16 |
-| ManifestBenchmark.manifest (dependencies=5) | 13.225 us/op | 8.849 us/op | +49.5% | 16 |
-| ManifestBenchmark.manifest (dependencies=50) | 125.071 us/op | 81.057 us/op | +54.3% | 16 |
-| ManifestBenchmark.manifest (dependencies=500) | 1230.216 us/op | 825.750 us/op | +49.0% | 16 |
-| ManifestBenchmark.toml (dependencies=5) | 4.797 us/op | 3.241 us/op | +48.0% | 16 |
-| ManifestBenchmark.toml (dependencies=50) | 43.924 us/op | 28.248 us/op | +55.5% | 16 |
-| ManifestBenchmark.toml (dependencies=500) | 416.417 us/op | 296.192 us/op | +40.6% | 16 |
-| ResolveBenchmark.resolve (packages=10) | 804.051 us/op | 222.043 us/op | +262.1% | 16 |
-| ResolveBenchmark.resolve (packages=100) | 3600.517 us/op | 1406.058 us/op | +156.1% | 16 |
-| ResolveBenchmark.resolve (packages=500) | 17429.020 us/op | 8651.941 us/op | +101.4% | 16 |
+| ContentHashBenchmark.hash (fileBytes=4096, files=10) | 21.577 us/op | 28.943 us/op | -25.5% | 17 |
+| ContentHashBenchmark.hash (fileBytes=4096, files=100) | 211.304 us/op | 291.315 us/op | -27.5% | 17 |
+| ContentHashBenchmark.hash (fileBytes=4096, files=1000) | 2177.647 us/op | 2946.271 us/op | -26.1% | 17 |
+| ManifestBenchmark.manifest (dependencies=5) | 6.907 us/op | 13.225 us/op | -47.8% | 17 |
+| ManifestBenchmark.manifest (dependencies=50) | 63.305 us/op | 125.071 us/op | -49.4% | 17 |
+| ManifestBenchmark.manifest (dependencies=500) | 616.534 us/op | 1230.216 us/op | -49.9% | 17 |
+| ManifestBenchmark.toml (dependencies=5) | 2.291 us/op | 4.797 us/op | -52.2% | 17 |
+| ManifestBenchmark.toml (dependencies=50) | 20.641 us/op | 43.924 us/op | -53.0% | 17 |
+| ManifestBenchmark.toml (dependencies=500) | 201.695 us/op | 416.417 us/op | -51.6% | 17 |
+| ResolveBenchmark.resolve (packages=10) | 414.242 us/op | 804.051 us/op | -48.5% | 17 |
+| ResolveBenchmark.resolve (packages=100) | 1547.896 us/op | 3600.517 us/op | -57.0% | 17 |
+| ResolveBenchmark.resolve (packages=500) | 8537.420 us/op | 17429.020 us/op | -51.0% | 17 |
