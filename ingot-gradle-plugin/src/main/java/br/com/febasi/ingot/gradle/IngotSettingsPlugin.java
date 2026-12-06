@@ -1,16 +1,14 @@
 package br.com.febasi.ingot.gradle;
 
-import java.io.File;
 import java.io.IOException;
-import java.util.HashMap;
-import java.util.Map;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.Properties;
 
+import org.gradle.api.GradleException;
 import org.gradle.api.Plugin;
-import org.gradle.api.initialization.ProjectDescriptor;
 import org.gradle.api.initialization.Settings;
-import org.gradle.api.initialization.resolve.RepositoriesMode;
-import org.gradle.api.provider.Provider;
-import org.gradle.api.provider.ProviderFactory;
+import org.gradle.util.GradleVersion;
 
 /**
  * The {@code br.com.febasi.ingot} settings plugin (ADR-0001, ADR-0009 bridge and hybrid modes).
@@ -38,109 +36,39 @@ public class IngotSettingsPlugin implements Plugin<Settings> {
      */
     static final String NO_BUILD_FILE = "ingot-synthesized-project-has-no-build-script.gradle.kts";
 
+    /**
+     * The oldest Gradle the plugin supports, {@code ingot.gradleFloor} of the build (ADR-0031):
+     * the plugin uses {@code Gradle.getLifecycle().beforeProject(IsolatedAction)}, new in 8.8.
+     */
+    static final String GRADLE_FLOOR = floor();
+
     @Override
     public void apply(Settings settings) {
-        ProviderFactory providers = settings.getProviders();
-        IngotSettings extension = settings.getExtensions().create("ingot", IngotSettings.class);
-        extension.getMode().convention(providers.gradleProperty("ingot.mode").orElse(IngotSettings.BINARY));
-        // The ingot block runs after the plugin is applied, so the build is set up once the
-        // settings script is evaluated.
-        settings.getGradle().settingsEvaluated(s -> configure(s, extension));
+        // First, and in this class, which names no API newer than the floor: Gradle inspects the
+        // plugin class before apply runs, and SettingsSetup needs Gradle 8.8 to load.
+        requireGradle(GradleVersion.current(), GRADLE_FLOOR);
+        SettingsSetup.apply(settings);
     }
 
-    private static void configure(Settings settings, IngotSettings extension) {
-        File rootDir = settings.getSettingsDir();
-        ProviderFactory providers = settings.getProviders();
-        Provider<Boolean> locked = flag(providers, "ingot.locked");
-        Provider<Boolean> refresh = flag(providers, "ingot.refresh");
-        Provider<Boolean> verify = flag(providers, "ingot.verify");
-        Provider<String> home = providers.gradleProperty("ingot.home")
-                .orElse(providers.environmentVariable("INGOT_HOME"))
-                .orElse(providers.systemProperty("user.home").map(h -> h + File.separator + ".ingot"));
-
-        File buildRoot = new File(new File(rootDir, "build"), "ingot");
-        String encoded = providers.of(ResolveBuild.class, spec -> {
-            spec.getParameters().getRootDirectory().set(rootDir.getAbsolutePath());
-            spec.getParameters().getHome().set(home);
-            spec.getParameters().getLocked().set(locked);
-            spec.getParameters().getRefresh().set(refresh);
-            spec.getParameters().getVerify().set(verify);
-            spec.getParameters().getBuildRoot().set(buildRoot.getAbsolutePath());
-            spec.getParameters().getMode().set(extension.getMode());
-            spec.getParameters().getSourcePackages().set(extension.getSourcePackages());
-        }).get();
-        IngotBuild build = members(settings, IngotBuild.decode(encoded));
-        encoded = build.encode();
-
-        if (!build.synthesized().isEmpty()) {
-            // ResolveBuild created buildRoot: checking it here would make it a configuration cache input.
-            settings.include(IngotBuild.GROUP_PROJECT);
-            settings.project(IngotBuild.GROUP_PROJECT).setProjectDir(buildRoot);
+    /** Fails with a message that names the floor when {@code current} is older than {@code floor}. */
+    static void requireGradle(GradleVersion current, String floor) {
+        if (current.getBaseVersion().compareTo(GradleVersion.version(floor)) < 0) {
+            throw new GradleException("the Ingot plugin needs Gradle " + floor + " or newer, and this build runs Gradle "
+                    + current.getVersion() + ". Upgrade the wrapper: ./gradlew wrapper --gradle-version " + floor
+                    + " (docs/gradle-plugin.md#requirements)");
         }
-        for (IngotBuild.Package p : build.synthesized()) {
-            String path = build.projectPath(p.path());
-            settings.include(path);
-            ProjectDescriptor d = settings.project(path);
-            d.setProjectDir(new File(p.directory()));
-            d.setBuildFileName(NO_BUILD_FILE);
-        }
-        ConfigureProject.repositories(settings.getDependencyResolutionManagement().getRepositories(), build);
-        boolean preferProject = settings.getDependencyResolutionManagement().getRepositoriesMode().get()
-                == RepositoriesMode.PREFER_PROJECT;
-        settings.getGradle().getLifecycle().beforeProject(
-                new ConfigureProject(encoded, buildRoot.getAbsolutePath(), home.get(), preferProject, rootDir.getAbsolutePath(),
-                        locked.get()));
     }
 
-    /**
-     * Makes every workspace member (ADR-0016) a project of the build: the project the settings
-     * script already includes for the member's directory, or a new one named after its
-     * subdirectory ({@code lib} is {@code :lib}, {@code tools/cli} is {@code :tools:cli}). A
-     * member keeps its own build script: it is this repository's code, not a dependency.
-     */
-    private static IngotBuild members(Settings settings, IngotBuild build) {
-        if (build.members().isEmpty()) {
-            return build;
-        }
-        Map<String, String> projects = new HashMap<>();
-        for (IngotBuild.Member m : build.members()) {
-            File dir = new File(m.directory());
-            String path = find(settings.getRootProject(), canonical(dir));
-            if (path == null) {
-                String relative = settings.getSettingsDir().toPath().toAbsolutePath().normalize()
-                        .relativize(dir.toPath().toAbsolutePath().normalize()).toString().replace(File.separatorChar, '/');
-                path = ":" + relative.replace('/', ':');
-                settings.include(path);
-                settings.project(path).setProjectDir(dir);
+    private static String floor() {
+        Properties p = new Properties();
+        try (InputStream in = IngotSettingsPlugin.class.getResourceAsStream("gradle-floor.properties")) {
+            if (in == null) {
+                throw new IllegalStateException("gradle-floor.properties is missing from the Ingot plugin jar");
             }
-            projects.put(m.path(), path);
-        }
-        return build.withMemberProjects(projects);
-    }
-
-    /** The path of the project whose directory is {@code dir}, or {@code null}. */
-    private static String find(ProjectDescriptor project, File dir) {
-        if (canonical(project.getProjectDir()).equals(dir)) {
-            return project.getPath();
-        }
-        for (ProjectDescriptor child : project.getChildren()) {
-            String found = find(child, dir);
-            if (found != null) {
-                return found;
-            }
-        }
-        return null;
-    }
-
-    private static File canonical(File f) {
-        try {
-            return f.getCanonicalFile();
+            p.load(in);
         } catch (IOException e) {
-            return f.getAbsoluteFile();
+            throw new UncheckedIOException(e);
         }
-    }
-
-    private static Provider<Boolean> flag(ProviderFactory providers, String name) {
-        return providers.gradleProperty(name).map(v -> v.isBlank() || Boolean.parseBoolean(v.strip())).orElse(false);
+        return p.getProperty("gradleFloor");
     }
 }

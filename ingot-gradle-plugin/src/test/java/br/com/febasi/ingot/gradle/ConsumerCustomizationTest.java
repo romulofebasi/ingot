@@ -12,7 +12,6 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import org.gradle.testkit.runner.BuildResult;
-import org.gradle.testkit.runner.GradleRunner;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -199,7 +198,7 @@ class ConsumerCustomizationTest {
         all.add("--stacktrace");
         all.add("--warning-mode=fail");
         all.add("-Pingot.home=" + home);
-        return GradleRunner.create()
+        return Runners.create()
                 .withProjectDir(app.toFile())
                 .withPluginClasspath()
                 .withTestKitDir(Path.of(System.getProperty("ingot.testKitDir")).toFile())

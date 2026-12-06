@@ -463,7 +463,7 @@ class EffectiveClasspathTest {
         all.add("--stacktrace");
         all.add("--warning-mode=fail");
         all.add("-Pingot.home=" + home);
-        return GradleRunner.create()
+        return Runners.create()
                 .withProjectDir(dir.toFile())
                 .withPluginClasspath()
                 .withTestKitDir(Path.of(System.getProperty("ingot.testKitDir")).toFile())

@@ -150,7 +150,7 @@ Every key of the manifest is in the [manifest reference](manifest.md).
 | Lane | Install | Already on the machine |
 | :-- | :-- | :-- |
 | Bridge (Maven) | Nothing: the extension comes from Maven Central, with the Ingot core inside | git 2.30 or newer, Maven 3.9 or newer, JDK 25 |
-| Hybrid (Gradle) | Nothing: the plugin comes from Maven Central, with the Ingot core inside ([until the Plugin Portal lists it](install.md#the-gradle-plugin)) | git 2.30 or newer, Gradle 9.0 or newer, JDK 25 |
+| Hybrid (Gradle) | Nothing: the plugin comes from Maven Central, with the Ingot core inside ([until the Plugin Portal lists it](install.md#the-gradle-plugin)) | git 2.30 or newer, Gradle 8.8 or newer, JDK 25 |
 | Standalone | The [`ingot` CLI](install.md#the-native-binary), a native binary for macOS and Linux | git 2.30 or newer, JDK 25 to compile |
 
 git uses the credentials you already have (SSH agent, `gh auth`, a credential helper). In the
@@ -275,7 +275,7 @@ In depth: [Maven extension](maven-extension.md).
 
 ## Hybrid: Gradle
 
-For a Gradle build: Gradle 9.0 or newer, with the daemon on JDK 25. The settings plugin runs
+For a Gradle build: Gradle 8.8 or newer, with the daemon on JDK 25. The settings plugin runs
 in binary mode by default: each git package is compiled once per machine and consumed as a
 jar with a sources jar, so your IDE navigates and debugs into it.
 

@@ -11,7 +11,19 @@ source package as a module with real sources.
 
 ## Requirements
 
-- Gradle 9.0 or newer.
+- Gradle 8.8 or newer ([ADR-0031](adr/0031-bridge-runtime-baseline.md)). The plugin uses
+  `Gradle.getLifecycle().beforeProject`, new in 8.8, and refuses an older Gradle when it is
+  applied: "the Ingot plugin needs Gradle 8.8 or newer, and this build runs Gradle 8.7. Upgrade
+  the wrapper: ./gradlew wrapper --gradle-version 8.8". CI runs the TestKit suite on 8.8 with the
+  configuration cache, compiles the plugin against the 8.8 API, and builds a Kotlin DSL project
+  with the published plugin on an 8.8 daemon, with the configuration cache and with isolated
+  projects (`scripts/gradle-floor-e2e.sh`), besides the suite on the Gradle this repository
+  builds with.
+
+  Isolated projects on Gradle 8.8: a build that consumes, in binary mode, a package with Maven
+  artifacts fails, because the plugin makes the consumer's compile and run tasks wait for that
+  package's check task in another project, which Gradle 8.8 does not allow under isolated
+  projects (Gradle 9.9.3 does). Use a newer Gradle or leave isolated projects off for such a build.
 - The Gradle daemon runs on JDK 25 or newer, because the plugin and the core target Java 25
   ([ADR-0007](adr/0007-own-build-toolchain-and-namespace.md)). Pin it with Gradle's daemon
   JVM criteria, which IntelliJ honors too:
