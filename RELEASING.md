@@ -222,6 +222,11 @@ The rebuild is skipped when the working tree has uncommitted changes, since it b
 
 ### After the release
 
+Add the new release's Linux x64 archive hash, the `ingot-X.Y.Z-linux-x64.tar.gz` line of its
+`SHA256SUMS`, to `IngotArchives.LINUX_X64` in `ingot-cli` (one pull request). The workflows
+that `ingot init --library` writes pin a release by that hash, and an archive cannot hold its
+own, so the next release carries it ([publishing a library](docs/release.md#publishing-a-library)).
+
 Once Central shows the version (usually within an hour) and the Plugin Portal shows the
 plugin, run the Publish smoke workflow (`publish-smoke.yml`, manual dispatch) with the
 version, or locally `sh scripts/publish-smoke.sh X.Y.Z`. It builds a clean Gradle project with

@@ -110,7 +110,7 @@ dry run: 4 files would change; run `ingot init --library --yes` with the same op
 | Package path | From `--package <path>`, else the `origin` remote, plus the subdirectory for a package below the repository root ([ADR-0016](adr/0016-subdirectory-packages-and-workspaces.md)). Without either it exits with 2 and asks for `--package`, because every other piece names the path |
 | Manifest checks | A warning when `[package] java` is not declared (the default changes with ADR-0031); notes for a missing `module` or `license` |
 | Tags | The tags `ingot release` reads (`vX.Y.Z`, or `<subdir>/vX.Y.Z`), its pre-releases, the tags it ignores and releases not reachable from `HEAD`; then the next command, `ingot release --yes --sign --package <path>` for a first release (`v0.1.0`) |
-| `.github/workflows/ingot-release.yml` | On pull requests, `ingot release minor` as a dry run: the API diff gate. A change that needs a major release fails it until the pull request has the label `ingot:major`. On a manual run with a level, from the default branch, `ingot release <level> --yes --sign --package <path>` and a push of the tag, only when the secret `INGOT_RELEASE_KEY` holds a dedicated SSH release key; without it, the run prints the command to sign and push on your machine, which stays the recommended path |
+| `.github/workflows/ingot-release.yml` | On pull requests, `ingot release minor` as a dry run: the API diff gate. A change that needs a major release fails it until the pull request has the label `ingot:major`. On a manual run with a level, from the default branch and in the environment `ingot-release`: `ingot release <level> --yes` creates the tag without any key, a separate step signs it with the dedicated SSH key in the environment secret `INGOT_RELEASE_KEY` and checks the signature against `TRUST.md`, and a last step pushes that one tag. Without the secret, the run prints the commands to sign and push on your machine, which stays the recommended path |
 | `.github/workflows/ingot-ci.yml` | `ingot lock --locked`, then the build with the lock: `ingot test --locked` (`ingot build --locked` without tests), `./gradlew check -Pingot.locked=true` or `mvn -B verify -Dingot.locked=true` ([CI](ci.md)) |
 | `TRUST.md` | The trust policy consumers paste into their root `ingot.toml`: `[trust-signers]` with your public key and a `[trust-packages]` rule for the package path with `bind = "message"` ([trust](trust.md#binding-a-signature-to-the-package)). Never written into your own `[trust]` |
 | Badge | The [`ingot: package`](brand.md#badges) line, added under the first `# ` heading of `README.md` (at the end of a badge row there), else printed |
@@ -125,11 +125,34 @@ dry run: 4 files would change; run `ingot init --library --yes` with the same op
 - **Workflows only for GitHub.** They are written when `origin` is on `github.com` or the
   repository has a `.github` directory, at the repository root for a package in a subdirectory
   (`ingot-release-<subdir>.yml`, run in that directory). For another host the steps are printed.
-  They pin their actions by commit SHA and install the Ingot release that wrote them, checked
-  against its `SHA256SUMS`.
-- **The signing job.** The release key the secret holds signs only this package; put its public
-  half in `TRUST.md` (`--release-key`) and keep your own key off CI. Signing with your own key
-  on your machine and pushing the tag needs no secret at all.
+  They pin their actions by commit SHA.
+- **The Ingot they install** is pinned by version and by the SHA-256 of its Linux archive
+  (`INGOT_VERSION`, `INGOT_SHA256`), so the hash is in the pull request that adds the workflow
+  and a changed archive fails the install. The hashes are compiled into Ingot, not fetched, so
+  `init` stays offline. An archive cannot hold its own hash, so a release knows the hashes of
+  the releases before it: the workflows pin the running version when it is known, else the
+  newest known release before it, and say so. To upgrade, change both values together, from the
+  release's `SHA256SUMS`. Build provenance attestations for the archives, verified by the
+  workflows, are planned ([ING-105](https://github.com/romulofebasi/ingot/issues/207)).
+- **Protect the release key.** Anyone who can start the workflow can use the key, so store
+  `INGOT_RELEASE_KEY` as a secret of the `ingot-release` environment (Settings, Environments),
+  not as a repository secret. Give the environment required reviewers, and limit its deployment
+  branches to the default branch. Add a tag ruleset for `v*` (and `<subdir>/v*`) that restricts
+  who can create, update and delete tags, so only the release job and the maintainers make
+  them. GitHub creates the environment without protection on the first run if it does not
+  exist, so set it up first.
+- **What the signing job does.** The tag is created by `ingot release <level> --yes` in a step
+  that has no key, so nothing the build runs (annotation processors, the build of either side)
+  can read it. Only the step that signs writes the key to a file, which is removed at the end of
+  that step; the secret is unset right after. It signs the message `ingot release` wrote, plus
+  the `ingot-package:` line that `--sign --package` adds, and verifies the result with
+  `git tag -v` against an allowed signers file built from the SSH key in `TRUST.md`: a key that
+  is not that one deletes the tag and fails. The job fails unless `ingot release` created
+  exactly one tag, and pushes only that tag. The checkout keeps no credential; the token reaches
+  git for the one push, through the environment.
+- **The key itself** signs only this package: put its public half in `TRUST.md`
+  (`--release-key`) and keep your own key off CI. Signing with your own key on your machine and
+  pushing the tag needs no secret at all.
 - **The gate builds both sides** in standalone mode ([below](#how-a-version-is-built)), so a
   package that builds only with Gradle or Maven compares jars instead, and the gate step is
   the place to change for it.

@@ -47,7 +47,6 @@ public final class Library {
             Pattern.compile("(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9]+|sk-ssh-ed25519@openssh\\.com|sk-ecdsa-sha2-[a-z0-9]+@openssh\\.com)"
                     + "\\s+([A-Za-z0-9+/]+=*)(?:\\s.*)?");
     private static final Pattern FINGERPRINT = Pattern.compile("[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64}");
-    private static final Pattern RELEASE_VERSION = Pattern.compile("\\d+\\.\\d+\\.\\d+");
     private static final Pattern OTHER_PACKAGE_TAG = Pattern.compile(".+/v\\d+\\.\\d+\\.\\d+.*");
 
     /** A usage problem: exit 2 with the usage hint, as {@code Main} prints it. */
@@ -130,6 +129,11 @@ public final class Library {
                 top = dir;
             }
             subdir = gitOut(dir, "rev-parse", "--show-prefix").orElse("").replaceAll("/+$", "");
+            String unsafe = subdir.isEmpty() ? null : PackagePath.subdirectoryProblem(subdir);
+            if (unsafe != null) {
+                // The subdirectory names tags, workflow files and YAML values: only safe names get that far.
+                throw new Usage("the package directory " + subdir + " cannot be a package subdirectory: " + unsafe);
+            }
         }
         String host = null;
         Optional<String> origin = gitOut(dir, "config", "--get", "remote.origin.url").flatMap(Init::repositoryPath);
@@ -152,6 +156,11 @@ public final class Library {
         } else if (origin.isPresent() && PackagePath.problem(origin.get()) == null) {
             path = subdir.isEmpty() ? origin.get() : origin.get() + "/" + subdir;
             source = "the git remote origin";
+            String problem = PackagePath.problem(path);
+            if (problem != null) {
+                throw new Usage("the package path " + path + " (the git remote origin and " + subdir + ") is not valid: " + problem
+                        + "; pass --package <path>");
+            }
         } else {
             throw new Usage("init --library needs the package path, and " + (origin.isPresent()
                     ? "the git remote origin (" + origin.get() + ") is not one" : "there is no git remote origin to take it from")
@@ -192,9 +201,10 @@ public final class Library {
                     "new: the API diff gate on pull requests, a signed release on demand", changes, report);
             newFile(dir, workflows + "ingot-ci" + t.suffix() + ".yml", () -> ciWorkflow(t, java, test, defaultBranch(dir)),
                     "new: ingot lock --locked and " + test, changes, report);
-            if (!RELEASE_VERSION.matcher(version).matches()) {
-                report.add("warning: this Ingot is " + version + ", not a release, so the workflows install INGOT_VERSION \""
-                        + version + "\", which does not exist; set it to a released version");
+            IngotArchives.Pin pin = IngotArchives.pin(version);
+            if (!pin.version().equals(version)) {
+                report.add("note: the workflows install Ingot " + pin.version() + ", the newest release whose archive hash this Ingot"
+                        + " (" + version + ") knows; raise INGOT_VERSION and INGOT_SHA256 together to upgrade");
             }
         } else {
             report.add("workflows: the package is not on GitHub (no origin on github.com and no .github directory), so none is"
@@ -317,61 +327,90 @@ public final class Library {
     /** The branch CI runs on after a merge: origin's default, else the current branch, else main. */
     private String defaultBranch(Path dir) {
         Optional<String> remote = gitOut(dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
-        if (remote.isPresent() && remote.get().startsWith("origin/") && remote.get().length() > 7) {
+        if (remote.isPresent() && remote.get().startsWith("origin/") && safeBranch(remote.get().substring(7))) {
             return remote.get().substring(7);
         }
-        return gitOut(dir, "symbolic-ref", "--quiet", "--short", "HEAD").filter(b -> b.matches("[\\w./-]+")).orElse("main");
+        return gitOut(dir, "symbolic-ref", "--quiet", "--short", "HEAD").filter(Library::safeBranch).orElse("main");
+    }
+
+    /** A branch name the CI workflow may name: letters, digits, '.', '_', '-' and '/', not starting with '-' or '/'. */
+    static boolean safeBranch(String branch) {
+        return branch.matches("[\\w.][\\w./-]*") && !branch.contains("..");
     }
 
     // Workflows
+
+    /** The GitHub environment the release job runs in: its protection rules decide who may use the release key. */
+    static final String ENVIRONMENT = "ingot-release";
+
+    /**
+     * A YAML scalar in single quotes. Every value that comes from the repository (package path,
+     * subdirectory, branch) is validated before it gets here and quoted anyway, and the shell
+     * scripts read such values only from the environment, never from their own text.
+     */
+    static String quoted(String value) {
+        return "'" + value.replace("'", "''") + "'";
+    }
 
     private String header(String what) {
         return "# Written by `ingot init --library` (Ingot " + version + "): " + what + ".\n"
                 + "# See docs/release.md#publishing-a-library in https://github.com/romulofebasi/ingot.\n";
     }
 
-    private static String setup(String java, String indent) {
-        String javaVersion = java.equals(PackageInfo.DEFAULT_JAVA) ? "\"" + java + "\"\n"
+    /** The job's environment lines that install Ingot: the pinned release and its archive's SHA-256. */
+    private String ingotEnv() {
+        IngotArchives.Pin pin = IngotArchives.pin(version);
+        return "      INGOT_VERSION: " + quoted(pin.version()) + "\n"
+                + "      # The SHA-256 of ingot-<version>-linux-x64.tar.gz in that release's SHA256SUMS. Change both together.\n"
+                + "      INGOT_SHA256: " + quoted(pin.sha256()) + "\n";
+    }
+
+    private static String setup(String java, String indent, String condition) {
+        String javaVersion = java.equals(PackageInfo.DEFAULT_JAVA) ? quoted(java) + "\n"
                 : "|\n" + indent + "      " + java + "\n" + indent + "      " + PackageInfo.DEFAULT_JAVA + "\n";
         return indent + "- name: JDK\n"
+                + condition
                 + indent + "  uses: " + SETUP_JAVA + "\n"
                 + indent + "  with:\n"
                 + indent + "    distribution: temurin\n"
                 + indent + "    java-version: " + javaVersion
-                + indent + "- name: Install Ingot\n"
+                + indent + "- name: Install Ingot, checked against INGOT_SHA256\n"
+                + condition
                 + indent + "  working-directory: ${{ runner.temp }}\n"
+                + indent + "  shell: bash\n"
                 + indent + "  run: |\n"
-                + indent + "    set -eu\n"
+                + indent + "    set -euo pipefail\n"
                 + indent + "    a=\"ingot-$INGOT_VERSION-linux-x64.tar.gz\"\n"
-                + indent + "    u=\"https://github.com/romulofebasi/ingot/releases/download/v$INGOT_VERSION\"\n"
-                + indent + "    curl -fsSL --retry 3 -o \"$a\" \"$u/$a\"\n"
-                + indent + "    curl -fsSL --retry 3 -o SHA256SUMS \"$u/SHA256SUMS\"\n"
-                + indent + "    awk -v f=\"$a\" '$2 == f || $2 == \"*\" f' SHA256SUMS | sha256sum -c -\n"
+                + indent + "    curl -fsSL --retry 3 -o \"$a\" \"https://github.com/romulofebasi/ingot/releases/download/v$INGOT_VERSION/$a\"\n"
+                + indent + "    printf '%s  %s\\n' \"$INGOT_SHA256\" \"$a\" | sha256sum -c -\n"
                 + indent + "    tar -xzf \"$a\"\n"
-                + indent + "    echo \"$RUNNER_TEMP/ingot-$INGOT_VERSION-linux-x64\" >> \"$GITHUB_PATH\"\n";
+                + indent + "    printf '%s\\n' \"$RUNNER_TEMP/ingot-$INGOT_VERSION-linux-x64\" >> \"$GITHUB_PATH\"\n";
     }
 
     private static String workingDirectory(Target t) {
-        return t.subdir().isEmpty() ? "" : "    defaults:\n      run:\n        working-directory: " + t.subdir() + "\n";
+        return t.subdir().isEmpty() ? "" : "    defaults:\n      run:\n        working-directory: " + quoted(t.subdir()) + "\n";
     }
 
     String releaseWorkflow(Target t, String java) {
         String name = "Ingot release" + (t.subdir().isEmpty() ? "" : " (" + t.subdir() + ")");
-        return "name: " + name + "\n\n"
+        String key = "        if: env.HAS_KEY == 'true'\n";
+        return "name: " + quoted(name) + "\n\n"
                 + header("the API diff gate and signed releases of " + t.path())
                 + "#\n"
                 + "# Pull requests: `ingot release <level>` as a dry run, the API diff gate. The level is minor, or\n"
                 + "# major when the pull request has the label \"" + MAJOR_LABEL + "\", so a change that removes or changes\n"
-                + "# public API fails this check until the label says a major release is intended.\n"
+                + "# public API fails this check until the label says a major release is intended. The job has a\n"
+                + "# read-only token and no secret.\n"
                 + "#\n"
-                + "# Manual run (Actions, Run workflow, a level), on the default branch: `ingot release <level> --yes\n"
-                + "# --sign` and a push of the tag, but only when the secret " + SECRET + " holds a dedicated SSH\n"
-                + "# release key whose public half is in TRUST.md. Without it, the run prints the command to sign\n"
-                + "# and push from your machine, which stays the recommended path. gitsign is not used: Ingot\n"
-                + "# reports gitsign tags as UNSUPPORTED, which consumers in require mode refuse.\n"
-                + "#\n"
-                + "# Nothing here runs code from a fork with a secret or a write token: the pull request job reads\n"
-                + "# only, and the release job runs only on workflow_dispatch.\n"
+                + "# Manual run (Actions, Run workflow, a level) on the default branch, in the environment\n"
+                + "# \"" + ENVIRONMENT + "\": `ingot release <level> --yes` compares the API and creates the tag without\n"
+                + "# any key; a separate step signs it with the dedicated SSH key in the environment secret\n"
+                + "# " + SECRET + ", checks the signature against the key in TRUST.md, and only then is the one\n"
+                + "# new tag pushed. Anyone who can run this workflow can use the key, so give the environment\n"
+                + "# required reviewers and limit its deployment branches to the default branch. Without the\n"
+                + "# secret, the run prints the commands to sign and push from your machine, which stays the\n"
+                + "# recommended path. gitsign is not used: Ingot reports gitsign tags as UNSUPPORTED, which\n"
+                + "# consumers in require mode refuse.\n"
                 + "\n"
                 + "on:\n"
                 + "  pull_request:\n"
@@ -402,7 +441,7 @@ public final class Library {
                 + "    timeout-minutes: 30\n"
                 + workingDirectory(t)
                 + "    env:\n"
-                + "      INGOT_VERSION: \"" + version + "\"\n"
+                + ingotEnv()
                 + "      LEVEL: ${{ contains(github.event.pull_request.labels.*.name, '" + MAJOR_LABEL + "') && 'major' || 'minor' }}\n"
                 + "    steps:\n"
                 + "      - name: Checkout, with the tags\n"
@@ -410,7 +449,7 @@ public final class Library {
                 + "        with:\n"
                 + "          fetch-depth: 0\n"
                 + "          persist-credentials: false\n"
-                + setup(java, "      ")
+                + setup(java, "      ", "")
                 + "      - name: API diff against the last release\n"
                 + "        run: ingot release \"$LEVEL\"\n"
                 + "\n"
@@ -419,56 +458,108 @@ public final class Library {
                 + "    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)\n"
                 + "    runs-on: ubuntu-latest\n"
                 + "    timeout-minutes: 30\n"
+                + "    environment: " + ENVIRONMENT + "\n"
                 + "    permissions:\n"
                 + "      contents: write\n"
                 + workingDirectory(t)
                 + "    env:\n"
-                + "      INGOT_VERSION: \"" + version + "\"\n"
+                + ingotEnv()
                 + "      LEVEL: ${{ inputs.level }}\n"
-                + "      PACKAGE: " + t.path() + "\n"
-                + "      TAG_PREFIX: \"" + t.tagPrefix() + "\"\n"
+                + "      PACKAGE: " + quoted(t.path()) + "\n"
+                + "      PACKAGE_DIR: " + quoted(t.subdir().isEmpty() ? "." : t.subdir()) + "\n"
+                + "      TAG_PREFIX: " + quoted(t.tagPrefix()) + "\n"
                 + "      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n"
                 + "      HAS_KEY: ${{ secrets." + SECRET + " != '' }}\n"
                 + "    steps:\n"
-                + "      - name: Without a release key, print the command to run on your machine\n"
+                + "      - name: Without a release key, print the commands to run on your machine\n"
                 + "        if: env.HAS_KEY != 'true'\n"
                 + "        working-directory: ${{ runner.temp }}\n"
+                + "        shell: bash\n"
                 + "        run: |\n"
-                + "          echo \"There is no " + SECRET + " secret, so nothing is signed here. Release from your machine,\"\n"
-                + "          echo \"signed with your own key (docs/release.md#publishing-a-library):\"\n"
-                + "          echo\n"
-                + "          echo \"  git switch $DEFAULT_BRANCH && git pull --ff-only\"\n"
-                + (t.subdir().isEmpty() ? "" : "          echo \"  cd " + t.subdir() + "\"\n")
-                + "          echo \"  ingot release $LEVEL --yes --sign --package $PACKAGE\"\n"
-                + "          echo \"  git push origin <the tag it prints>\"\n"
+                + "          printf '%s\\n' 'There is no " + SECRET + " secret in the " + ENVIRONMENT + " environment, so nothing is signed here.'\n"
+                + "          printf '%s\\n' 'Release from your machine, signed with your own key (docs/release.md#publishing-a-library):' ''\n"
+                + "          printf '  git switch %s && git pull --ff-only\\n' \"$DEFAULT_BRANCH\"\n"
+                + "          printf '  cd %s\\n' \"$PACKAGE_DIR\"\n"
+                + "          printf '  ingot release %s --yes --sign --package %s\\n' \"$LEVEL\" \"$PACKAGE\"\n"
+                + "          printf '%s\\n' '  git push origin <the tag it prints>'\n"
                 + "      - name: Checkout, with the tags\n"
-                + "        if: env.HAS_KEY == 'true'\n"
+                + key
                 + "        uses: " + CHECKOUT + "\n"
                 + "        with:\n"
                 + "          fetch-depth: 0\n"
-                + setup(java, "      ").replace("      - name: JDK\n", "      - name: JDK\n        if: env.HAS_KEY == 'true'\n")
-                        .replace("      - name: Install Ingot\n", "      - name: Install Ingot\n        if: env.HAS_KEY == 'true'\n")
-                + "      - name: Sign the tag with the release key and push it\n"
-                + "        if: env.HAS_KEY == 'true'\n"
+                + "          persist-credentials: false\n"
+                + setup(java, "      ", key)
+                + "      - name: Compare the API and create the tag, without the key\n"
+                + "        id: tag\n"
+                + key
+                + "        shell: bash\n"
+                + "        run: |\n"
+                + "          set -euo pipefail\n"
+                + "          git config user.name 'github-actions[bot]'\n"
+                + "          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'\n"
+                + "          git tag --list | LC_ALL=C sort > \"$RUNNER_TEMP/ingot-tags-before\"\n"
+                + "          ingot release \"$LEVEL\" --yes\n"
+                + "          git tag --list | LC_ALL=C sort | LC_ALL=C comm -13 \"$RUNNER_TEMP/ingot-tags-before\" - > \"$RUNNER_TEMP/ingot-tags-new\"\n"
+                + "          if [ \"$(grep -c . \"$RUNNER_TEMP/ingot-tags-new\" || true)\" != 1 ]; then\n"
+                + "            printf '%s\\n' '::error::ingot release must create exactly one tag; new tags:'\n"
+                + "            cat \"$RUNNER_TEMP/ingot-tags-new\"\n"
+                + "            exit 1\n"
+                + "          fi\n"
+                + "          tag=$(cat \"$RUNNER_TEMP/ingot-tags-new\")\n"
+                + "          if [[ \"$tag\" != \"$TAG_PREFIX\"v* || ! \"$tag\" =~ ^[A-Za-z0-9._/-]+$ ]]; then\n"
+                + "            printf '::error::unexpected tag %s\\n' \"$tag\"\n"
+                + "            exit 1\n"
+                + "          fi\n"
+                + "          printf 'tag=%s\\n' \"$tag\" >> \"$GITHUB_OUTPUT\"\n"
+                + "      - name: Sign the tag with the release key and check it against TRUST.md\n"
+                + key
+                + "        shell: bash\n"
                 + "        env:\n"
                 + "          " + SECRET + ": ${{ secrets." + SECRET + " }}\n"
+                + "          TAG: ${{ steps.tag.outputs.tag }}\n"
                 + "        run: |\n"
-                + "          set -eu\n"
+                + "          set -euo pipefail\n"
                 + "          key=\"$RUNNER_TEMP/ingot-release-key\"\n"
                 + "          trap 'rm -f \"$key\"' EXIT\n"
                 + "          (umask 077 && printf '%s\\n' \"$" + SECRET + "\" > \"$key\")\n"
-                + "          git config user.name \"github-actions[bot]\"\n"
-                + "          git config user.email \"41898282+github-actions[bot]@users.noreply.github.com\"\n"
-                + "          git config gpg.format ssh\n"
-                + "          git config user.signingkey \"$key\"\n"
-                + "          ingot release \"$LEVEL\" --yes --sign --package \"$PACKAGE\"\n"
-                + "          tag=$(git tag --points-at HEAD --list \"${TAG_PREFIX}v*\" --sort=-v:refname | head -n 1)\n"
-                + "          git push origin \"refs/tags/$tag\"\n";
+                + "          unset " + SECRET + "\n"
+                + "          trusted=$(sed -n 's/^[a-z0-9._-]* = { ssh = \"\\([^\"]*\\)\" }$/\\1/p' TRUST.md)\n"
+                + "          if [ -z \"$trusted\" ] || [ \"$(printf '%s\\n' \"$trusted\" | grep -c .)\" != 1 ]; then\n"
+                + "            printf '%s\\n' '::error::TRUST.md must name exactly one SSH signer, the public half of the release key'\n"
+                + "            exit 1\n"
+                + "          fi\n"
+                + "          printf 'ingot-release namespaces=\"git\" %s\\n' \"$trusted\" > \"$RUNNER_TEMP/ingot-allowed-signers\"\n"
+                + "          # The message ingot release --sign writes: the tag's message and the line bind = \"message\" rules need.\n"
+                + "          git cat-file tag \"$TAG\" | sed '1,/^$/d' > \"$RUNNER_TEMP/ingot-tag-message\"\n"
+                + "          printf '\\ningot-package: %s\\n' \"$PACKAGE\" >> \"$RUNNER_TEMP/ingot-tag-message\"\n"
+                + "          git -c gpg.format=ssh -c user.signingkey=\"$key\" tag -s -f --cleanup=verbatim -F \"$RUNNER_TEMP/ingot-tag-message\" \"$TAG\" \"$TAG^{commit}\"\n"
+                + "          rm -f \"$key\"\n"
+                + "          verified=$(git -c gpg.ssh.allowedSignersFile=\"$RUNNER_TEMP/ingot-allowed-signers\" tag -v \"$TAG\" 2>&1 || true)\n"
+                + "          case \"$verified\" in\n"
+                + "            *'Good \"git\" signature for ingot-release with '*) printf 'signed %s with the key in TRUST.md\\n' \"$TAG\" ;;\n"
+                + "            *)\n"
+                + "              printf '%s\\n' \"$verified\"\n"
+                + "              printf '%s\\n' '::error::the tag is not signed by the key in TRUST.md, so it is deleted and nothing is pushed'\n"
+                + "              git tag -d \"$TAG\"\n"
+                + "              exit 1 ;;\n"
+                + "          esac\n"
+                + "      - name: Push the tag\n"
+                + key
+                + "        shell: bash\n"
+                + "        env:\n"
+                + "          TAG: ${{ steps.tag.outputs.tag }}\n"
+                + "          TOKEN: ${{ github.token }}\n"
+                + "        run: |\n"
+                + "          set -euo pipefail\n"
+                + "          # The token reaches git for this one push, through the environment, and is never stored.\n"
+                + "          auth=$(printf 'x-access-token:%s' \"$TOKEN\" | base64 | tr -d '\\n')\n"
+                + "          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \\\n"
+                + "            GIT_CONFIG_VALUE_0=\"AUTHORIZATION: basic $auth\" git push origin \"refs/tags/$TAG\"\n";
     }
 
     String ciWorkflow(Target t, String java, String test, String branch) {
         String name = "Ingot CI" + (t.subdir().isEmpty() ? "" : " (" + t.subdir() + ")");
-        return "name: " + name + "\n\n"
+        return "name: " + quoted(name) + "\n\n"
                 + header("a locked build of " + t.path())
                 + "#\n"
                 + "# `ingot lock --locked` fails when ingot.lock is not what ingot.toml resolves to, and the build\n"
@@ -478,7 +569,7 @@ public final class Library {
                 + "  pull_request:\n"
                 + "  push:\n"
                 + "    branches:\n"
-                + "      - " + branch + "\n"
+                + "      - " + quoted(branch) + "\n"
                 + "\n"
                 + "permissions:\n"
                 + "  contents: read\n"
@@ -490,13 +581,13 @@ public final class Library {
                 + "    timeout-minutes: 30\n"
                 + workingDirectory(t)
                 + "    env:\n"
-                + "      INGOT_VERSION: \"" + version + "\"\n"
+                + ingotEnv()
                 + "    steps:\n"
                 + "      - name: Checkout\n"
                 + "        uses: " + CHECKOUT + "\n"
                 + "        with:\n"
                 + "          persist-credentials: false\n"
-                + setup(java, "      ")
+                + setup(java, "      ", "")
                 + "      - name: The lock matches the manifests\n"
                 + "        run: ingot lock --locked\n"
                 + "      - name: Build and test with the lock\n"

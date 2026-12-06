@@ -128,6 +128,20 @@ class InitLibraryTest {
         return Files.readString(file, StandardCharsets.UTF_8);
     }
 
+    /**
+     * The workflow installs a released Ingot whose archive hash it states, so a reviewer sees the
+     * hash and a changed archive fails the install. 0.11.1's is the one its SHA256SUMS lists.
+     */
+    private static void assertPinned(String workflow) {
+        java.util.regex.Matcher v = java.util.regex.Pattern.compile("INGOT_VERSION: '(\\d+\\.\\d+\\.\\d+)'").matcher(workflow);
+        java.util.regex.Matcher h = java.util.regex.Pattern.compile("INGOT_SHA256: '([0-9a-f]{64})'").matcher(workflow);
+        assertTrue(v.find() && h.find(), workflow);
+        if (v.group(1).equals("0.11.1")) {
+            assertEquals("055a96712495c61761724683138e3a33d78a47b92392d6c0f95fe1bd78e5f920", h.group(1));
+        }
+        assertTrue(workflow.contains("sha256sum -c -"), workflow);
+    }
+
     /** The {@code toml} block of TRUST.md, as a consumer copies it. */
     private static String trustSnippet(Path trust) throws IOException {
         String text = read(trust);
@@ -176,10 +190,10 @@ class InitLibraryTest {
         assertTrue(applied.out().contains("wrote .github/workflows/ingot-release.yml"), applied.out());
 
         String release = read(dir.resolve(".github/workflows/ingot-release.yml"));
-        assertTrue(release.contains("ingot release \"$LEVEL\" --yes --sign --package \"$PACKAGE\""), release);
-        assertTrue(release.contains("PACKAGE: github.com/acme/money"), release);
+        assertTrue(release.contains("    environment: ingot-release\n"), "the key is an environment secret: " + release);
+        assertTrue(release.contains("PACKAGE: 'github.com/acme/money'"), release);
         assertTrue(release.contains("secrets.INGOT_RELEASE_KEY"), release);
-        assertTrue(release.contains("INGOT_VERSION: \"" + Main.version() + "\""), "pins the Ingot that wrote it");
+        assertPinned(release);
         assertTrue(release.lines().filter(l -> !l.strip().startsWith("#")).noneMatch(l -> l.contains("gitsign") || l.contains("sigstore")),
                 "signs with an SSH key, never gitsign: " + release);
         for (String line : release.lines().filter(l -> l.contains("uses:")).toList()) {
@@ -189,6 +203,8 @@ class InitLibraryTest {
         String ci = read(dir.resolve(".github/workflows/ingot-ci.yml"));
         assertTrue(ci.contains("run: ingot lock --locked"), ci);
         assertTrue(ci.contains("run: ingot build --locked"), "no tests yet, so a locked build: " + ci);
+        assertTrue(ci.contains("      - 'main'\n"), "the push trigger names the default branch, quoted: " + ci);
+        assertPinned(ci);
 
         String trust = trustSnippet(dir.resolve("TRUST.md"));
         String[] pub = key.publicLine().split(" ");
@@ -358,8 +374,9 @@ class InitLibraryTest {
 
         dryThenApplyTwice(r, dir, new GitRunner());
         String release = read(r.directory().resolve(".github/workflows/ingot-release-libs-money.yml"));
-        assertTrue(release.contains("working-directory: libs/money"), release);
-        assertTrue(release.contains("PACKAGE: github.com/acme/mono/libs/money"), release);
+        assertTrue(release.contains("working-directory: 'libs/money'"), release);
+        assertTrue(release.contains("PACKAGE: 'github.com/acme/mono/libs/money'"), release);
+        assertTrue(release.contains("TAG_PREFIX: 'libs/money/'"), release);
         String ci = read(r.directory().resolve(".github/workflows/ingot-ci-libs-money.yml"));
         assertTrue(ci.contains("run: ingot test --locked"), ci);
         assertTrue(Files.exists(dir.resolve("TRUST.md")), "next to the package");
@@ -367,6 +384,30 @@ class InitLibraryTest {
 
         Run wrong = init(dir, new GitRunner(), "--package", "github.com/acme/mono");
         assertEquals(2, wrong.code(), "the path of a package in libs/money ends with /libs/money: " + wrong.out());
+    }
+
+    @Test
+    void aDirectoryThatCannotBeAPackageSubdirectoryIsRefused() throws IOException {
+        GitFixture r = repo(tmp.resolve("mono"), "git@github.com:acme/mono.git");
+        r.file("my lib/src/main/java/a/A.java", "package a;\npublic class A {}\n");
+        r.commit("a");
+        Run run = init(r.directory().resolve("my lib"), NO_KEY);
+        assertEquals(2, run.code(), run.out());
+        assertTrue(run.err().contains("cannot be a package subdirectory"), run.err());
+        assertFalse(Files.exists(r.directory().resolve(".github")), "nothing written");
+    }
+
+    @Test
+    void aDefaultBranchThatIsNotASafeNameIsNotWrittenIntoTheWorkflow() throws IOException {
+        GitFixture r = repo(tmp.resolve("money"), "https://github.com/acme/money.git");
+        r.file("src/main/java/com/acme/money/Money.java", MONEY);
+        r.commit("money");
+        r.git("update-ref", "refs/remotes/origin/$(id)", "HEAD");
+        r.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/$(id)");
+        assertEquals(0, init(r.directory(), NO_KEY, "--yes").code());
+        String ci = read(r.directory().resolve(".github/workflows/ingot-ci.yml"));
+        assertFalse(ci.contains("$(id)"), ci);
+        assertTrue(ci.contains("      - 'main'\n"), "the current branch instead: " + ci);
     }
 
     // What the kit writes, run
@@ -402,7 +443,7 @@ class InitLibraryTest {
 
     /** The arguments of the pull request job's {@code ingot release} step, as the workflow runs them. */
     private static List<String> gateCommand(String workflow) {
-        String line = workflow.lines().map(String::strip).filter(l -> l.startsWith("run: ingot release \"$LEVEL\"") && !l.contains("--yes"))
+        String line = workflow.lines().map(String::strip).filter(l -> l.equals("run: ingot release \"$LEVEL\""))
                 .findFirst().orElseThrow(() -> new AssertionError("no gate step: " + workflow));
         return List.of(line.substring("run: ingot ".length()).replace("\"", "").split(" "));
     }

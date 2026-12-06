@@ -106,6 +106,8 @@ Then use it and build ([every lane, file by file](docs/first-use.md)). The first
 | Maven | A `<dependency>` on `github.com.<your-org>:<your-library>:1.0.0` in `pom.xml` | `mvn verify` |
 | Standalone ([more](docs/standalone.md)) | Nothing more | `ingot build` |
 
+A library? `ingot init --library` adds a release workflow with the API diff gate, a locked CI job, a `TRUST.md` for consumers and the badge ([publishing a library](docs/release.md#publishing-a-library)).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/first-use/first-use-dark.svg">
   <img src="docs/assets/first-use/first-use-light.svg" width="880" alt="First pour: write ingot.toml, then the Maven lane (mvn verify), the Gradle lane (./gradlew build) or the standalone lane (ingot build) writes ingot.lock; commit both. Described in docs/first-use.md.">
