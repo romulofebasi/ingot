@@ -47,6 +47,7 @@ in CI), and `--json` prints machine output for tools.
 
 | Command | What it does |
 | :-- | :-- |
+| `ingot init --library` | The `init` diff plus a library publishing kit: manifest checks, the tags `ingot release` reads, `.github/workflows/ingot-release.yml` (the API diff gate on pull requests, a signed release on demand) and `ingot-ci.yml` (`--locked`) when `origin` is on GitHub, `TRUST.md` for consumers and the `ingot: package` badge. `--package <path>` when there is no `origin`, `--release-key <file>.pub`; never pushes or tags ([publishing a library](release.md#publishing-a-library)) |
 | `ingot release [major\|minor\|patch]` | Compare the API of `HEAD` with the last release tag, refuse a version that does not match it, and create the tag with `--yes`; never pushes. `--sign --package <path>` names the package in the signed tag message for [bound trust rules](trust.md#binding-a-signature-to-the-package); `--prebuilt <dir>` also builds a jar the signed tag vouches for ([releases](release.md), [prebuilt binaries](prebuilt.md)) |
 | `ingot api-diff <from> <to>` | List the API changes between two versions (tags, versions, commits or jars), each classified major or minor; `--json` for tools |
 

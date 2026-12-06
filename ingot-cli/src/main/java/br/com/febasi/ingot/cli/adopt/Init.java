@@ -60,11 +60,13 @@ public final class Init {
      * @param mode the build to set up, or {@code null} to detect it
      * @param pluginRepository add Maven Central to {@code pluginManagement} ({@link #PLUGIN_REPOSITORY})
      * @param single set up one package at the root, without a workspace for a multi-project build
+     * @param library the library publishing kit ({@code --library}, ING-92), or {@code null}
      */
-    public record Options(boolean yes, boolean force, BuildMode mode, boolean pluginRepository, boolean single) {}
+    public record Options(boolean yes, boolean force, BuildMode mode, boolean pluginRepository, boolean single,
+            Library.Request library) {}
 
     /** A file to write: {@code before} is {@code null} for a new one. Paths are relative to the root, with {@code /}. */
-    private record Change(String file, String before, String after, String summary) {}
+    record Change(String file, String before, String after, String summary) {}
 
     /** A file that is not edited, and what to add to it by hand. */
     private record Manual(String file, String why, String where, String snippet) {}
@@ -90,6 +92,9 @@ public final class Init {
      * (the other files are still applied). Failures the user can act on are {@link IngotException}s.
      */
     public int run(Path dir, Options o) {
+        Library library = o.library() == null ? null : new Library(git, version, o.library());
+        // Asked first: every piece of the kit names the package path.
+        Library.Target target = library == null ? null : library.target(dir);
         BuildMode mode = o.mode() != null ? o.mode() : BuildMode.detect(dir);
         Detection d = Detection.read(dir, mode);
         boolean hasManifest = Files.isRegularFile(dir.resolve(ManifestParser.FILE_NAME));
@@ -97,17 +102,35 @@ public final class Init {
         List<Manual> manuals = new ArrayList<>();
         List<String> notes = new ArrayList<>();
         buildFiles(dir, d, o, changes, manuals);
+        Library.Plan kit = null;
         if (hasManifest) {
-            if (changes.isEmpty() && manuals.isEmpty()) {
+            if (library != null) {
+                kit = library.plan(dir, target, d, Detection.read(dir.resolve(ManifestParser.FILE_NAME)));
+            }
+            if (changes.isEmpty() && manuals.isEmpty() && (kit == null || kit.changes().isEmpty())) {
                 out.println("nothing to change: " + dir + (mode == BuildMode.GRADLE || mode == BuildMode.MAVEN
-                        ? " is set up for " + mode.label() + " with Ingot" : " has an " + ManifestParser.FILE_NAME));
+                        ? " is set up for " + mode.label() + " with Ingot" : " has an " + ManifestParser.FILE_NAME)
+                        + (kit == null ? "" : " and the library kit"));
+                if (kit != null) {
+                    out.println();
+                    kit.report().forEach(out::println);
+                }
                 doctor(dir);
                 return 0;
             }
-            notes.add(ManifestParser.FILE_NAME + " exists and is kept; only the build files are proposed");
+            notes.add(ManifestParser.FILE_NAME + " exists and is kept; only the build files" + (kit == null ? "" : " and the library kit")
+                    + " are proposed");
         } else {
             changes.addAll(0, manifests(dir, d, o, manuals, notes));
             gitignore(dir, mode).ifPresent(changes::add);
+            if (library != null) {
+                String proposed = changes.stream().filter(c -> c.file().equals(ManifestParser.FILE_NAME)).map(Change::after).findFirst()
+                        .orElseThrow();
+                kit = library.plan(dir, target, d, proposed);
+            }
+        }
+        if (kit != null) {
+            changes.addAll(kit.changes());
         }
 
         header(d, o.mode() != null);
@@ -123,6 +146,10 @@ public final class Init {
         }
         List<String> hints = hints(dir, d);
         hints.forEach(out::println);
+        if (kit != null) {
+            out.println();
+            kit.report().forEach(out::println);
+        }
         if (!changes.isEmpty() || !manuals.isEmpty()) {
             out.println();
         }
@@ -133,14 +160,16 @@ public final class Init {
         long refused = manuals.stream().filter(m -> !m.file().equals(ManifestParser.FILE_NAME)).count();
         String manual = refused == 0 ? "" : "; " + refused + (refused == 1 ? " build file needs" : " build files need")
                 + " the edit shown above by hand";
+        String again = "ingot init " + (library == null ? "" : "--library ") + "--yes";
         if (changes.isEmpty()) {
             out.println("nothing to change automatically" + manual);
         } else if (o.yes()) {
             apply(dir, changes, o.force());
-            out.println("applied " + changes.size() + (changes.size() == 1 ? " file" : " files") + manual);
+            out.println("applied " + changes.size() + (changes.size() == 1 ? " file" : " files") + manual
+                    + (library == null ? "" : "; nothing was pushed, tagged or published"));
         } else {
             out.println("dry run: " + changes.size() + (changes.size() == 1 ? " file" : " files")
-                    + " would change" + manual + "; run `ingot init --yes` with the same options to apply");
+                    + " would change" + manual + "; run `" + again + "` with the same options to apply");
         }
         doctor(dir);
         // A build file left for a manual edit fails the command, so a script or CI job notices it.
