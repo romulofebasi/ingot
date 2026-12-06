@@ -98,8 +98,8 @@ class PreMergeExportTest {
         // The pull request claims 1.5.0 but pins the tree of 1.4.0, consistently with its hash.
         Lockfile pr = Lockfile.read(worker).orElseThrow();
         String forged = Files.readString(worker.resolve("ingot.lock"))
-                .replace(pr.entries().getFirst().commit(), base.entries().getFirst().commit())
-                .replace(pr.entries().getFirst().hash(), base.entries().getFirst().hash());
+                .replace(pr.entries().get(0).commit(), base.entries().get(0).commit())
+                .replace(pr.entries().get(0).hash(), base.entries().get(0).hash());
         Files.writeString(worker.resolve("ingot.lock"), forged);
         Path bundle = tmp.resolve("bundle");
         IngotException e = assertThrows(IngotException.class, () -> export(bundle, POLICY, Set.of()));
@@ -114,7 +114,7 @@ class PreMergeExportTest {
         Path bundle = tmp.resolve("bundle");
         assertEquals(1, export(bundle, POLICY, Set.of()));
         Provenance p = Provenance.parse("test", Files.readString(bundle.resolve(Provenance.FILE_NAME)));
-        assertEquals("1.5.0", p.packages().getFirst().version());
+        assertEquals("1.5.0", p.packages().get(0).version());
         assertEquals("1.5\n", Files.readString(bundle.resolve(MONEY + "@1.5.0/README.md")));
     }
 

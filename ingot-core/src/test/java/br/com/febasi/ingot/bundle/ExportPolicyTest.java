@@ -47,8 +47,8 @@ class ExportPolicyTest {
     private static String rule(String policy, String url) {
         List<ExportPolicy.Violation> v = check(policy, url);
         assertEquals(1, v.size(), url + ": " + v);
-        assertEquals(MONEY, v.getFirst().pkg(), url);
-        return v.getFirst().rule();
+        assertEquals(MONEY, v.get(0).pkg(), url);
+        return v.get(0).rule();
     }
 
     @Test

@@ -1048,9 +1048,10 @@ public final class Workspace {
      * the worker did not write cannot pass off another commit of an allowed repository as a
      * release, which the content hash alone would accept.
      */
+    @SuppressWarnings("try") // only closed: no unnamed variable on Java 17 (ADR-0031)
     private void checkHostTags(Lockfile lock) {
         List<String> problems = new ArrayList<>();
-        try (PackageSource.Session _ = this.source.session();
+        try (PackageSource.Session session = this.source.session();
                 Batch<String> batch = parallel.start(lock.entries(), LockEntry::source, e -> {
                     if (e.tag().isEmpty()) {
                         return "";
