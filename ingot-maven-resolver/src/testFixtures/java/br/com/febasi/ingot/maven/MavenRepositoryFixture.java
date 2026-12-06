@@ -45,7 +45,7 @@ public final class MavenRepositoryFixture implements AutoCloseable {
     public static MavenRepositoryFixture start(Path root) throws IOException {
         Files.createDirectories(root);
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 64);
-        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        ExecutorService executor = Executors.newCachedThreadPool();
         MavenRepositoryFixture fixture = new MavenRepositoryFixture(server, executor, root);
         server.createContext("/", fixture::handle);
         server.setExecutor(executor);

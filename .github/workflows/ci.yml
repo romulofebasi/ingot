@@ -6,7 +6,11 @@ name: CI
 # 1. It does NOT run on push to main: a squash merge is the tree the pull request validated.
 # 2. It runs on EVERY pull request and decides inside the job whether the build is needed,
 #    so a documentation-only pull request still reports the required check.
-# 3. One job, named `Gate`. Branch protection requires it by name; never rename it.
+# 3. The job `Gate` builds and tests everything on JDK 25. Branch protection requires it by
+#    name; never rename it.
+# 4. The job `Bridges on the floor JDK` runs the tests of the modules the Gradle plugin and the
+#    Maven extension load into the build's own JVM on the JDK of `ingot.bridgeRelease` (ADR-0031):
+#    `--release` catches language and API use, not reflection or behavior. Also required by name.
 
 on:
   pull_request:
@@ -91,3 +95,90 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             echo "::notice title=CI::Skipped (${{ steps.scope.outputs.reason }})"
           fi
+
+  bridges:
+    name: Bridges on the floor JDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # ingot.bridgeRelease in gradle.properties; scripts/check-versions.sh keeps them equal.
+      BRIDGE_JAVA: "17"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: What changed
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          if [ -n "$changed" ] && printf '%s\n' "$changed" | grep -qvE '^(docs/|infra/|LICENSE|.*\.md$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The floor JDK runs the tests; JDK 25 runs Gradle and compiles (ADR-0007).
+      - name: Floor JDK
+        if: steps.scope.outputs.code == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.BRIDGE_JAVA }}
+
+      - name: JDK
+        if: steps.scope.outputs.code == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: gradle
+
+      - name: Gradle wrapper
+        if: steps.scope.outputs.code == 'true'
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      # The Maven and Gradle builds the functional tests start run on the test JVM, so on the floor
+      # JDK too. The Maven extension's check runs its tests on Maven 3.9, 3.10 and 4.0.
+      # --info logs the command line of every test JVM, so the next step can check that they all
+      # ran on the floor JDK: the tests also pass on 25, so a wrong launcher would go unnoticed.
+      - name: Tests on the floor JDK
+        if: steps.scope.outputs.code == 'true'
+        run: |
+          status=0
+          ./gradlew --no-daemon --info \
+            "-Pingot.bridgeTestJava=$BRIDGE_JAVA" \
+            "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_${BRIDGE_JAVA}_X64" \
+            :ingot-core:test :ingot-maven-resolver:test :ingot-maven-extension:check :ingot-gradle-plugin:test \
+            > gradle.log 2>&1 || status=$?
+          grep -E '^> Task .*:test|tests completed|FAILED|BUILD' gradle.log
+          [ "$status" = 0 ] || tail -200 gradle.log
+          exit "$status"
+
+      - name: The test JVMs ran on the floor JDK
+        if: steps.scope.outputs.code == 'true'
+        run: |
+          grep "Starting process 'Gradle Test Executor" gradle.log > executors.txt || true
+          # core, resolver, plugin, and the extension on three Maven versions.
+          if [ "$(wc -l < executors.txt)" -lt 6 ]; then
+            echo "::error title=Bridges::expected at least 6 test JVMs in the log, found $(wc -l < executors.txt)"
+            exit 1
+          fi
+          sed -n 's/.* Command: \([^ ]*\) .*/\1/p' executors.txt | sort -u > javas.txt
+          while read -r java; do
+            version=$("$java" -version 2>&1 | head -1)
+            echo "$java: $version"
+            case "$version" in
+              *"version \"$BRIDGE_JAVA."* | *"version \"$BRIDGE_JAVA\""*) ;;
+              *) echo "::error title=Bridges::a test JVM ran on $java, not JDK $BRIDGE_JAVA"; exit 1 ;;
+            esac
+          done < javas.txt
+
+      - name: Report
+        if: always() && steps.scope.outputs.code != 'true'
+        run: echo "::notice title=Bridges::Skipped (documentation only)"

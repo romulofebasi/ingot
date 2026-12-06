@@ -26,6 +26,8 @@ import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -66,7 +68,7 @@ class IngotMavenExtensionTest {
     @BeforeEach
     void graph() throws Exception {
         decimal = GitFixture.create(tmp.resolve("decimal"));
-        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.manifest(GitFixture.compiledManifest("decimal"));
         decimal.file("src/main/java/com/acme/decimal/Decimal.java", """
                 package com.acme.decimal;
 
@@ -86,7 +88,7 @@ class IngotMavenExtensionTest {
         decimal.tag("v0.9.0");
 
         money = GitFixture.create(tmp.resolve("money"));
-        money.manifest(GitFixture.packageManifest("money",
+        money.manifest(GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
         money.file("src/main/java/com/acme/money/Money.java", """
                 package com.acme.money;
@@ -140,7 +142,7 @@ class IngotMavenExtensionTest {
     }
 
     private void manifest(String deps) throws Exception {
-        write("ingot.toml", "[package]\nname = \"billing\"\n\n[dependencies]\n" + deps);
+        write("ingot.toml", "[package]\nname = \"billing\"\njava = \"17\"\n\n[dependencies]\n" + deps);
     }
 
     private void write(String path, String content) throws Exception {
@@ -173,7 +175,7 @@ class IngotMavenExtensionTest {
                   <version>1.0.0</version>
                   %s
                   <properties>
-                    <maven.compiler.release>25</maven.compiler.release>
+                    <maven.compiler.release>17</maven.compiler.release>
                     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
                   </properties>
                   <repositories>
@@ -288,7 +290,7 @@ class IngotMavenExtensionTest {
     /** A package whose only class says which copy of com.acme.upstream is on the class path. */
     private GitFixture upstreamFork(String dir, String name, String provides) throws Exception {
         GitFixture fork = GitFixture.create(tmp.resolve(dir));
-        fork.manifest("[package]\nname = \"" + name + "\"\nprovides = [\"" + provides + "\"]\n");
+        fork.manifest("[package]\nname = \"" + name + "\"\njava = \"17\"\nprovides = [\"" + provides + "\"]\n");
         fork.file("src/main/java/com/acme/upstream/Upstream.java", """
                 package com.acme.upstream;
 
@@ -315,6 +317,34 @@ class IngotMavenExtensionTest {
         assertTrue(r.says("ingot: wrote " + app.resolve("ingot.lock")), r.output());
         Lockfile lock = Lockfile.read(app).orElseThrow();
         assertEquals(List.of(DECIMAL, MONEY), lock.entries().stream().map(LockEntry::path).toList());
+    }
+
+    /**
+     * A package without {@code java} compiles for {@code PackageInfo.DEFAULT_JAVA}, 25 today, so
+     * only a JDK 25 build can compile it: this runs in the Gate and is skipped by the floor JDK
+     * job. ING-101 lowers the default to 17; it then expects class file version 61 here and
+     * removes the {@code EnabledForJreRange} gate.
+     */
+    @Test
+    @EnabledForJreRange(min = JRE.JAVA_25)
+    void aPackageWithoutJavaCompilesForTheDefaultRelease() throws Exception {
+        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.commit("decimal without java");
+        decimal.tag("v0.9.1");
+        manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
+                + "\"" + DECIMAL + "\" = { version = \"0.9.1\", git = \"" + decimal.url() + "\" }\n");
+
+        Run r = maven("package").succeeded();
+
+        assertTrue(r.says("total: 12.50 BRL"), r.output());
+        assertEquals(69, classFileVersion(".ingot/maven/decimal/target/classes/com/acme/decimal/Decimal.class"),
+                "Java 25, the default");
+        assertEquals(61, classFileVersion(".ingot/maven/money/target/classes/com/acme/money/Money.class"),
+                "Java 17, as money declares");
+    }
+
+    private int classFileVersion(String classFile) throws IOException {
+        return Files.readAllBytes(app.resolve(classFile))[7];
     }
 
     @Test
@@ -344,7 +374,7 @@ class IngotMavenExtensionTest {
     @Test
     void aMavenDependencyOfAPackageIsPassedThroughToItsConsumers() throws Exception {
         publish("helper", "");
-        decimal.manifest(GitFixture.packageManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
+        decimal.manifest(GitFixture.compiledManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
         decimal.commit("helper");
         decimal.tag("v0.9.1");
         manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
@@ -376,7 +406,7 @@ class IngotMavenExtensionTest {
         GitFixture forkRepo = upstreamFork("fork", "money-fork", "maven:com.acme:money");
         // A package that asks for the published artifact compiles against the fork instead.
         GitFixture ledgerRepo = GitFixture.create(tmp.resolve("ledger"));
-        ledgerRepo.manifest(GitFixture.packageManifest("ledger", "\"maven:com.acme:money\" = \"1.0.0\""));
+        ledgerRepo.manifest(GitFixture.compiledManifest("ledger", "\"maven:com.acme:money\" = \"1.0.0\""));
         ledgerRepo.file("src/main/java/com/acme/ledger/Ledger.java", """
                 package com.acme.ledger;
 
@@ -539,8 +569,8 @@ class IngotMavenExtensionTest {
     /** One repository with packages in decimal/ and money/ (ING-21), tagged decimal/v0.9.0 and money/v2.0.0. */
     private GitFixture monorepo() {
         GitFixture mono = GitFixture.create(tmp.resolve("mono"));
-        mono.manifest(GitFixture.packageManifest("mono"));
-        mono.file("decimal/ingot.toml", GitFixture.packageManifest("decimal"));
+        mono.manifest(GitFixture.compiledManifest("mono"));
+        mono.file("decimal/ingot.toml", GitFixture.compiledManifest("decimal"));
         mono.file("decimal/src/main/java/com/acme/decimal/Decimal.java", """
                 package com.acme.decimal;
 
@@ -552,7 +582,7 @@ class IngotMavenExtensionTest {
                     }
                 }
                 """);
-        mono.file("money/ingot.toml", GitFixture.packageManifest("money",
+        mono.file("money/ingot.toml", GitFixture.compiledManifest("money",
                 "\"example.com/acme/mono/decimal\" = { version = \"0.9.0\", path = \"decimal\", git = \"" + mono.url() + "\" }"));
         mono.file("money/src/main/java/com/acme/money/Money.java", """
                 package com.acme.money;
@@ -599,9 +629,9 @@ class IngotMavenExtensionTest {
 
     @Test
     void workspaceMembersAreTheBuildsOwnModules() throws Exception {
-        write("ingot.toml", "[package]\nname = \"billing\"\n\n[workspace]\nrepository = \"example.com/acme/ws\"\n"
+        write("ingot.toml", "[package]\nname = \"billing\"\njava = \"17\"\n\n[workspace]\nrepository = \"example.com/acme/ws\"\n"
                 + "members = [\"money\", \"cli\"]\n");
-        write("money/ingot.toml", GitFixture.packageManifest("money",
+        write("money/ingot.toml", GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
         String parent = """
                 <modelVersion>4.0.0</modelVersion>
@@ -624,7 +654,7 @@ class IngotMavenExtensionTest {
                 }
                 """);
         // cli requires the member as a consumer of the published package would; the member is used.
-        write("cli/ingot.toml", GitFixture.packageManifest("cli",
+        write("cli/ingot.toml", GitFixture.compiledManifest("cli",
                 "\"example.com/acme/ws/money\" = { version = \"7.0.0\", path = \"money\" }"));
         write("cli/pom.xml", consumerPom("billing-cli", dependency("example.com.acme.ws", "money", "7.0.0"), "")
                 .replace("<modelVersion>4.0.0</modelVersion>", parent));
@@ -731,7 +761,7 @@ class IngotMavenExtensionTest {
 
     private GitFixture simplePackage(String name, String java, String... deps) {
         GitFixture f = GitFixture.create(tmp.resolve(name));
-        f.manifest(GitFixture.packageManifest(name, deps));
+        f.manifest(GitFixture.compiledManifest(name, deps));
         f.file("src/main/java/com/acme/" + name + "/" + capital(name) + ".java", java);
         f.commit(name);
         f.tag("v1.0.0");

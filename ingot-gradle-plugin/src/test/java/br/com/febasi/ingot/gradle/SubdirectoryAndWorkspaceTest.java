@@ -36,9 +36,9 @@ class SubdirectoryAndWorkspaceTest {
     @BeforeEach
     void monorepo() {
         mono = GitFixture.create(tmp.resolve("mono"));
-        mono.manifest(GitFixture.packageManifest("mono"));
+        mono.manifest(GitFixture.compiledManifest("mono"));
         mono.file("src/main/java/com/acme/Root.java", "package com.acme; public class Root {}\n");
-        mono.file("decimal/ingot.toml", GitFixture.packageManifest("decimal"));
+        mono.file("decimal/ingot.toml", GitFixture.compiledManifest("decimal"));
         mono.file("decimal/src/main/java/com/acme/decimal/Decimal.java", """
                 package com.acme.decimal;
 
@@ -50,7 +50,7 @@ class SubdirectoryAndWorkspaceTest {
                     }
                 }
                 """);
-        mono.file("money/ingot.toml", GitFixture.packageManifest("money",
+        mono.file("money/ingot.toml", GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", path = \"decimal\", git = \"" + mono.url() + "\" }"));
         mono.file("money/src/main/java/com/acme/money/Money.java", """
                 package com.acme.money;
@@ -102,7 +102,7 @@ class SubdirectoryAndWorkspaceTest {
     @Test
     void packagesFromSubdirectoriesOfOneRepositoryBuildWithTheirOwnCoordinates() throws Exception {
         Path app = tmp.resolve("app");
-        write(app, "ingot.toml", GitFixture.packageManifest("billing",
+        write(app, "ingot.toml", GitFixture.compiledManifest("billing",
                 "\"" + MONEY + "\" = { version = \"2.0.0\", path = \"money\", git = \"" + mono.url() + "\" }",
                 "\"" + MONO + "\" = { version = \"1.0.0\", git = \"" + mono.url() + "\" }"));
         write(app, "settings.gradle.kts", "plugins {\n    id(\"br.com.febasi.ingot\")\n}\n\nrootProject.name = \"billing\"\n");
@@ -146,10 +146,10 @@ class SubdirectoryAndWorkspaceTest {
     @Test
     void workspaceMembersAreProjectsOfTheBuild() throws Exception {
         Path ws = tmp.resolve("ws");
-        write(ws, "ingot.toml", "[package]\nname = \"ws\"\n\n[workspace]\nrepository = \"example.com/acme/ws\"\n"
+        write(ws, "ingot.toml", "[package]\nname = \"ws\"\njava = \"17\"\n\n[workspace]\nrepository = \"example.com/acme/ws\"\n"
                 + "members = [\"money\", \"tools/app\"]\n");
         write(ws, "settings.gradle.kts", "plugins {\n    id(\"br.com.febasi.ingot\")\n}\n\nrootProject.name = \"ws\"\n");
-        write(ws, "money/ingot.toml", GitFixture.packageManifest("money",
+        write(ws, "money/ingot.toml", GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", path = \"decimal\", git = \"" + mono.url() + "\" }"));
         write(ws, "money/build.gradle.kts", """
                 plugins {
@@ -172,7 +172,7 @@ class SubdirectoryAndWorkspaceTest {
                 }
                 """);
         // The version is one no tag has: inside the workspace the member itself is used.
-        write(ws, "tools/app/ingot.toml", GitFixture.packageManifest("app",
+        write(ws, "tools/app/ingot.toml", GitFixture.compiledManifest("app",
                 "\"example.com/acme/ws/money\" = { version = \"7.0.0\", path = \"money\" }"));
         write(ws, "tools/app/build.gradle.kts", """
                 plugins {

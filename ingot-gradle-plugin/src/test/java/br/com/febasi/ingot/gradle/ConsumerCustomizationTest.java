@@ -33,14 +33,14 @@ class ConsumerCustomizationTest {
     @BeforeEach
     void graph() throws Exception {
         GitFixture decimal = GitFixture.create(tmp.resolve("decimal"));
-        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.manifest(GitFixture.compiledManifest("decimal"));
         decimal.file("src/main/java/com/acme/decimal/Decimal.java",
                 "package com.acme.decimal; public final class Decimal { public static String hi() { return \"decimal\"; } }\n");
         decimal.commit("decimal");
         decimal.tag("v1.0.0");
 
         GitFixture money = GitFixture.create(tmp.resolve("money"));
-        money.manifest(GitFixture.packageManifest("money",
+        money.manifest(GitFixture.compiledManifest("money",
                 "\"example.com/acme/decimal\" = { version = \"1.0.0\", git = \"" + decimal.url() + "\" }"));
         money.file("src/main/java/com/acme/money/Money.java",
                 "package com.acme.money; public final class Money { public static String hi() { return \"money\"; } }\n");
@@ -49,7 +49,7 @@ class ConsumerCustomizationTest {
 
         home = tmp.resolve("ingot-home");
         app = tmp.resolve("app");
-        write("ingot.toml", "[package]\nname = \"app\"\n\n[dependencies]\n"
+        write("ingot.toml", "[package]\nname = \"app\"\njava = \"17\"\n\n[dependencies]\n"
                 + "\"example.com/acme/money\" = { version = \"1.0.0\", git = \"" + money.url() + "\" }\n");
         write("settings.gradle.kts", """
                 plugins {

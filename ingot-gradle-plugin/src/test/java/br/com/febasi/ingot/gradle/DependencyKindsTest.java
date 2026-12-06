@@ -39,7 +39,7 @@ class DependencyKindsTest {
 
     private GitFixture pkg(String name, String java, String... deps) {
         GitFixture f = GitFixture.create(tmp.resolve(name));
-        f.manifest(GitFixture.packageManifest(name, deps));
+        f.manifest(GitFixture.compiledManifest(name, deps));
         f.file("src/main/java/com/acme/" + name + "/" + capital(name) + ".java", java);
         f.commit(name);
         f.tag("v1.0.0");
@@ -87,7 +87,7 @@ class DependencyKindsTest {
 
         home = tmp.resolve("ingot-home");
         app = tmp.resolve("app");
-        write(app, "ingot.toml", "[package]\nname = \"app\"\n\n[dependencies]\n" + dep(lib, "lib", "") + "\n");
+        write(app, "ingot.toml", "[package]\nname = \"app\"\njava = \"17\"\n\n[dependencies]\n" + dep(lib, "lib", "") + "\n");
         Path repo = mavenRepository();
         write(app, "settings.gradle.kts", """
                 plugins {
@@ -270,7 +270,7 @@ class DependencyKindsTest {
                     }
                 }
                 """, dep(binding, "binding", ", kind = \"runtime-only\""));
-        write(app, "ingot.toml", "[package]\nname = \"app\"\n\n[dependencies]\n" + dep(strict, "strict", "") + "\n");
+        write(app, "ingot.toml", "[package]\nname = \"app\"\njava = \"17\"\n\n[dependencies]\n" + dep(strict, "strict", "") + "\n");
         write(app, "build.gradle.kts", """
                 plugins {
                     java

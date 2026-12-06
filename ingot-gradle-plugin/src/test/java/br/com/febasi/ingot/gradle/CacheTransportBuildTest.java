@@ -42,14 +42,14 @@ class CacheTransportBuildTest {
     @BeforeEach
     void graph() throws Exception {
         decimal = GitFixture.create(tmp.resolve("decimal"));
-        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.manifest(GitFixture.compiledManifest("decimal"));
         decimal.file("src/main/java/com/acme/decimal/Decimal.java",
                 "package com.acme.decimal;\n\npublic final class Decimal {\n    public static String format(long c) {\n"
                         + "        return c / 100 + \".\" + String.format(\"%02d\", c % 100);\n    }\n}\n");
         decimal.commit("decimal");
         decimal.tag("v0.9.0");
         money = GitFixture.create(tmp.resolve("money"));
-        money.manifest(GitFixture.packageManifest("money",
+        money.manifest(GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
         money.file("src/main/java/com/acme/money/Money.java",
                 "package com.acme.money;\n\npublic record Money(long cents) {\n    public String text() {\n"
@@ -60,7 +60,7 @@ class CacheTransportBuildTest {
 
     private Path consumer(String name) throws IOException {
         Path dir = tmp.resolve(name);
-        write(dir, "ingot.toml", "[package]\nname = \"app\"\n\n[dependencies]\n"
+        write(dir, "ingot.toml", "[package]\nname = \"app\"\njava = \"17\"\n\n[dependencies]\n"
                 + "\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n");
         write(dir, "settings.gradle.kts", "plugins {\n    id(\"br.com.febasi.ingot\")\n}\n\nrootProject.name = \"app\"\n");
         write(dir, "build.gradle.kts", "plugins {\n    application\n}\n\ndependencies {\n    implementation(ingot(\"" + MONEY
