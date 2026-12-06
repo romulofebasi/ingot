@@ -183,17 +183,22 @@ public.
    cache: every jar, POM and module file must be byte-identical. Gradle 9 archives are
    reproducible by default (no file timestamps, a fixed entry order), and javadoc carries no
    timestamp.
-3. `./gradlew :ingot-gradle-plugin:publishPlugins --validate-only` has the Plugin Portal
-   validate the plugin built in that directory, on every tag, unless the version is already
-   on the Portal (a re-run).
-4. The job records a digest of every file in the bundle and keeps the bundle as the
-   `maven-bundle` workflow artifact for 30 days.
+3. The job records a digest of every file in the bundle, right after the checks.
+4. `sh scripts/publish-portal.sh validate` runs
+   `./gradlew :ingot-gradle-plugin:publishPlugins --validate-only`: the Plugin Portal
+   validates the plugin built in that directory, on every tag. The signing key is set on this
+   step too, so the validated request carries the `.asc` signatures like the real one. A
+   version the Portal already has passes (see re-runs below).
+5. The bundle is kept as the `maven-bundle` workflow artifact for 30 days.
 
 `publish`, after `native`, `release` and `stage`:
 
 1. It downloads `maven-bundle` and fails unless its digest is the one `stage` recorded, so
-   it publishes exactly the files that were signed, checked and compared. It builds nothing.
-2. `./gradlew :ingot-gradle-plugin:publishStagedPlugin` publishes the plugin to the Plugin
+   it publishes exactly the files that were signed, checked and compared. No artifact is
+   rebuilt, but Gradle still compiles `buildSrc` and runs the build scripts of the checkout
+   with the Portal credentials in the environment; the control is that only a protected `v*`
+   tag reaches the `release` environment. The signing secrets are not set in this job.
+2. `sh scripts/publish-portal.sh publish` runs `./gradlew :ingot-gradle-plugin:publishStagedPlugin`, which publishes the plugin to the Plugin
    Portal from the staged repository: the staged jar, sources and javadoc jars, POM, module
    file and their signatures, as they are (`com.gradle.publish.PublishExistingTask`, set up
    in `ingot-gradle-plugin/build.gradle.kts`). It takes seconds, so it runs before Central.
@@ -213,11 +218,48 @@ minute. The tag reaches both registries about 1.5 minutes sooner, about 12.5 min
 the push instead of 14. Central's own publication (`confirm-central`, 12 minutes for v0.11.1)
 is unchanged.
 
-The Portal and Central steps of `publish` skip a version that is already published, and a
-re-run reuses the `stage` job's bundle and digest, so "Re-run failed jobs" after a failure in
-the Central step is safe. A re-run while Central is still publishing a version would upload
-it again and be refused by Central; wait for `confirm-central` instead. Central releases are immutable: a bad release is fixed with a new
-patch version, never by deleting or moving the tag.
+#### Re-runs
+
+Use "Re-run failed jobs". It keeps the `stage` job's result, so `publish` gets the same
+`maven-bundle` and digest and publishes the bytes that were compared. The Portal steps treat a
+version the Portal already has as done: its page answering 200 skips the request, and a
+refusal saying the version already exists passes too, since a version still waiting for the
+Portal's approval has no page yet (`scripts/publish-portal.sh`). `scripts/publish-central.sh`
+skips a version already on Central. So a re-run after a failure in the Central step is safe.
+A re-run while Central is still publishing a version would upload it again and be refused by
+Central; wait for `confirm-central` instead.
+
+"Re-run all jobs" is not the supported path. It runs `stage` again, which makes a new bundle
+with new signatures (they carry a timestamp), so a new digest, and uploads `maven-bundle`
+again (or fails to, if the earlier attempt's artifact is in the way). Whatever `publish` then
+downloads is checked against the new digest: a bundle that does not match fails the check
+and nothing is published, so the worst case is a failed run, never mismatched bytes. Central releases are immutable: a bad release is fixed with a new patch
+version, never by deleting or moving the tag.
+
+#### The first publishing release
+
+`publishStagedPlugin` uploads to the real Plugin Portal only on a final tag with
+`INGOT_PUBLISH=true`: pre-release tags and the dry run stop short of it (the dry run uses a
+local stand-in). Watch the first final release after ING-84 until the Portal and Central steps
+have passed. If the Portal step fails there, Central has not been touched yet (it runs after
+the Portal). To recover:
+
+1. Read the error in the `Gradle Plugin Portal` step. A credentials or Portal outage error is
+   fixed by re-running the failed jobs once it is resolved.
+2. Otherwise download the bundle and check it is the staged one:
+
+   ```console
+   $ gh run download <run-id> -n maven-bundle -D build/staging/repository
+   $ (cd build/staging/repository && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum)
+   ```
+
+   The digest must equal the one printed by the `Bundle digest` step of the `stage` job
+   (on macOS, `shasum -a 256` in place of `sha256sum`).
+3. On a checkout of the tag, publish that bundle by hand, with the Portal key of the Febasi
+   account: `GRADLE_PUBLISH_KEY=... GRADLE_PUBLISH_SECRET=... sh scripts/publish-portal.sh publish`.
+   The Portal now has the version.
+4. Re-run the failed jobs: the Portal step finds the version and passes, and the Central step
+   publishes the same bundle.
 
 Pre-release tags (`-alpha.N`, `-beta.N`, `-rc.N`) publish nothing: Maven's `RELEASE` metadata
 and version ranges would pick a pre-release up, and it could never be removed. They still run
@@ -243,9 +285,13 @@ The Publish dry run workflow (`publish-dry-run.yml`) runs on pull requests that 
 build files, `buildSrc`, `KEYS` or the publishing scripts and workflows, on push to `main` and
 on manual dispatch. It has no secrets and no environment: it generates a throwaway signing
 key, runs `scripts/publish-stage.sh --ephemeral-key` (stage, check, rebuild and compare),
-then `scripts/publish-portal-dry-run.sh`, which runs `publishStagedPlugin` against a local
-stand-in for the Plugin Portal that records the request and refuses it, and checks that the
-request names the plugin and carries the SHA-256 of every staged plugin file. Last,
+then `scripts/publish-portal-dry-run.sh`, which runs the Portal steps
+(`scripts/publish-portal.sh`) against a local stand-in for the Plugin Portal. First the
+stand-in records the upload and refuses it: the step must fail, and the request must name the
+plugin and carry the SHA-256 of every staged plugin file. Then it answers that the version
+already exists: both the upload and the validation must pass. The duplicate wording is the
+stand-in's; the script accepts "already exists", "already published" and "already been
+published". Last,
 `scripts/publish-smoke.sh` builds a clean Gradle project and a clean Maven project that
 consume Ingot from the staged repository alone. Only a tag runs `release.yml` against the real
 Plugin Portal and Central; a pre-release tag runs it end to end without publishing. Locally:

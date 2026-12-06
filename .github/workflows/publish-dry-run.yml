@@ -4,9 +4,9 @@ name: Publish dry run
 # (ING-46, RELEASING.md). A throwaway signing key is generated in the job; scripts/publish-stage.sh
 # stages and signs every publication, checks the bundle (layout, POMs, checksums, signatures)
 # and rebuilds HEAD in a second worktree to prove the artifacts byte-identical; then
-# scripts/publish-portal-dry-run.sh runs the release's Plugin Portal upload against a local
-# stand-in that refuses it, and checks that the request carries the staged plugin bytes
-# (ING-84); and scripts/publish-smoke.sh builds a clean Gradle project and a clean Maven
+# scripts/publish-portal-dry-run.sh runs the release's Plugin Portal steps against a local
+# stand-in: the upload must carry the staged plugin bytes, and a version the Portal already
+# has must pass (ING-84); and scripts/publish-smoke.sh builds a clean Gradle project and a clean Maven
 # project that consume Ingot from the staged repository alone.
 #
 # Runs on pull requests that change the build or the publishing scripts, on push to main and
@@ -64,7 +64,7 @@ jobs:
       - name: Stage with a throwaway key, check and compare with a rebuild
         run: sh scripts/publish-stage.sh --ephemeral-key
 
-      - name: The Plugin Portal upload sends the staged bytes
+      - name: The Plugin Portal steps send the staged bytes and pass on a duplicate
         run: sh scripts/publish-portal-dry-run.sh
 
       - name: Consume the staged artifacts from clean projects

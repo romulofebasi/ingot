@@ -1,13 +1,22 @@
 #!/bin/sh
 #
-# publish-portal-dry-run.sh. Runs the Plugin Portal publish of the release
-# (`:ingot-gradle-plugin:publishStagedPlugin`, ING-84) against a local stand-in for the Portal
-# that records the request and refuses it, so nothing is published (RELEASING.md). Passes when
-# the request names the plugin id and version and carries the SHA-256 of every staged plugin
-# jar, the POM and their signatures: the Portal receives the staged bytes, not a rebuild.
+# publish-portal-dry-run.sh. Runs the Plugin Portal steps of the release
+# (scripts/publish-portal.sh, ING-84) against a local stand-in for the Portal, so nothing is
+# published (RELEASING.md):
+#
+# 1. refuse: the stand-in records the request of `publish` and refuses it with a reason that is
+#    not a duplicate. The step must fail, and the request must name the plugin id, version and
+#    Maven coordinates and carry the SHA-256 of every staged plugin jar, the POM, the module
+#    file and their signatures: the Portal receives the staged bytes, not a rebuild.
+# 2. duplicate: the stand-in answers that the version already exists, as the Portal does for a
+#    version waiting for approval, which has no page yet. Both `publish` and `validate` must
+#    pass, so a re-run of a release is safe.
+#
+# The duplicate reason is the stand-in's wording; scripts/publish-portal.sh matches "already
+# exists", "already published" and "already been published".
 #
 # Reads build/staging/repository, from scripts/publish-stage.sh, the repository the task
-# publishes. Needs python3; no credentials.
+# publishes. Needs python3 and curl; no credentials.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
@@ -16,53 +25,73 @@ fail() { echo "publish-portal-dry-run: $*" >&2; exit 1; }
 [ "$#" = 0 ] || { echo "usage: scripts/publish-portal-dry-run.sh" >&2; exit 2; }
 
 repo=build/staging/repository
-
 version=$(sed -n 's/^version=//p' gradle.properties)
 dir="$repo/br/com/febasi/ingot/ingot-gradle-plugin/$version"
 [ -f "$dir/ingot-gradle-plugin-$version.jar" ] || fail "no staged plugin in $dir; run scripts/publish-stage.sh first"
 
 tmp=$(mktemp -d)
 pid=""
-cleanup() {
+stop() {
     [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
-    rm -rf "$tmp"
+    pid=""
 }
-trap cleanup EXIT INT TERM
+trap 'stop; rm -rf "$tmp"' EXIT INT TERM
 
-# The stand-in answers every request with 500 after writing its body to request.json.
+# The stand-in: every GET (the plugin page) is 404; every POST is written to request.json and
+# refused with the Portal's failure body, its reason set by the mode.
 cat > "$tmp/portal.py" <<'EOF'
-import http.server, sys
+import http.server, json, sys
+mode, record, port_file, version = sys.argv[1:5]
+reasons = {
+    "refuse": "Refused by the stand-in Portal of scripts/publish-portal-dry-run.sh",
+    "duplicate": f"Plugin br.com.febasi.ingot version {version} already exists",
+}
 class Portal(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(404)
+        self.end_headers()
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        with open(sys.argv[1], "ab") as f:
+        with open(record, "ab") as f:
             f.write(body)
-        self.send_response(500)
+        answer = json.dumps({"failed": True, "errorMessage": reasons[mode]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(answer)))
         self.end_headers()
-    do_GET = do_PUT = do_POST
+        self.wfile.write(answer)
     def log_message(self, *args):
         pass
 server = http.server.HTTPServer(("127.0.0.1", 0), Portal)
-with open(sys.argv[2], "w") as f:
+with open(port_file, "w") as f:
     f.write(str(server.server_port))
 server.serve_forever()
 EOF
-python3 -I "$tmp/portal.py" "$tmp/request.json" "$tmp/port" &
-pid=$!
-i=0
-until [ -s "$tmp/port" ]; do
-    i=$((i + 1))
-    [ "$i" -le 50 ] || fail "the stand-in Portal did not start"
-    sleep 0.1
-done
-url="http://127.0.0.1:$(cat "$tmp/port")"
 
-say "publishing the staged plugin $version to the stand-in Portal at $url"
-if GRADLE_PORTAL_URL="$url" GRADLE_PUBLISH_KEY=dry-run GRADLE_PUBLISH_SECRET=dry-run \
-    ./gradlew --no-configuration-cache -q :ingot-gradle-plugin:publishStagedPlugin > "$tmp/gradle.log" 2>&1; then
-    fail "the stand-in Portal refuses every request, yet publishStagedPlugin succeeded"
+# start <mode>: starts the stand-in and sets GRADLE_PORTAL_URL to it.
+start() {
+    stop
+    rm -f "$tmp/port" "$tmp/request.json"
+    python3 -I "$tmp/portal.py" "$1" "$tmp/request.json" "$tmp/port" "$version" &
+    pid=$!
+    i=0
+    until [ -s "$tmp/port" ]; do
+        i=$((i + 1))
+        [ "$i" -le 50 ] || fail "the stand-in Portal did not start"
+        sleep 0.1
+    done
+    GRADLE_PORTAL_URL="http://127.0.0.1:$(cat "$tmp/port")"
+    export GRADLE_PORTAL_URL
+}
+export GRADLE_PUBLISH_KEY=dry-run GRADLE_PUBLISH_SECRET=dry-run
+
+say "1. publish to a stand-in Portal that refuses the request"
+start refuse
+if sh scripts/publish-portal.sh publish > "$tmp/refuse.log" 2>&1; then
+    cat "$tmp/refuse.log"
+    fail "the stand-in Portal refused the request, yet the publish step passed"
 fi
-[ -s "$tmp/request.json" ] || { cat "$tmp/gradle.log" >&2; fail "publishStagedPlugin sent no request"; }
+[ -s "$tmp/request.json" ] || { cat "$tmp/refuse.log" >&2; fail "publishStagedPlugin sent no request"; }
 
 # Every staged plugin file the Portal takes, by the type the request names it with.
 expected="$tmp/expected"
@@ -103,4 +132,14 @@ for p in problems:
     print(f"publish-portal-dry-run: {p}", file=sys.stderr)
 sys.exit(1 if problems else 0)
 EOF
-say "the Portal request carries the staged plugin bytes ($(wc -l < "$expected" | tr -d ' ') files)"
+say "   refused, and the request carried the staged plugin bytes ($(wc -l < "$expected" | tr -d ' ') files)"
+
+say "2. publish and validate against a stand-in Portal that already has the version"
+start duplicate
+for step in publish validate; do
+    rm -f "$tmp/request.json"
+    sh scripts/publish-portal.sh "$step" > "$tmp/duplicate.log" 2>&1 \
+        || { cat "$tmp/duplicate.log" >&2; fail "$step failed on a version the Portal already has"; }
+    [ -s "$tmp/request.json" ] || { cat "$tmp/duplicate.log" >&2; fail "$step sent no request"; }
+    say "   $step passed: the Portal already has $version"
+done
