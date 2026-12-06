@@ -245,6 +245,9 @@ class StandaloneBuildTest {
                 "public static void main(String[] args) { System.out.println(money.Money.currency()); }"));
         IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
         assertTrue(e.getMessage().contains("package money is not visible"), e.getMessage());
+        // The package is in money-1.0.0.jar on the class path, the automatic module "money".
+        assertTrue(e.getMessage().contains("package money is in money-1.0.0.jar, the automatic module money: add requires money;"),
+                e.getMessage());
     }
 
     /** A git package {@code example.com/<owner>/<name>} 1.0.0 named {@code name}, with {@code module} unless null, and one class. */

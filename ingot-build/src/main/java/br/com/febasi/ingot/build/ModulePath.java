@@ -21,6 +21,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
  * How a module of the project compiles against its compile class path (ING-110): the jars its
@@ -35,8 +37,9 @@ import java.util.regex.Pattern;
  * @param names the module name of each jar that has one, for messages
  */
 record ModulePath(List<Path> modules, List<Path> classpath, Map<String, List<Path>> names) {
-    private static final Pattern REQUIRES = Pattern.compile(
-            "\\brequires\\s+((?:(?:transitive|static)\\s+)*)([\\p{javaJavaIdentifierStart}][\\p{javaJavaIdentifierPart}\\s.]*?)\\s*;");
+    /** javac's errors for a package of a jar the module does not read; possessive, so no backtracking. */
+    private static final Pattern UNREAD = Pattern.compile("package (\\S++) is (?:not visible|declared in the unnamed module)");
+    private static final Set<String> MODIFIERS = Set.of("transitive", "static");
 
     /** Splits {@code entries} for the module whose {@code module-info.java} is {@code descriptor}. */
     static ModulePath of(Path descriptor, List<Path> entries) {
@@ -93,27 +96,127 @@ record ModulePath(List<Path> modules, List<Path> classpath, Map<String, List<Pat
 
     /**
      * A note for javac's errors of a module compile that a dependency's name explains, or an
-     * empty string: a required module that is not there, or a package two modules hold.
+     * empty string: a required module that is not there, a package two modules hold, or a
+     * package of a jar on the class path, which the module does not read until it requires it.
      */
     String hint(List<String> errors) {
+        StringBuilder out = new StringBuilder();
         boolean missing = errors.stream().anyMatch(e -> e.contains("module not found:"));
         boolean split = errors.stream().anyMatch(e -> e.contains("reads package") && e.contains("from both"));
-        if (!missing && !split) {
-            return "";
+        if (missing || split) {
+            String known = names.isEmpty() ? "none" : String.join(", ", new TreeSet<>(names.keySet()));
+            out.append("\nnote: a module requires its dependencies by module name: a jar's module-info.class, its")
+                    .append(" Automatic-Module-Name or, without either, its file name. The jars of the compile class path are the")
+                    .append(" modules ").append(known).append('.')
+                    .append(split ? " Two of the modules the descriptor reaches hold the same package; require only one of them." : "")
+                    .append(" A git package is named by [package] module (docs/standalone.md#modules).");
         }
-        String known = names.isEmpty() ? "none" : String.join(", ", new TreeSet<>(names.keySet()));
-        return "\nnote: a module requires its dependencies by module name: a jar's module-info.class, its Automatic-Module-Name"
-                + " or, without either, its file name. The jars of the compile class path are the modules " + known + "."
-                + (split ? " Two of the modules the descriptor reaches hold the same package; require only one of them." : "")
-                + " A git package is named by [package] module (docs/standalone.md#modules).";
+        Set<String> packages = new TreeSet<>();
+        for (String e : errors) {
+            Matcher m = UNREAD.matcher(e);
+            while (m.find()) {
+                packages.add(m.group(1));
+            }
+        }
+        for (String pkg : packages) {
+            Path jar = holder(pkg);
+            if (jar == null) {
+                continue;
+            }
+            String name = nameOf(jar);
+            out.append("\nnote: package ").append(pkg).append(" is in ").append(jar.getFileName());
+            if (name == null) {
+                out.append(", which has no module name, so a module cannot require it; a git package gets one with")
+                        .append(" [package] module (docs/standalone.md#modules).");
+            } else {
+                out.append(", the automatic module ").append(name).append(": add requires ").append(name)
+                        .append("; to module-info.java.");
+            }
+        }
+        return out.toString();
     }
 
-    /** The module names a {@code module-info.java} requires, comments and literals aside. */
+    /** The jar of the class path that holds a class of {@code pkg} directly, or null. */
+    private Path holder(String pkg) {
+        String dir = pkg.replace('.', '/') + "/";
+        for (Path jar : classpath) {
+            if (!Files.isRegularFile(jar)) {
+                continue;
+            }
+            try (ZipFile zip = new ZipFile(jar.toFile())) {
+                boolean holds = zip.stream().map(ZipEntry::getName)
+                        .anyMatch(n -> n.startsWith(dir) && n.endsWith(".class") && n.indexOf('/', dir.length()) < 0);
+                if (holds) {
+                    return jar;
+                }
+            } catch (IOException e) {
+                // Not a jar: javac reported it already.
+            }
+        }
+        return null;
+    }
+
+    private String nameOf(Path jar) {
+        for (Map.Entry<String, List<Path>> e : names.entrySet()) {
+            if (e.getValue().contains(jar)) {
+                return e.getKey();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The module names a {@code module-info.java} requires, comments and literals aside: each
+     * {@code requires}, its {@code transitive} and {@code static} modifiers, and a dotted name up
+     * to the {@code ;}. Read token by token, in linear time whatever the input.
+     */
     static List<String> requires(String source) {
+        List<String> tokens = tokens(code(source));
         List<String> out = new ArrayList<>();
-        Matcher m = REQUIRES.matcher(code(source));
-        while (m.find()) {
-            out.add(m.group(2).replaceAll("\\s", ""));
+        for (int i = 0; i < tokens.size(); i++) {
+            if (!tokens.get(i).equals("requires") || i > 0 && tokens.get(i - 1).equals(".")) {
+                continue;
+            }
+            int j = i + 1;
+            while (j + 1 < tokens.size() && MODIFIERS.contains(tokens.get(j)) && !tokens.get(j + 1).equals(";")) {
+                j++;
+            }
+            StringBuilder name = new StringBuilder();
+            while (j < tokens.size() && (identifier(tokens.get(j)) || tokens.get(j).equals("."))) {
+                name.append(tokens.get(j));
+                j++;
+            }
+            if (j < tokens.size() && tokens.get(j).equals(";") && name.length() > 0 && identifier(name.substring(0, 1))) {
+                out.add(name.toString());
+            }
+            i = j - 1;
+        }
+        return out;
+    }
+
+    private static boolean identifier(String token) {
+        return Character.isJavaIdentifierStart(token.charAt(0));
+    }
+
+    /** Identifiers, and every other character that is not white space, one token each. */
+    private static List<String> tokens(String code) {
+        List<String> out = new ArrayList<>();
+        int i = 0;
+        while (i < code.length()) {
+            char c = code.charAt(i);
+            if (Character.isWhitespace(c)) {
+                i++;
+            } else if (Character.isJavaIdentifierStart(c)) {
+                int j = i + 1;
+                while (j < code.length() && Character.isJavaIdentifierPart(code.charAt(j))) {
+                    j++;
+                }
+                out.add(code.substring(i, j));
+                i = j;
+            } else {
+                out.add(String.valueOf(c));
+                i++;
+            }
         }
         return out;
     }

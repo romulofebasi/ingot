@@ -24,4 +24,13 @@ class ModulePathTest {
                 """;
         assertEquals(List.of("com.acme.api", "com.acme.annotations", "com.acme.both", "java.sql"), ModulePath.requires(descriptor));
     }
+
+    @Test
+    void aLongRunWithoutASemicolonIsReadInLinearTime() {
+        // The review of ING-110: a lazy pattern over whitespace backtracked quadratically here.
+        String descriptor = "module m {\n    requires a" + " ".repeat(200_000) + "b\n" + " ".repeat(200_000) + "}";
+        List<String> found = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(2),
+                () -> ModulePath.requires(descriptor));
+        assertEquals(List.of(), found, "no requires ends with a semicolon");
+    }
 }
