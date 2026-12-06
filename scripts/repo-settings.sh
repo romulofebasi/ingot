@@ -61,11 +61,11 @@ upsert_ruleset main "$(cat <<EOF
     "require_code_owner_review":true,"require_last_push_approval":true,"required_review_thread_resolution":true,
     "allowed_merge_methods":["squash"]}},
   {"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,
-    "required_status_checks":[{"context":"Gate"},{"context":"Bench gate"},{"context":"DCO"}]}}
+    "required_status_checks":[{"context":"Gate"},{"context":"Bridges on the floor JDK"},{"context":"Bench gate"},{"context":"DCO"}]}}
  ]}
 EOF
 )"
-ok "ruleset main: pull request, code owner approval, Gate, Bench gate, DCO, no force push or deletion"
+ok "ruleset main: pull request, code owner approval, Gate, Bridges on the floor JDK, Bench gate, DCO, no force push or deletion"
 
 upsert_ruleset "release tags" "$(cat <<EOF
 {"name":"release tags","target":"tag","enforcement":"active",

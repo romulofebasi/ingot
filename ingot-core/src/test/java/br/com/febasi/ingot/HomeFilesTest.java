@@ -416,4 +416,40 @@ class HomeFilesTest {
         release.join();
         assertFalse(Files.exists(file));
     }
+
+    // ING-89: clearCopiedMark ---------------------------------------------------------------------
+
+    @Test
+    void aCopyOutsideTheHomeBecomesWritableAndAFileInsideIsRefused() throws IOException {
+        Path home = Files.createDirectories(tmp.resolve("home"));
+        Path cached = Files.writeString(Files.createDirectories(home.resolve("build/x")).resolve("a.jar"), "jar");
+        assertTrue(cached.toFile().setWritable(false));
+        Path copy = Files.copy(cached, Files.createDirectories(tmp.resolve("app/dist/lib")).resolve("a.jar"));
+        assertFalse(Files.isWritable(copy), "the copy keeps the source's mark");
+
+        HomeFiles.clearCopiedMark(home, copy);
+        assertTrue(Files.isWritable(copy), "the copy is writable");
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> HomeFiles.clearCopiedMark(home, cached));
+        assertTrue(e.getMessage().contains("is inside"), e.getMessage());
+        assertFalse(Files.isWritable(cached), "the cached file keeps its mark");
+        assertThrows(IllegalArgumentException.class, () -> HomeFiles.clearCopiedMark(home, home.resolve("build/../build/x/a.jar")));
+    }
+
+    @Test
+    void aFileReachedThroughALinkIntoTheHomeIsRefused() throws IOException {
+        Path home = Files.createDirectories(tmp.resolve("home"));
+        Path cached = Files.writeString(Files.createDirectories(home.resolve("build/x")).resolve("a.jar"), "jar");
+        assertTrue(cached.toFile().setWritable(false));
+        Path link = tmp.resolve("outside");
+        try {
+            Files.createSymbolicLink(link, home.resolve("build/x"));
+        } catch (UnsupportedOperationException | IOException e) {
+            // Windows without developer mode cannot create symbolic links.
+            assumeTrue(false, "cannot create a symbolic link here: " + e);
+        }
+
+        assertThrows(IllegalArgumentException.class, () -> HomeFiles.clearCopiedMark(home, link.resolve("a.jar")));
+        assertFalse(Files.isWritable(cached), "the cached file keeps its mark");
+    }
 }

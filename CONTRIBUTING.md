@@ -72,6 +72,14 @@ logos follow [TRADEMARKS.md](TRADEMARKS.md).
   only with an assumption that says why the feature does not apply there (no POSIX modes, no
   `sh`), never to hide a failure. A tree name a test commits without a file goes through
   `git update-index --cacheinfo`, so Windows does not need to create it.
+- `ingot-core`, `ingot-maven-resolver`, the Gradle plugin and the Maven extension compile for
+  Java 17 (`ingot.bridgeRelease`) and the required `Bridges on the floor JDK` check runs their
+  tests on JDK 17 ([ADR-0031](docs/adr/0031-bridge-runtime-baseline.md)). Run it locally with
+  `./gradlew -Pingot.bridgeTestJava=17 :ingot-core:test :ingot-maven-resolver:test
+  :ingot-maven-extension:check :ingot-gradle-plugin:test` (Gradle finds or provisions the JDK). A
+  test that compiles a package in process gives it `java = "17"` (`GitFixture.compiledManifest`),
+  since a JDK 17 `javac` cannot target a newer release. The `Pinning` workflow runs the core's
+  tests nightly on JDK 21 with virtual threads forced and fails on a pinned stack.
 
 A change to `ingot init` (`ingot-cli/.../cli/adopt`), the Gradle plugin or the Maven extension
 also runs the `Adopt e2e` workflow: `sh scripts/adopt-e2e.sh` sets up a Gradle and a Maven

@@ -60,7 +60,7 @@ opts in:
 
 | | Trusted export (`fetch --export` / `--import`) | Cache directory (`store export` / `import`) |
 | :-- | :-- | :-- |
-| Purpose | Give a credentialless job the private sources | Skip work another machine already did |
+| Purpose | Give a job without the libraries' git credentials the private sources | Skip work another machine already did |
 | Destination | `.ingot/import` in the project, the project's source | `$INGOT_HOME`, the machine cache; nothing in the project |
 | Opt-in | `transport = "import"` in `ingot.toml` plus an import record | The command; the project keeps `transport = "git"` |
 | Unit | One bundle for the whole lock | One bundle per package, plus compiled outputs |

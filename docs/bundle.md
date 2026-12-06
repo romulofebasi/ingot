@@ -2,7 +2,7 @@
 
 A **bundle** is a directory of locked package trees with a provenance record at its root.
 `ingot vendor` writes one into `vendor/ingot/` ([vendoring](vendor.md)); a trusted worker
-writes one with `ingot fetch --export <dir>`, and a credentialless job checks it and copies
+writes one with `ingot fetch --export <dir>`, and a job without the libraries' git credentials checks it and copies
 it into `.ingot/import/` with `ingot fetch --import <dir>` ([trusted export](trusted-export.md)).
 Both transports of
 [ADR-0008](adr/0008-private-libraries-vendor-and-export.md) use this one format, so the

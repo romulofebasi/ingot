@@ -119,7 +119,11 @@ For each package resolved from a tag:
    `GNUPGHOME` is removed, so your keyring, your allowed signers file, an `includeIf`, or
    `GIT_CONFIG_PARAMETERS` cannot widen what is trusted. The directory is deleted afterwards.
    The check is stopped after 60 seconds, with every process it started, and the tag is then
-   refused: a `gpg` waiting for an agent or a stuck `ssh-keygen` never holds up a build.
+   refused: a `gpg` waiting for an agent or a stuck `ssh-keygen` never holds up a build. On
+   Windows, a process that a program of Git for Windows (its `sh`, `ssh` or `gpg`) starts in turn
+   is not linked to it in a way Java can follow, so it is not stopped and runs until it ends by
+   itself; the program git started is stopped and the tag refused all the same
+   ([ING-109](https://github.com/romulofebasi/ingot/issues/214)).
 3. The output must say so: for SSH, `Good "git" signature for <signer> with <type> key
    <fingerprint>`, and the fingerprint must be that signer's; for OpenPGP, `GOODSIG` and
    `VALIDSIG`, whose primary key fingerprint must be a signer of the rule. Exit code 0 alone is

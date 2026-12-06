@@ -45,7 +45,7 @@ class IngotSettingsPluginTest {
     @BeforeEach
     void graph() throws Exception {
         decimal = GitFixture.create(tmp.resolve("decimal"));
-        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.manifest(GitFixture.compiledManifest("decimal"));
         decimal.file("src/main/java/com/acme/decimal/Decimal.java", """
                 package com.acme.decimal;
 
@@ -63,7 +63,7 @@ class IngotSettingsPluginTest {
         decimal.tag("v0.9.0");
 
         money = GitFixture.create(tmp.resolve("money"));
-        money.manifest(GitFixture.packageManifest("money",
+        money.manifest(GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
         money.file("src/main/java/com/acme/money/Money.java", """
                 package com.acme.money;
@@ -125,7 +125,7 @@ class IngotSettingsPluginTest {
     }
 
     private void manifest(String deps) throws Exception {
-        write("ingot.toml", "[package]\nname = \"billing\"\n\n[dependencies]\n" + deps);
+        write("ingot.toml", "[package]\nname = \"billing\"\njava = \"17\"\n\n[dependencies]\n" + deps);
     }
 
     private void write(String path, String content) throws Exception {
@@ -301,7 +301,7 @@ class IngotSettingsPluginTest {
     /** A package whose only class says which copy of com.acme.upstream is on the class path. */
     private GitFixture upstreamFork(String dir, String name, String provides) throws Exception {
         GitFixture fork = GitFixture.create(tmp.resolve(dir));
-        fork.manifest("[package]\nname = \"" + name + "\"\nprovides = [\"" + provides + "\"]\n");
+        fork.manifest("[package]\nname = \"" + name + "\"\njava = \"17\"\nprovides = [\"" + provides + "\"]\n");
         fork.file("src/main/java/com/acme/upstream/Upstream.java", """
                 package com.acme.upstream;
 
@@ -321,7 +321,7 @@ class IngotSettingsPluginTest {
     @Test
     void aMavenDependencyOfAPackageIsPassedThroughToItsConsumers() throws Exception {
         settingsWithRepository(mavenRepository("helper"));
-        decimal.manifest(GitFixture.packageManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
+        decimal.manifest(GitFixture.compiledManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
         decimal.commit("helper");
         decimal.tag("v0.9.1");
         manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
@@ -341,7 +341,7 @@ class IngotSettingsPluginTest {
         GitFixture forkRepo = upstreamFork("fork", "money-fork", "maven:com.acme:money");
         // A package that asks for the published artifact compiles against the fork instead.
         GitFixture ledgerRepo = GitFixture.create(tmp.resolve("ledger"));
-        ledgerRepo.manifest(GitFixture.packageManifest("ledger", "\"maven:com.acme:money\" = \"1.0.0\""));
+        ledgerRepo.manifest(GitFixture.compiledManifest("ledger", "\"maven:com.acme:money\" = \"1.0.0\""));
         ledgerRepo.file("src/main/java/com/acme/ledger/Ledger.java", """
                 package com.acme.ledger;
 

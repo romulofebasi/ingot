@@ -864,7 +864,7 @@ public final class StandaloneBuild {
                 Files.createDirectories(lib);
                 Files.copy(r, lib.resolve(name));
                 // A jar of the output cache is read-only on Windows, and the copy would keep the mark.
-                HomeFiles.clearCopiedMark(lib.resolve(name));
+                HomeFiles.clearCopiedMark(home, lib.resolve(name));
             } catch (IOException e) {
                 throw new IngotException("cannot copy " + r + " to " + lib + ": " + e.getMessage(), e);
             }

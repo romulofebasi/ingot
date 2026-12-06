@@ -4,16 +4,34 @@ All notable changes to this project are documented here. Follows Conventional
 Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
 Versions before the baseline predate this changelog.
 
+## [0.13.0-rc.1] - 2026-12-06
+
+### Features
+- **ING-82** Pre-merge bundles for pull requests that change ingot.lock (#221) ([`9236ab1`](https://github.com/romulofebasi/ingot/commit/9236ab1b7e5eb83653dcecd8d098542f63603122)) [#221](https://github.com/romulofebasi/ingot/issues/221)
+- **ING-99** A Threads factory and a Java 17 clean core (#218) ([`159f468`](https://github.com/romulofebasi/ingot/commit/159f468f406e315e9819cf54078cf4440844c06a)) [#218](https://github.com/romulofebasi/ingot/issues/218)
+- **ING-105** Build provenance attestations for the release archives (#213) ([`615fb61`](https://github.com/romulofebasi/ingot/commit/615fb61d5874d97870fd8dc0f6ba291d6c944572)) [#213](https://github.com/romulofebasi/ingot/issues/213)
+
+### Refactoring
+- **ING-98** Move the api-diff from ingot-core to ingot-build (#212) ([`8ebb7ad`](https://github.com/romulofebasi/ingot/commit/8ebb7ad1ef3b946d90f5aed979aed6fe6d58d264)) [#212](https://github.com/romulofebasi/ingot/issues/212)
+
+### Documentation
+- **ING-78** Eligibility matrix and a compatibility corpus of real libraries (#219) ([`6cd5457`](https://github.com/romulofebasi/ingot/commit/6cd5457eb4ecaf1ce53f065ca90300011c94ef10)) [#219](https://github.com/romulofebasi/ingot/issues/219)
+
+### Miscellaneous
+- **ING-108** Pin the 0.12.0 linux-x64 archive hash (#211) ([`846c5f9`](https://github.com/romulofebasi/ingot/commit/846c5f91be87ab55c7ba9db9d2ffaecdb278ca05)) [#211](https://github.com/romulofebasi/ingot/issues/211)
 ## [0.12.0] - 2026-12-06
 
 ### Features
 - **ING-92** A library publishing kit in ingot init --library (#205) ([`22c0e91`](https://github.com/romulofebasi/ingot/commit/22c0e913ecc37f5adc460695962ca89ddb879b96)) [#205](https://github.com/romulofebasi/ingot/issues/205)
-- **ING-88** Mark store entries, tree files and outputs read-only on Windows (#180) ([`4b41939`](https://github.com/romulofebasi/ingot/commit/4b41939b6630ed588fb782b356f09ae2033fcfec)) [#180](https://github.com/romulofebasi/ingot/issues/180)
-- **ING-86** Touchstone, a public reference package, and a weekly check of the public path (#177) ([`0dc99a0`](https://github.com/romulofebasi/ingot/commit/0dc99a08132fdab94d9df00e742236e1547812d6)) [#177](https://github.com/romulofebasi/ingot/issues/177)
-- **ING-65** Windows CI and core fixes for the bridges (#143) ([`1373898`](https://github.com/romulofebasi/ingot/commit/1373898e91b28f1f716244c9dfff4ddf73eeceae)) [#143](https://github.com/romulofebasi/ingot/issues/143)
 
 ### Bug Fixes
 - **ING-74** Key shared compiled outputs by the effective class path (#179) ([`742db34`](https://github.com/romulofebasi/ingot/commit/742db34a399534d3207d9b39594e4b5bde2c5954)) [#179](https://github.com/romulofebasi/ingot/issues/179)
+## [0.12.0-rc.1] - 2026-12-06
+
+### Features
+- **ING-88** Mark store entries, tree files and outputs read-only on Windows (#180) ([`4b41939`](https://github.com/romulofebasi/ingot/commit/4b41939b6630ed588fb782b356f09ae2033fcfec)) [#180](https://github.com/romulofebasi/ingot/issues/180)
+- **ING-86** Touchstone, a public reference package, and a weekly check of the public path (#177) ([`0dc99a0`](https://github.com/romulofebasi/ingot/commit/0dc99a08132fdab94d9df00e742236e1547812d6)) [#177](https://github.com/romulofebasi/ingot/issues/177)
+- **ING-65** Windows CI and core fixes for the bridges (#143) ([`1373898`](https://github.com/romulofebasi/ingot/commit/1373898e91b28f1f716244c9dfff4ddf73eeceae)) [#143](https://github.com/romulofebasi/ingot/issues/143)
 
 ### Documentation
 - **ING-81** Roadmap at v0.11.1 with v0.12 in progress and v1.0 to v1.2 planned (#206) ([`b88573a`](https://github.com/romulofebasi/ingot/commit/b88573a73520010944ce0256ca3875fa8c9d660f)) [#206](https://github.com/romulofebasi/ingot/issues/206)
@@ -107,6 +125,10 @@ Versions before the baseline predate this changelog.
 - **ING-47** Replace gradle/actions setup-gradle with the setup-java Gradle cache (#109) ([`0310c85`](https://github.com/romulofebasi/ingot/commit/0310c857990f3c11d3a574d413bb5deafe06053b)) [#109](https://github.com/romulofebasi/ingot/issues/109)
 ## [0.7.0] - 2026-12-01
 
+### Continuous Integration
+- **ING-46** Publish final tags only when INGOT_PUBLISH is true (#107) ([`722157b`](https://github.com/romulofebasi/ingot/commit/722157b4bf7b237bc81434a5b2ded2aeb4c8e213)) [#107](https://github.com/romulofebasi/ingot/issues/107)
+## [0.7.0-rc.1] - 2026-12-01
+
 ### Features
 - **ING-44** Document build customization across bridge and standalone modes (#106) ([`e0c50f9`](https://github.com/romulofebasi/ingot/commit/e0c50f9378c4c834926f422b5f5aa07388656451)) [#106](https://github.com/romulofebasi/ingot/issues/106)
 - **ING-43** Run annotation processors of packages by explicit opt-in (#90) ([`c210018`](https://github.com/romulofebasi/ingot/commit/c210018e22c830b6065baf32a6572b3fd3c3aa58)) [#90](https://github.com/romulofebasi/ingot/issues/90)
@@ -125,9 +147,6 @@ Versions before the baseline predate this changelog.
 - **ING-48** Add scoping ADRs and milestones for v0.8.0 to v1.2.0 (#101) ([`85d5edc`](https://github.com/romulofebasi/ingot/commit/85d5edcfe9cafb381f2eb9d8967ece2f69fcaf36)) [#101](https://github.com/romulofebasi/ingot/issues/101)
 - **ING-18** License Ingot under Apache 2.0 and prepare the public repository (#82) ([`1d9e5ca`](https://github.com/romulofebasi/ingot/commit/1d9e5ca84f9a555e1b58ca430b27417bd398fa72)) [#82](https://github.com/romulofebasi/ingot/issues/82)
 - **ING-44** Correct stale and broken statements in the README (#78) ([`7fb7a60`](https://github.com/romulofebasi/ingot/commit/7fb7a603a460c2bb4f587f044eb21c0f1449ebbb)) [#78](https://github.com/romulofebasi/ingot/issues/78)
-
-### Continuous Integration
-- **ING-46** Publish final tags only when INGOT_PUBLISH is true (#107) ([`722157b`](https://github.com/romulofebasi/ingot/commit/722157b4bf7b237bc81434a5b2ded2aeb4c8e213)) [#107](https://github.com/romulofebasi/ingot/issues/107)
 
 ### Miscellaneous
 - **ING-47** Apply the safe dependency updates and test Maven 3.10 (#87) ([`0bb9f60`](https://github.com/romulofebasi/ingot/commit/0bb9f602ecfa747ced340a9aef197f44e61918ad)) [#87](https://github.com/romulofebasi/ingot/issues/87)

@@ -348,5 +348,5 @@ compiled into reproducible jars in `build/`. In depth: [standalone mode](standal
 ## Where things live in each lane
 
 Where scopes, exclusions, shading, ProGuard and signing live in each lane:
-[build customization](build-customization.md). Locked builds and CI without credentials:
-[CI recipes](ci.md).
+[build customization](build-customization.md). Locked builds: [CI recipes](ci.md). Pull request builds without
+the libraries' git credentials: [pull request builds](pr-builds.md).
