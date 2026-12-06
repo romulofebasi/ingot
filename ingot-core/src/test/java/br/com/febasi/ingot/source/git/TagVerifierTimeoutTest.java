@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -34,7 +35,13 @@ class TagVerifierTimeoutTest {
     @Test
     void aHangingVerifierIsKilledAndTheTagRefused() throws Exception {
         assumeTrue(SigningKeys.sshAvailable(), "ssh-keygen is not installed");
-        try (SigningKeys keys = SigningKeys.in(tmp.resolve("keys")); ExecutorService runner = Executors.newSingleThreadExecutor()) {
+        // Not closed with try-with-resources, which would wait for a verifier that never returns.
+        ExecutorService runner = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "verifier");
+            t.setDaemon(true);
+            return t;
+        });
+        try (SigningKeys keys = SigningKeys.in(tmp.resolve("keys"))) {
             SigningKeys.SshKey alice = keys.ssh("alice");
             GitFixture repo = GitFixture.create(tmp.resolve("repo"));
             repo.commit("first");
@@ -58,7 +65,8 @@ class TagVerifierTimeoutTest {
                 // process only, and is not alive once it ended even when Windows hands its pid to
                 // a new process right away (ING-104).
                 Optional<ProcessHandle> sleeper = sleeper(pid, start + timeout.toNanos(), verifying);
-                TagSignature s = verifying.get();
+                // Bounded, so a verifier that is never stopped fails the test instead of hanging the build.
+                TagSignature s = verifying.get(timeout.plusSeconds(60).toMillis(), TimeUnit.MILLISECONDS);
                 Duration took = Duration.ofNanos(System.nanoTime() - start);
 
                 assertEquals(TagSignature.Status.UNTRUSTED, s.status(), s.toString());
@@ -73,6 +81,8 @@ class TagVerifierTimeoutTest {
                 }
             }
             fail("the verifier helper never started within " + TIMEOUTS.get(TIMEOUTS.size() - 1).toSeconds() + " s, so its kill was never observed");
+        } finally {
+            runner.shutdownNow();
         }
     }
 
@@ -172,7 +182,7 @@ class TagVerifierTimeoutTest {
             Path written = Path.of(args[0] + ".tmp");
             Files.writeString(written, Long.toString(ProcessHandle.current().pid()), StandardCharsets.US_ASCII);
             Files.move(written, pid, StandardCopyOption.ATOMIC_MOVE);
-            Thread.sleep(Duration.ofSeconds(30));
+            Thread.sleep(30_000L);
         }
     }
 }
