@@ -3,6 +3,7 @@ package br.com.febasi.ingot.output;
 import br.com.febasi.ingot.IngotException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -10,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,9 +27,10 @@ import java.util.stream.Stream;
  * consumer would fail later with {@code package ... does not exist}, which does not say why.
  *
  * <p>A package passes when {@code src/main/java} holds a {@code .java} file, or when it holds
- * resources and no source Ingot leaves out. It fails when it has sources Ingot does not compile
- * (Kotlin, Scala, Groovy, or Java outside {@code src/main/java}) and no Java in
- * {@code src/main/java}, or nothing at all. Every place that compiles packages checks here: the
+ * resources and no source Ingot leaves out. It fails when a source root
+ * {@code src/<set>/<language>} holds sources Ingot does not compile (Kotlin, Scala, Groovy, or
+ * Java outside {@code src/main/java}) and {@code src/main/java} holds no Java, or when it has
+ * nothing at all. Every place that compiles packages checks here: the
  * output cache ({@link JavaCompilation}), the standalone build, the Gradle plugin in both modes
  * and the Maven extension, whose modules compile the same {@code src/main/java}.
  */
@@ -41,8 +44,10 @@ public final class JavaSources {
     private static final String MANIFEST = "ingot.toml";
     /** Source files Ingot never compiles, when no {@code .java} is in {@code src/main/java}. */
     private static final List<String> LEFT_OUT = List.of(".java", ".kt", ".scala", ".groovy");
-    /** Directory names that end a source root: {@code src/commonMain/kotlin}, {@code src/java}. */
+    /** The languages of a source root {@code src/<set>/<language>}, such as {@code src/commonMain/kotlin}. */
     private static final Set<String> LANGUAGES = Set.of("java", "kotlin", "scala", "groovy");
+    /** How deep a source root is read: far beyond any package hierarchy, so the walk stays bounded. */
+    private static final int MAX_DEPTH = 64;
     private static final int SHOWN = 3;
 
     private JavaSources() {}
@@ -66,6 +71,10 @@ public final class JavaSources {
     }
 
     private static void check(String what, Path directory, boolean local) {
+        if (Files.isSymbolicLink(directory.resolve(JAVA))) {
+            throw new IngotException(what + ": " + JAVA + " is a link, and Ingot does not follow it. Put the sources themselves in "
+                    + JAVA + " (" + ELIGIBILITY + ")");
+        }
         if (holds(directory.resolve(JAVA), ".java")) {
             return;
         }
@@ -108,28 +117,53 @@ public final class JavaSources {
     }
 
     /**
-     * The source files of {@code directory} Ingot leaves out, by extension. Hidden directories,
-     * test source sets ({@code src/test}, {@code src/<name>Test}), {@code build} and
-     * {@code target} at the top (outputs of a local package), and directories of other packages
-     * are not read; links are not followed.
+     * The source files of {@code directory} Ingot leaves out, by extension: those of the source
+     * roots {@code src/<set>/<language>} at the top of the package, for the languages of
+     * {@link #LANGUAGES}. Only these are counted, so files elsewhere ({@code examples/},
+     * {@code buildSrc/}, {@code scripts/}) never fail a package. Test sets ({@code src/test},
+     * {@code src/<name>Test}), hidden directories, {@code node_modules} and directories of other
+     * packages are skipped, links are not followed, and a root is read {@link #MAX_DEPTH} levels
+     * deep at most: a source tree is a package hierarchy, never that deep, and the walk stays
+     * bounded on an odd tree.
      */
     private static Map<String, Found> leftOut(Path directory) {
         Map<String, Found> found = new TreeMap<>();
+        Path src = directory.resolve("src");
+        if (!Files.isDirectory(src, LinkOption.NOFOLLOW_LINKS)) {
+            return found;
+        }
+        List<Path> sets;
+        try (Stream<Path> list = Files.list(src)) {
+            sets = list.filter(d -> Files.isDirectory(d, LinkOption.NOFOLLOW_LINKS)).sorted().toList();
+        } catch (IOException | UncheckedIOException e) {
+            throw new IngotException("cannot read " + src + ": " + e.getMessage(), e);
+        }
+        for (Path set : sets) {
+            String name = set.getFileName().toString();
+            if (skipped(set) || name.equals("test") || name.endsWith("Test")) {
+                continue;
+            }
+            for (String language : new TreeSet<>(LANGUAGES)) {
+                Path root = set.resolve(language);
+                if (Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+                    count(root, "src/" + name + "/" + language, found);
+                }
+            }
+        }
+        return found;
+    }
+
+    private static boolean skipped(Path dir) {
+        String name = dir.getFileName().toString();
+        return name.startsWith(".") || name.equals("node_modules") || Files.exists(dir.resolve(MANIFEST), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static void count(Path root, String shown, Map<String, Found> found) {
         try {
-            Files.walkFileTree(directory, new SimpleFileVisitor<>() {
+            Files.walkFileTree(root, EnumSet.noneOf(FileVisitOption.class), MAX_DEPTH, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) {
-                    if (dir.equals(directory)) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    String relative = relative(directory, dir);
-                    String name = dir.getFileName().toString();
-                    // Test source sets (src/test, src/jvmTest) are never part of the jar, and a
-                    // directory with its own ingot.toml is another package, such as a workspace member.
-                    boolean tests = relative.equals("src/" + name) && (name.equals("test") || name.endsWith("Test"));
-                    boolean skip = name.startsWith(".") || relative.equals("build") || relative.equals("target") || tests
-                            || Files.exists(dir.resolve(MANIFEST), LinkOption.NOFOLLOW_LINKS);
-                    return skip ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                    return !dir.equals(root) && skipped(dir) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
                 }
 
                 @Override
@@ -139,34 +173,14 @@ public final class JavaSources {
                         if (attributes.isRegularFile() && name.endsWith(extension)) {
                             Found f = found.computeIfAbsent(extension, e -> new Found());
                             f.files++;
-                            f.roots.add(root(relative(directory, file.getParent())));
+                            f.roots.add(shown);
                         }
                     }
                     return FileVisitResult.CONTINUE;
                 }
             });
         } catch (IOException | UncheckedIOException e) {
-            throw new IngotException("cannot read " + directory + ": " + e.getMessage(), e);
+            throw new IngotException("cannot read " + root + ": " + e.getMessage(), e);
         }
-        return found;
-    }
-
-    /**
-     * The source root of a file's directory: up to the first segment that names a language
-     * ({@code src/commonMain/kotlin/com/acme} is {@code src/commonMain/kotlin}), else the directory.
-     */
-    static String root(String dir) {
-        String[] segments = dir.split("/");
-        for (int i = 0; i < segments.length; i++) {
-            if (LANGUAGES.contains(segments[i])) {
-                return String.join("/", java.util.Arrays.copyOfRange(segments, 0, i + 1));
-            }
-        }
-        return dir;
-    }
-
-    private static String relative(Path root, Path p) {
-        String r = root.relativize(p).toString().replace('\\', '/');
-        return r.isEmpty() ? "." : r;
     }
 }

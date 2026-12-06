@@ -69,9 +69,9 @@ class JavaSourcesTest {
     @Test
     void javaOutsideSrcMainJavaIsNamed() throws IOException {
         write("src/java9/java/module-info.java");
-        write("src/java/com/acme/A.java");
+        write("src/jdk8/java/com/acme/A.java");
         String m = failure(false);
-        assertTrue(m.contains("2 .java files in src/java, src/java9/java"), m);
+        assertTrue(m.contains("2 .java files in src/java9/java, src/jdk8/java"), m);
     }
 
     @Test
@@ -87,10 +87,12 @@ class JavaSourcesTest {
     void testsOtherPackagesAndOutputsAreNotSourcesOfThePackage() throws IOException {
         write("src/test/kotlin/LibTest.kt");
         write("src/jvmTest/java/LibTest.java");
-        write("member/ingot.toml");
-        write("member/src/main/java/m/M.java");
+        write("src/main/kotlin/member/ingot.toml");
+        write("src/main/kotlin/member/src/main/kotlin/M.kt");
+        write("src/main/kotlin/.hidden/H.kt");
+        write("src/main/kotlin/node_modules/n/N.kt");
+        write("src/.hidden/kotlin/H.kt");
         write("build/generated/main/G.java");
-        write(".hidden/H.kt");
         String m = failure(false);
         assertTrue(m.contains("no resources"), "only nothing at all is left: " + m);
     }
@@ -110,8 +112,28 @@ class JavaSourcesTest {
     }
 
     @Test
-    void theSourceRootEndsAtTheLanguageDirectory() {
-        assertEquals("src/commonMain/kotlin", JavaSources.root("src/commonMain/kotlin/com/acme"));
-        assertEquals("lib/src", JavaSources.root("lib/src"));
+    void filesOutsideTheSourceRootsDoNotFailAPackageOfResources() throws IOException {
+        // Review of ING-111: only src/<set>/<language> roots count.
+        write("src/main/resources/messages.properties");
+        write("examples/kotlin/Example.kt");
+        write("buildSrc/src/main/kotlin/Conventions.kt");
+        write("scripts/release.groovy");
+        write("node_modules/pkg/index.java");
+        write("docs/snippets/Snippet.java");
+        write("src/java/Loose.java");
+        assertDoesNotThrow(() -> JavaSources.require(WHAT, dir));
+    }
+
+    @Test
+    void aLinkedSrcMainJavaIsNamedAsALink() throws IOException {
+        write("elsewhere/lib/Lib.java");
+        Files.createDirectories(dir.resolve("src/main"));
+        try {
+            Files.createSymbolicLink(dir.resolve("src/main/java"), dir.resolve("elsewhere"));
+        } catch (UnsupportedOperationException | IOException e) {
+            org.junit.jupiter.api.Assumptions.abort("this system cannot create symbolic links: " + e.getMessage());
+        }
+        String m = failure(false);
+        assertTrue(m.startsWith(WHAT + ": src/main/java is a link, and Ingot does not follow it"), m);
     }
 }

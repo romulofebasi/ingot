@@ -44,8 +44,9 @@ A consumer cannot supply the manifest itself yet ([ING-112](https://github.com/r
 Before a package compiles, Ingot checks that it has something its recipe builds: a `.java`
 file in `src/main/java`, or resources in `src/main/resources` and no other sources (a package of
 resources only is valid). A package whose `src/main/java` holds no Java fails the build when it
-has sources Ingot does not compile, `.kt`, `.scala` or `.groovy` files, or `.java` files in
-another directory, or when it has nothing at all. The error names the package and what it holds
+has sources Ingot does not compile in a source root `src/<set>/<language>` (`java`, `kotlin`,
+`scala` or `groovy`): `.kt`, `.scala` or `.groovy` files, or `.java` files of another set such
+as `src/java9/java`; or when it has nothing at all. The error names the package and what it holds
 instead:
 
 ```console
@@ -55,9 +56,11 @@ error: example.com/corpus/picnic/picnic 0.7.0 has no Java sources in src/main/ja
 Without the check, such a package compiled into an empty jar and the consumer failed with
 `package ... does not exist`. The check runs wherever packages compile: `ingot build`, `run`,
 `test` and `package` (for git packages and for your own packages, where tests alone also count),
-the Gradle plugin in both modes, and the Maven extension. Test source sets (`src/test`,
-`src/jvmTest`), hidden directories, and those of other packages (with their own `ingot.toml`)
-are not counted.
+the Gradle plugin in both modes, and the Maven extension. Only those source roots are read, so
+files elsewhere (`examples/`, `buildSrc/`, `scripts/`, `docs/`) never fail a package; test sets
+(`src/test`, `src/jvmTest`), hidden directories, `node_modules` and directories of other packages
+(with their own `ingot.toml`) are skipped, links are not followed, and a source root is read 64
+levels deep at most. A `src/main/java` that is a link fails with a message that says so.
 
 Each claim is checked by the [Compatibility corpus workflow](https://github.com/romulofebasi/ingot/actions/workflows/corpus.yml),
 whose job for each library carries the entry's name. An entry passes only when it reaches the

@@ -240,12 +240,12 @@ class StandaloneBuildTest {
 
     @Test
     void aGitPackageWithJavaOutsideSrcMainJavaNamesTheDirectory() throws Exception {
-        GitFixture old = gitPackage("old", Map.of("src/java/old/Old.java", Samples.type("old.Old", "")));
+        GitFixture old = gitPackage("old", Map.of("src/java8/java/old/Old.java", Samples.type("old.Old", "")));
         consumerOf(old, "old", "");
 
         IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
 
-        assertTrue(e.getMessage().contains("1 .java file in src/java"), e.getMessage());
+        assertTrue(e.getMessage().contains("1 .java file in src/java8/java"), e.getMessage());
     }
 
     @Test
