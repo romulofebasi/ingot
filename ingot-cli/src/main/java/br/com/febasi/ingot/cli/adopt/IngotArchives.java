@@ -19,7 +19,8 @@ final class IngotArchives {
     record Pin(String version, String sha256) {}
 
     static final Map<String, String> LINUX_X64 = Map.of(
-            "0.11.1", "055a96712495c61761724683138e3a33d78a47b92392d6c0f95fe1bd78e5f920");
+            "0.11.1", "055a96712495c61761724683138e3a33d78a47b92392d6c0f95fe1bd78e5f920",
+            "0.12.0", "e621f312eada3a44c3f474c8826adefa83aac248dfb7612cefabd2a19e253a8b");
 
     private IngotArchives() {}
 
