@@ -65,7 +65,7 @@ class AnnotationProcessorsBuildTest {
                 }
                 """);
         for (String v : List.of("1.0.0", "1.1.0")) {
-            lib.manifest("[package]\nname = \"lib\"\n\n[build]\nannotation-processors = [\"" + ProcessorFixture.coordinate(v)
+            lib.manifest("[package]\nname = \"lib\"\njava = \"17\"\n\n[build]\nannotation-processors = [\"" + ProcessorFixture.coordinate(v)
                     + "\"]\nprocessor-options = { \"gen.greeting\" = \"hi\" }\n");
             lib.commit("lib " + v);
             lib.tag("v" + v);
@@ -120,7 +120,7 @@ class AnnotationProcessorsBuildTest {
     }
 
     private void manifest(String version, boolean allow) throws IOException {
-        write("ingot.toml", "[package]\nname = \"app\"\n\n[dependencies]\n\"" + LIB + "\" = { version = \"" + version + "\", git = \""
+        write("ingot.toml", "[package]\nname = \"app\"\njava = \"17\"\n\n[dependencies]\n\"" + LIB + "\" = { version = \"" + version + "\", git = \""
                 + lib.url() + "\" }\n" + (allow ? "\n[allow-processors]\n\"" + LIB + "\" = [\"maven:" + GEN + "\"]\n" : ""));
     }
 
@@ -190,7 +190,7 @@ class AnnotationProcessorsBuildTest {
         assertTrue(r.getOutput().contains("app sees hi from Lib by gen 1.0.0"), r.getOutput());
         assertEquals(TaskOutcome.SUCCESS, r.task(":ingot:lib:ingotProcessors").getOutcome());
         assertEquals(List.of(LIB + " " + GEN + ":1.0.0"), pinned().stream().map(p -> p.pkg() + " " + p.gav()).toList());
-        assertEquals("sha256:" + sha256(ProcessorFixture.jar("1.0.0")), pinned().getFirst().hash());
+        assertEquals("sha256:" + sha256(ProcessorFixture.jar("1.0.0")), pinned().get(0).hash());
 
         BuildResult again = runner(mode, "run", "-Pingot.locked=true").build();
         assertTrue(again.getOutput().contains("app sees hi from Lib by gen 1.0.0"), again.getOutput());
@@ -230,7 +230,7 @@ class AnnotationProcessorsBuildTest {
         manifest("1.0.0", true);
         runner(mode, "run").build();
         Path lock = app.resolve("ingot.lock");
-        String pinned = pinned().getFirst().hash();
+        String pinned = pinned().get(0).hash();
         String forged = "sha256:" + "0".repeat(64);
         Files.writeString(lock, Files.readString(lock).replace(pinned, forged));
         // A machine with an empty output cache must run the processor again.

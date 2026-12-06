@@ -44,7 +44,7 @@ class AnnotationProcessorsMavenTest {
         repository = MavenRepositoryFixture.start(tmp.resolve("served"));
         repository.artifact(ProcessorFixture.GROUP, ProcessorFixture.ARTIFACT, "1.0.0").jar(ProcessorFixture.jar("1.0.0")).publish();
         lib = GitFixture.create(tmp.resolve("lib"));
-        lib.manifest("[package]\nname = \"lib\"\n\n[build]\nannotation-processors = [\"" + ProcessorFixture.coordinate("1.0.0")
+        lib.manifest("[package]\nname = \"lib\"\njava = \"17\"\n\n[build]\nannotation-processors = [\"" + ProcessorFixture.coordinate("1.0.0")
                 + "\"]\nprocessor-options = { \"gen.greeting\" = \"hi\" }\n");
         lib.file("src/main/java/com/acme/lib/Lib.java", """
                 package com.acme.lib;
@@ -78,7 +78,7 @@ class AnnotationProcessorsMavenTest {
                   <artifactId>billing</artifactId>
                   <version>1.0.0</version>
                   <properties>
-                    <maven.compiler.release>25</maven.compiler.release>
+                    <maven.compiler.release>17</maven.compiler.release>
                     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
                   </properties>
                   <repositories>
@@ -136,7 +136,7 @@ class AnnotationProcessorsMavenTest {
     }
 
     private void manifest(boolean allow) throws Exception {
-        write("ingot.toml", "[package]\nname = \"billing\"\n\n[dependencies]\n\"" + LIB + "\" = { version = \"1.0.0\", git = \""
+        write("ingot.toml", "[package]\nname = \"billing\"\njava = \"17\"\n\n[dependencies]\n\"" + LIB + "\" = { version = \"1.0.0\", git = \""
                 + lib.url() + "\" }\n" + (allow ? "\n[allow-processors]\n\"" + LIB + "\" = [\"maven:" + GEN + "\"]\n" : ""));
     }
 
@@ -208,7 +208,7 @@ class AnnotationProcessorsMavenTest {
         Run pinning = maven("package");
         assertEquals(0, pinning.exit(), pinning.output());
         Path lock = app.resolve("ingot.lock");
-        String pinned = pinned().getFirst().hash();
+        String pinned = pinned().get(0).hash();
         String forged = "sha256:" + "0".repeat(64);
         Files.writeString(lock, Files.readString(lock).replace(pinned, forged));
 
@@ -225,11 +225,11 @@ class AnnotationProcessorsMavenTest {
         // plain has the processor jar as an ordinary dependency and declares no processors: even a
         // build that asks every module for -proc:full (as a future default might) runs nothing.
         GitFixture plain = GitFixture.create(tmp.resolve("plain"));
-        plain.manifest(GitFixture.packageManifest("plain", "\"maven:" + GEN + "\" = \"1.0.0\""));
+        plain.manifest(GitFixture.compiledManifest("plain", "\"maven:" + GEN + "\" = \"1.0.0\""));
         plain.file("src/main/java/com/acme/plain/Plain.java", "package com.acme.plain; public final class Plain {}\n");
         plain.commit("plain");
         plain.tag("v1.0.0");
-        write("ingot.toml", "[package]\nname = \"billing\"\n\n[dependencies]\n\"example.com/acme/plain\" = { version = \"1.0.0\", git = \""
+        write("ingot.toml", "[package]\nname = \"billing\"\njava = \"17\"\n\n[dependencies]\n\"example.com/acme/plain\" = { version = \"1.0.0\", git = \""
                 + plain.url() + "\" }\n");
         write("src/main/java/com/acme/billing/Main.java", """
                 package com.acme.billing;

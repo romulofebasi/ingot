@@ -42,7 +42,7 @@ class BinaryModeTest {
     @BeforeEach
     void graph() throws Exception {
         decimal = GitFixture.create(tmp.resolve("decimal"));
-        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.manifest(GitFixture.compiledManifest("decimal"));
         decimal.file("src/main/java/com/acme/decimal/Decimal.java", """
                 package com.acme.decimal;
 
@@ -59,7 +59,7 @@ class BinaryModeTest {
         decimal.tag("v0.9.0");
 
         money = GitFixture.create(tmp.resolve("money"));
-        money.manifest(GitFixture.packageManifest("money",
+        money.manifest(GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
         money.file("src/main/java/com/acme/money/Money.java", """
                 package com.acme.money;
@@ -83,7 +83,7 @@ class BinaryModeTest {
     /** A consumer of money that runs Main and lists its runtime class path. */
     private Path consumer(String name, String settingsBlock) throws Exception {
         Path dir = tmp.resolve(name);
-        write(dir, "ingot.toml", "[package]\nname = \"" + name + "\"\n\n[dependencies]\n"
+        write(dir, "ingot.toml", "[package]\nname = \"" + name + "\"\njava = \"17\"\n\n[dependencies]\n"
                 + "\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n");
         settings(dir, settingsBlock);
         write(dir, "build.gradle.kts", """
@@ -321,7 +321,7 @@ class BinaryModeTest {
 
         String out = gradle(app, "run").buildAndFail().getOutput();
 
-        assertTrue(out.contains("ingot: cannot compile " + DECIMAL + " 0.9.1 (javac --release 25 of "), out);
+        assertTrue(out.contains("ingot: cannot compile " + DECIMAL + " 0.9.1 (javac --release 17 of "), out);
         assertTrue(out.contains("src/main/java/com/acme/decimal/Broken.java:3: error: "), out);
         assertTrue(out.contains("ingot { source(\"" + DECIMAL + "\") }"), out);
     }
@@ -368,7 +368,7 @@ class BinaryModeTest {
     void aPackageWithAMavenDependencyIsCompiledByTheFirstBuildAndConsumedAsABinaryAfterwards() throws Exception {
         String repo = "dependencyResolutionManagement {\n    repositories {\n        maven { url = uri(\"" + helperRepository().toUri()
                 + "\") }\n    }\n}\n";
-        decimal.manifest(GitFixture.packageManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
+        decimal.manifest(GitFixture.compiledManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
         decimal.file("src/main/java/com/acme/decimal/Greeting.java",
                 "package com.acme.decimal; public final class Greeting { public static String text() { return com.acme.helper.Helper.hi(); } }\n");
         decimal.commit("helper");
@@ -417,18 +417,18 @@ class BinaryModeTest {
         String fork = "example.com/acme/money-fork";
         String ledger = "example.com/acme/ledger";
         GitFixture forkRepo = GitFixture.create(tmp.resolve("fork"));
-        forkRepo.manifest("[package]\nname = \"money-fork\"\nprovides = [\"maven:com.acme:money\"]\n");
+        forkRepo.manifest("[package]\nname = \"money-fork\"\njava = \"17\"\nprovides = [\"maven:com.acme:money\"]\n");
         forkRepo.file("src/main/java/com/acme/upstream/Upstream.java",
                 "package com.acme.upstream; public final class Upstream { public static String who() { return \"the fork\"; } }\n");
         forkRepo.commit("fork");
         forkRepo.tag("v1.0.0");
         GitFixture ledgerRepo = GitFixture.create(tmp.resolve("ledger"));
-        ledgerRepo.manifest(GitFixture.packageManifest("ledger", "\"maven:com.acme:money\" = \"1.0.0\""));
+        ledgerRepo.manifest(GitFixture.compiledManifest("ledger", "\"maven:com.acme:money\" = \"1.0.0\""));
         ledgerRepo.file("src/main/java/com/acme/ledger/Ledger.java",
                 "package com.acme.ledger; public final class Ledger { public static String source() { return \"ledger uses \" + com.acme.upstream.Upstream.who(); } }\n");
         ledgerRepo.commit("ledger");
         ledgerRepo.tag("v0.4.0");
-        write(app, "ingot.toml", "[package]\nname = \"app\"\n\n[dependencies]\n"
+        write(app, "ingot.toml", "[package]\nname = \"app\"\njava = \"17\"\n\n[dependencies]\n"
                 + "\"" + ledger + "\" = { version = \"0.4.0\", git = \"" + ledgerRepo.url() + "\" }\n"
                 + "\"" + fork + "\" = { version = \"1.0.0\", git = \"" + forkRepo.url() + "\" }\n");
         Files.writeString(app.resolve("build.gradle.kts"), Files.readString(app.resolve("build.gradle.kts"))

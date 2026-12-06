@@ -55,7 +55,7 @@ class EffectiveClasspathTest {
         helper("2.0.0", 2);
         bom("2.0.0");
         rates = GitFixture.create(tmp.resolve("rates"));
-        rates.manifest(GitFixture.packageManifest("rates", "\"maven:com.acme:helper\" = \"1.0.0\""));
+        rates.manifest(GitFixture.compiledManifest("rates", "\"maven:com.acme:helper\" = \"1.0.0\""));
         rates.file("src/main/java/com/acme/rates/Rate.java", """
                 package com.acme.rates;
 
@@ -401,7 +401,7 @@ class EffectiveClasspathTest {
 
     private Path consumer(String name, boolean raised) throws IOException {
         Path dir = tmp.resolve(name);
-        write(dir, "ingot.toml", "[package]\nname = \"" + name + "\"\n\n[dependencies]\n"
+        write(dir, "ingot.toml", "[package]\nname = \"" + name + "\"\njava = \"17\"\n\n[dependencies]\n"
                 + "\"" + RATES + "\" = { version = \"1.0.0\", git = \"" + rates.url() + "\" }\n");
         write(dir, "settings.gradle.kts", """
                 plugins {

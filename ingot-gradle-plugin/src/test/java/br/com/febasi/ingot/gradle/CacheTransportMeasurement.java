@@ -103,7 +103,7 @@ class CacheTransportMeasurement {
             for (int d = i + 1; d <= Math.min(i + 2, PACKAGES - 1); d++) {
                 deps.add("\"example.com/bench/p" + d + "\" = { version = \"1.0.0\", git = \"" + urls.get(d) + "\" }");
             }
-            repo.manifest(GitFixture.packageManifest("p" + i, deps.toArray(String[]::new)));
+            repo.manifest(GitFixture.compiledManifest("p" + i, deps.toArray(String[]::new)));
             for (int c = 0; c < CLASSES; c++) {
                 StringBuilder body = new StringBuilder("package bench.p" + i + ";\n\npublic final class C" + c + " {\n");
                 for (int m = 0; m < 10; m++) {
@@ -127,8 +127,8 @@ class CacheTransportMeasurement {
 
     private static Path project(Path dir, List<String> urls) throws IOException {
         Files.createDirectories(dir.resolve("src/main/java/app"));
-        Files.writeString(dir.resolve("ingot.toml"), "[package]\nname = \"app\"\n\n[dependencies]\n"
-                + "\"example.com/bench/p0\" = { version = \"1.0.0\", git = \"" + urls.getFirst() + "\" }\n");
+        Files.writeString(dir.resolve("ingot.toml"), "[package]\nname = \"app\"\njava = \"17\"\n\n[dependencies]\n"
+                + "\"example.com/bench/p0\" = { version = \"1.0.0\", git = \"" + urls.get(0) + "\" }\n");
         Files.writeString(dir.resolve("settings.gradle.kts"), "plugins {\n    id(\"br.com.febasi.ingot\")\n}\n");
         Files.writeString(dir.resolve("build.gradle.kts"), "plugins {\n    `java-library`\n}\n\ndependencies {\n"
                 + "    implementation(ingot(\"example.com/bench/p0\"))\n}\n");

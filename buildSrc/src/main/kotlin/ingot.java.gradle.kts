@@ -23,10 +23,10 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
 }
 
-// The modules the bridges load compile for an older release than the rest (ADR-0031), still with
-// the JDK 25 toolchain: one JDK builds everything (ADR-0007). ING-100 adds the Gradle plugin, the
-// Maven extension and ingot-maven-resolver to this set.
-val bridgeModules = setOf("ingot-core")
+// The modules the bridges load into the build's own JVM, and the resolver their standalone
+// counterpart shares with them, compile for an older release than the rest (ADR-0031), still
+// with the JDK 25 toolchain: one JDK builds everything (ADR-0007).
+val bridgeModules = setOf("ingot-core", "ingot-gradle-plugin", "ingot-maven-extension", "ingot-maven-resolver")
 if (project.name in bridgeModules) {
     val bridgeRelease = providers.gradleProperty("ingot.bridgeRelease").map(String::toInt).get()
     tasks.withType<JavaCompile>().configureEach {
