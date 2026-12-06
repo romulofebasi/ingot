@@ -44,6 +44,8 @@ public final class GitRunner {
     /** The command that starts git, or {@code null} for the executable {@link #choice} chooses. */
     private final List<String> executable;
     private final GitExecutable.Cache choice;
+    /** Settings passed as {@code git -c} would ({@link #withConfig}); empty by default. */
+    private final List<String> config;
 
     /** Runs the git of {@code PATH}, or on macOS the git its shim would run (docs/security.md#the-git-binary). */
     public GitRunner() {
@@ -65,12 +67,38 @@ public final class GitRunner {
         }
         this.executable = List.copyOf(command);
         this.choice = null;
+        this.config = List.of();
     }
 
     /** Runs the git {@code choice} chooses; tests pass their own. */
     GitRunner(GitExecutable.Cache choice) {
         this.executable = null;
         this.choice = Objects.requireNonNull(choice, "choice");
+        this.config = List.of();
+    }
+
+    /**
+     * This runner with {@code settings} ({@code key=value}) passed to every git it starts and to
+     * the processes git starts, as {@code git -c} would, after the inherited
+     * {@code GIT_CONFIG_PARAMETERS}, so they win over the user's configuration files. The
+     * pre-merge export uses it for {@code http.followRedirects=false} (ADR-0034). A setting must
+     * not contain a quote and must not be secret.
+     */
+    public GitRunner withConfig(List<String> settings) {
+        for (String s : settings) {
+            if (s.indexOf('\'') >= 0 || s.indexOf('=') <= 0) {
+                throw new IllegalArgumentException("a git setting is key=value without a quote: " + s);
+            }
+        }
+        List<String> all = new ArrayList<>(config);
+        all.addAll(settings);
+        return new GitRunner(executable, choice, all);
+    }
+
+    private GitRunner(List<String> executable, GitExecutable.Cache choice, List<String> config) {
+        this.executable = executable;
+        this.choice = choice;
+        this.config = List.copyOf(config);
     }
 
     /**
@@ -179,7 +207,7 @@ public final class GitRunner {
     private Process launch(Path dir, List<String> args, Map<String, String> environment, boolean isolated) {
         if (executable != null) {
             try {
-                return start(executable, dir, args, environment, isolated);
+                return start(executable, dir, args, environment, isolated, config);
             } catch (IOException e) {
                 throw new IngotException("cannot run git (" + e.getMessage() + "). Ingot needs git 2.30 or newer on the PATH.", e);
             }
@@ -187,14 +215,14 @@ public final class GitRunner {
         String git = choice.get();
         try {
             try {
-                return start(List.of(git), dir, args, environment, isolated);
+                return start(List.of(git), dir, args, environment, isolated, config);
             } catch (IOException e) {
                 // A chosen git may be gone since it was chosen (Xcode updated under a Gradle daemon).
                 String instead = choice.failed(git);
                 if (instead == null) {
                     throw e;
                 }
-                return start(List.of(instead), dir, args, environment, isolated);
+                return start(List.of(instead), dir, args, environment, isolated, config);
             }
         } catch (IOException e) {
             throw new IngotException("cannot run git (" + e.getMessage() + "). Ingot needs git 2.30 or newer on the PATH.", e);
@@ -209,18 +237,28 @@ public final class GitRunner {
      * (ING-65, ADR-0028 decision 5): trees under {@code %USERPROFILE%\.ingot} can pass 260
      * characters, and without it Git for Windows refuses such paths. It is passed the way
      * {@code git -c} passes configuration to the processes git starts, in the form git 2.30 reads,
-     * after what the environment already holds, so the arguments stay the same on every system. It
-     * is the only setting Ingot passes and it carries nothing secret.
+     * after what the environment already holds, so the arguments stay the same on every system.
+     * Besides it, only the settings of {@link #withConfig} are passed, and none carries a secret.
      */
     static String configParameters(String inherited, boolean windows) {
-        if (!windows) {
-            return null;
-        }
-        String longPaths = "'core.longpaths=true'";
-        return inherited == null || inherited.isBlank() ? longPaths : inherited + " " + longPaths;
+        return configParameters(inherited, windows, List.of());
     }
 
-    private static Process start(List<String> git, Path dir, List<String> args, Map<String, String> environment, boolean isolated)
+    static String configParameters(String inherited, boolean windows, List<String> config) {
+        List<String> mine = new ArrayList<>();
+        if (windows) {
+            mine.add("'core.longpaths=true'");
+        }
+        config.forEach(s -> mine.add("'" + s + "'"));
+        if (mine.isEmpty()) {
+            return null;
+        }
+        String added = String.join(" ", mine);
+        return inherited == null || inherited.isBlank() ? added : inherited + " " + added;
+    }
+
+    private static Process start(List<String> git, Path dir, List<String> args, Map<String, String> environment, boolean isolated,
+            List<String> config)
             throws IOException {
         List<String> command = new ArrayList<>(git);
         command.addAll(args);
@@ -234,7 +272,7 @@ public final class GitRunner {
         if (environment != null) {
             pb.environment().putAll(environment);
         }
-        String parameters = configParameters(pb.environment().get("GIT_CONFIG_PARAMETERS"), WINDOWS);
+        String parameters = configParameters(pb.environment().get("GIT_CONFIG_PARAMETERS"), WINDOWS, config);
         if (parameters != null) {
             pb.environment().put("GIT_CONFIG_PARAMETERS", parameters);
         }

@@ -1059,6 +1059,10 @@ public final class Workspace {
                     if (tag.isEmpty()) {
                         return e.path() + ": rule tag: its host has no tag " + e.tag();
                     }
+                    if (!tag.get().version().toString().equals(e.version())) {
+                        // The lock parser refuses this already; kept so the export never relies on it alone.
+                        return e.path() + ": rule tag: tag " + e.tag() + " is version " + tag.get().version() + ", not " + e.version();
+                    }
                     return tag.get().commit().equals(e.commit()) ? ""
                             : e.path() + ": rule tag: tag " + e.tag() + " names commit " + tag.get().commit() + " on its host, "
                                     + Lockfile.FILE_NAME + " " + e.commit();

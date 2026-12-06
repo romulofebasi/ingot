@@ -458,16 +458,25 @@ public final class Main {
 
     /** With {@code --verify} among {@code options}, no verification record is trusted. */
     private Workspace workspace(Path dir, Set<String> options) {
-        GitSource source = source();
+        return workspace(dir, options, git);
+    }
+
+    /** A workspace whose git runs through {@code runner}. */
+    private Workspace workspace(Path dir, Set<String> options, GitRunner runner) {
+        GitSource source = source(runner);
         return new Workspace(dir, options.contains("--verify") ? source.verifying() : source, Parallel.fromEnvironment(env),
                 w -> err.println("warning: " + w)).notes(n -> err.println("note: " + n));
     }
 
     /** The git source of {@code INGOT_HOME}, with the store link {@code INGOT_STORE_LINK} chooses. */
     private GitSource source() {
+        return source(git);
+    }
+
+    private GitSource source(GitRunner runner) {
         Path home = home();
         java.util.function.Consumer<String> warn = w -> err.println("warning: " + w);
-        return new GitSource(home, git, warn, Store.forHome(home, env, warn));
+        return new GitSource(home, runner, warn, Store.forHome(home, env, warn));
     }
 
     /** {@code INGOT_HOME}, or {@code ~/.ingot}. */
@@ -847,7 +856,21 @@ public final class Main {
                 Optional<Lockfile> base = baseLockFile == null ? Optional.empty() : Optional.of(baseLock(dir.resolve(baseLockFile)));
                 guard = lock -> policy.enforce(lock, base, allowNew);
             }
-            int n = workspace(dir, options).export(export, "ingot " + version(), guard, policyFile != null);
+            // With a policy, git never follows a redirect: a renamed or transferred repository would
+            // take the worker's credential to a path the policy did not allow (ADR-0034).
+            Workspace workspace = policyFile == null ? workspace(dir, options)
+                    : workspace(dir, options, git.withConfig(List.of("http.followRedirects=false")));
+            int n;
+            try {
+                n = workspace.export(export, "ingot " + version(), guard, policyFile != null);
+            } catch (IngotException e) {
+                if (policyFile != null && REDIRECT.matcher(e.getMessage()).find()) {
+                    throw new IngotException(e.getMessage() + "\nThe host redirected, and an export with --policy never follows a"
+                            + " redirect; if the repository was renamed or moved, put its new URL in " + Lockfile.FILE_NAME
+                            + " (docs/trusted-export.md#the-export-policy).", e);
+                }
+                throw e;
+            }
             out.println("exported " + n + (n == 1 ? " package" : " packages") + " to " + export);
             return OK;
         }
@@ -874,6 +897,9 @@ public final class Main {
                 : Workspace.VENDOR_DIRECTORY + " is up to date");
         return OK;
     }
+
+    /** git's error for an HTTP redirect it did not follow ({@code http.followRedirects=false}). */
+    private static final java.util.regex.Pattern REDIRECT = java.util.regex.Pattern.compile("returned error: 30[12378]\\b");
 
     /** The base lock of a pre-merge export ({@code --base-lock}), any file name. */
     private static Lockfile baseLock(Path file) {

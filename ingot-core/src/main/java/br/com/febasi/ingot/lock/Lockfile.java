@@ -9,6 +9,7 @@ import br.com.febasi.ingot.toml.Position;
 import br.com.febasi.ingot.toml.TomlException;
 import br.com.febasi.ingot.toml.TomlParser;
 import br.com.febasi.ingot.toml.TomlTable;
+import br.com.febasi.ingot.version.Version;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -421,8 +422,15 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
             throw new TomlException(t.entry("prebuilt").valuePosition(), "prebuilt must be \"java=<release> recipe=<n>"
                     + " closure=sha256:<hex> jar=sha256:<hex> sources=sha256:<hex>\", next to a signer; regenerate the file with `ingot lock`");
         }
-        return new LockEntry(required(t, "path", "package"), required(t, "version", "package"), source,
-                subdir, optional(t, "tag"), required(t, "commit", "package"), required(t, "hash", "package"),
+        String version = required(t, "version", "package");
+        String tag = optional(t, "tag");
+        if (!tag.isEmpty() && !Version.fromTag(tag, subdir).map(Version::toString).filter(version::equals).isPresent()) {
+            // A tagged entry is the release its tag names: a lock must not call v1.0.0 version 9.9.9 (ING-82).
+            throw new TomlException(t.entry("version").valuePosition(), "version \"" + version + "\" is not the version of its tag \""
+                    + tag + "\"" + (subdir.isEmpty() ? "" : " in " + subdir) + "; regenerate the file with `ingot lock`");
+        }
+        return new LockEntry(required(t, "path", "package"), version, source,
+                subdir, tag, required(t, "commit", "package"), required(t, "hash", "package"),
                 strings(t, "dependencies"), signer, binding, prebuilt);
     }
 

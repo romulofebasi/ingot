@@ -24,6 +24,21 @@ class GitRunnerTest {
     }
 
     @Test
+    void settingsGivenToARunnerReachEveryGitItStartsAndWinOverTheUsersConfiguration() throws Exception {
+        // ING-82: the pre-merge export runs git with http.followRedirects=false, whatever ~/.gitconfig says.
+        java.nio.file.Path config = tmp.resolve("user.gitconfig");
+        java.nio.file.Files.writeString(config, "[http]\n\tfollowRedirects = true\n");
+        GitRunner runner = new GitRunner().withConfig(List.of("http.followRedirects=false"));
+        GitRunner.Result r = runner.run(tmp, List.of("config", "--get", "http.followRedirects"),
+                java.util.Map.of("GIT_CONFIG_GLOBAL", config.toString()), java.time.Duration.ofSeconds(30)).orElseThrow();
+        assertEquals("false", r.out().strip());
+        GitRunner.Result plain = new GitRunner().run(tmp, List.of("config", "--get", "http.followRedirects"),
+                java.util.Map.of("GIT_CONFIG_GLOBAL", config.toString()), java.time.Duration.ofSeconds(30)).orElseThrow();
+        assertEquals("true", plain.out().strip(), "a runner without settings leaves the configuration alone");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> runner.withConfig(List.of("a.b='x")));
+    }
+
+    @Test
     void onWindowsGitSeesTheSetting() {
         assumeTrue(System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows"),
                 "the setting is passed on Windows only");
