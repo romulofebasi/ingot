@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -42,6 +43,8 @@ public final class Library {
     // The actions Ingot's own workflows pin, kept in step with them.
     private static final String CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
     private static final String SETUP_JAVA = "actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0";
+    /** Where the workflows download Ingot from, and whose release workflow attests its archives. */
+    private static final String INGOT_REPO = "romulofebasi/ingot";
 
     private static final Pattern SSH_LINE =
             Pattern.compile("(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9]+|sk-ssh-ed25519@openssh\\.com|sk-ecdsa-sha2-[a-z0-9]+@openssh\\.com)"
@@ -102,11 +105,19 @@ public final class Library {
     private final GitRunner git;
     private final String version;
     private final Request request;
+    /** The release the workflows install: its archive's SHA-256 and whether it is attested. */
+    private final IngotArchives.Pin pin;
 
     Library(GitRunner git, String version, Request request) {
+        this(git, version, request, IngotArchives.LINUX_X64);
+    }
+
+    /** With another table of release archives than the compiled-in one (tests). */
+    Library(GitRunner git, String version, Request request, Map<String, IngotArchives.Archive> archives) {
         this.git = git;
         this.version = version;
         this.request = request;
+        this.pin = IngotArchives.pin(version, archives);
     }
 
     // The package path
@@ -201,7 +212,6 @@ public final class Library {
                     "new: the API diff gate on pull requests, a signed release on demand", changes, report);
             newFile(dir, workflows + "ingot-ci" + t.suffix() + ".yml", () -> ciWorkflow(t, java, test, defaultBranch(dir)),
                     "new: ingot lock --locked and " + test, changes, report);
-            IngotArchives.Pin pin = IngotArchives.pin(version);
             if (!pin.version().equals(version)) {
                 report.add("note: the workflows install Ingot " + pin.version() + ", the newest release whose archive hash this Ingot"
                         + " (" + version + ") knows; raise INGOT_VERSION and INGOT_SHA256 together to upgrade");
@@ -359,13 +369,35 @@ public final class Library {
 
     /** The job's environment lines that install Ingot: the pinned release and its archive's SHA-256. */
     private String ingotEnv() {
-        IngotArchives.Pin pin = IngotArchives.pin(version);
         return "      INGOT_VERSION: " + quoted(pin.version()) + "\n"
                 + "      # The SHA-256 of ingot-<version>-linux-x64.tar.gz in that release's SHA256SUMS. Change both together.\n"
                 + "      INGOT_SHA256: " + quoted(pin.sha256()) + "\n";
     }
 
-    private static String setup(String java, String indent, String condition) {
+    /**
+     * The JDK, then Ingot: the pinned archive checked against INGOT_SHA256 and, for a release that
+     * carries attestations (ING-105), its build provenance checked with {@code gh attestation
+     * verify}: built by Ingot's release workflow, from the release's tag, on a GitHub-hosted
+     * runner. The token reaches that one step, and the job's permissions stay read-only.
+     */
+    private String setup(String java, String indent, String condition) {
+        return install(java, indent, condition) + (!pin.attested() ? ""
+                : indent + "- name: Verify the build provenance of the Ingot archive\n"
+                + condition
+                + indent + "  working-directory: ${{ runner.temp }}\n"
+                + indent + "  shell: bash\n"
+                + indent + "  env:\n"
+                + indent + "    GH_TOKEN: ${{ github.token }}\n"
+                + indent + "  run: |\n"
+                + indent + "    set -euo pipefail\n"
+                + indent + "    gh attestation verify \"ingot-$INGOT_VERSION-linux-x64.tar.gz\" \\\n"
+                + indent + "      --repo " + INGOT_REPO + " \\\n"
+                + indent + "      --signer-workflow " + INGOT_REPO + "/.github/workflows/release.yml \\\n"
+                + indent + "      --source-ref \"refs/tags/v$INGOT_VERSION\" \\\n"
+                + indent + "      --deny-self-hosted-runners\n");
+    }
+
+    private static String install(String java, String indent, String condition) {
         String javaVersion = java.equals(PackageInfo.DEFAULT_JAVA) ? quoted(java) + "\n"
                 : "|\n" + indent + "      " + java + "\n" + indent + "      " + PackageInfo.DEFAULT_JAVA + "\n";
         return indent + "- name: JDK\n"

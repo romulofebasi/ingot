@@ -8,8 +8,9 @@ name: Release
 # Ingot also attaches the native CLI (ING-17): native.yml builds and smoke tests
 # ingot-<version>-<os>-<arch>.tar.gz on every platform first (a .zip for Windows x64,
 # ING-66), and this job adds SHA256SUMS, the rendered Homebrew formula (ingot.rb) and the
-# rendered Scoop manifest (ingot.json). No release is published unless every platform,
-# Windows included, built and passed its smoke test.
+# rendered Scoop manifest (ingot.json), and attests the build provenance of the archives and
+# SHA256SUMS (ING-105). No release is published unless every platform, Windows included, built
+# and passed its smoke test.
 #
 # The JVM artifacts (ING-46, RELEASING.md "Maven Central and the Gradle Plugin Portal") are
 # staged in parallel with the native builds (ING-84): the stage job stages, signs and checks
@@ -124,8 +125,13 @@ jobs:
     # No GitHub Release unless the bundle staged, checked and compared too.
     needs: [native, stage]
     runs-on: ubuntu-latest
+    # id-token and attestations: write only for the build provenance attestations (ING-105),
+    # which are signed here, in the job that publishes the files, so the subject digests are
+    # those of the published bytes and the signer workflow is release.yml.
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,6 +169,19 @@ jobs:
           sh scripts/render-scoop-manifest.sh "${TAG#v}" dist/SHA256SUMS \
             "https://github.com/$REPO/releases/download/$TAG" "$REPO" > dist/ingot.json
           jq -e . dist/ingot.json > /dev/null
+
+      # Build provenance (ING-105): a Sigstore-signed SLSA statement for every archive and for
+      # SHA256SUMS, stored with GitHub's attestations API. A pre-release tag attests too, so a
+      # release candidate proves the step. Verify with `gh attestation verify <file> --repo
+      # romulofebasi/ingot --signer-workflow romulofebasi/ingot/.github/workflows/release.yml`
+      # (docs/install.md). The Maven Central jars are not attested here: they carry signatures.
+      - name: Attest the archives and SHA256SUMS
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/ingot-*.tar.gz
+            dist/ingot-*.zip
+            dist/SHA256SUMS
 
       # An explicit range from the previous comparable tag: a final release lists
       # everything since the previous final (its pre-releases folded in), a

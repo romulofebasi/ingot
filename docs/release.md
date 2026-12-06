@@ -132,8 +132,14 @@ dry run: 4 files would change; run `ingot init --library --yes` with the same op
   `init` stays offline. An archive cannot hold its own hash, so a release knows the hashes of
   the releases before it: the workflows pin the running version when it is known, else the
   newest known release before it, and say so. To upgrade, change both values together, from the
-  release's `SHA256SUMS`. Build provenance attestations for the archives, verified by the
-  workflows, are planned ([ING-105](https://github.com/romulofebasi/ingot/issues/207)).
+  release's `SHA256SUMS`. When the pinned release carries a build provenance attestation
+  (releases after v0.12.0, [build provenance](install.md#build-provenance)), the next step runs
+  `gh attestation verify` on the archive with `--repo romulofebasi/ingot`, `--signer-workflow
+  romulofebasi/ingot/.github/workflows/release.yml` and the release's tag as `--source-ref`, so
+  the job stops unless Ingot's release workflow built that archive from that tag. Only that
+  step gets `GH_TOKEN` (the job's read-only token). A workflow that pins v0.12.0 or earlier has
+  no such step. `init` keeps a workflow that exists, so to get the step, delete the two
+  workflows and run `ingot init --library` again with a newer Ingot.
 - **Protect the release key.** Anyone who can start the workflow can use the key, so store
   `INGOT_RELEASE_KEY` as a secret of the `ingot-release` environment (Settings, Environments),
   not as a repository secret. Give the environment required reviewers, and limit its deployment

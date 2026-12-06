@@ -233,10 +233,49 @@ git is stopped with every process it started.
 
 - **Binaries**: every archive is listed in the release's `SHA256SUMS`; the install scripts
   and the steps by hand check it, and the Homebrew formula and the Scoop manifest carry the same
-  checksums.
+  checksums. A checksum downloaded next to the archive only shows that the transfer worked; the
+  [build provenance attestation](#build-provenance) shows where the archive was built.
 - **JVM artifacts**: the Gradle plugin and the Maven extension are signed with the Febasi
   Releases key `EA88 6FC9 A2E9 4030 F43B 22E0 B7F2 5797 003F 852C`, in [KEYS](../KEYS).
   How to check a signature: [RELEASING.md](../RELEASING.md#verifying-artifacts).
+
+### Build provenance
+
+Releases after v0.12.0 carry a build provenance attestation (ING-105) for every
+`ingot-<version>-<os>-<arch>` archive and for `SHA256SUMS`: a
+[SLSA provenance](https://slsa.dev/spec/v1.0/provenance) statement signed through Sigstore by
+the release workflow, in the job that publishes the files, and stored with GitHub's
+attestations API. v0.12.0 and earlier have none. Check an archive with the
+[GitHub CLI](https://cli.github.com), recent enough to have `--signer-workflow` and
+`--source-ref`, and authenticated:
+
+```console
+$ gh attestation verify ingot-1.0.0-macos-arm64.tar.gz --repo romulofebasi/ingot \
+    --signer-workflow romulofebasi/ingot/.github/workflows/release.yml \
+    --source-ref refs/tags/v1.0.0 --deny-self-hosted-runners
+```
+
+`--repo` alone accepts any workflow of the repository; `--signer-workflow` requires the one
+that builds releases, and `--source-ref` the release's tag. The command exits non-zero when no
+attestation matches the file's SHA-256, so a changed archive fails. The same works for
+`SHA256SUMS`, and for a `.zip` on Windows.
+
+The install scripts verify it when you ask: `INGOT_VERIFY_ATTESTATION=1` runs the same
+`gh attestation verify` after the checksum, and the install fails when `gh` is missing or the
+verification fails. Without it they behave as before:
+
+```console
+$ curl -fsSL https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/install.sh | INGOT_VERIFY_ATTESTATION=1 sh
+```
+
+```powershell
+PS> $env:INGOT_VERIFY_ATTESTATION = '1'; irm https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/install.ps1 | iex
+```
+
+The attestation is looked up by the archive's digest, so it also covers an archive from the
+`INGOT_BASE_URL` mirror of `install.ps1`. The workflows `ingot init --library` writes run the
+same check on the Ingot they install, once they pin a release that has an attestation
+([publishing a library](release.md#publishing-a-library)).
 
 ## From source
 

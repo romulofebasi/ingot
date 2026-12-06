@@ -10,6 +10,11 @@
 #   INGOT_VERSION       the release to install when no argument is given (1.0.0 or v1.0.0)
 #   INGOT_INSTALL_DIR   where the binary goes (default ~/.local/bin)
 #   INGOT_REPO          owner/repo to download from (default romulofebasi/ingot)
+#   INGOT_VERIFY_ATTESTATION
+#                       1 to also verify the archive's build provenance attestation with
+#                       `gh attestation verify` (needs an authenticated gh); the install fails
+#                       when gh is missing or the verification fails. Releases before the
+#                       attestations (ING-105) have none, so they fail it.
 #
 # While the repository is private, downloads go through an authenticated `gh` CLI; once
 # it is public, curl is enough. Nothing runs with elevated privileges.
@@ -74,6 +79,16 @@ main() {
         actual=$(shasum -a 256 "$tmp/$archive" | awk '{ print $1 }')
     fi
     [ "$actual" = "$expected" ] || fail "checksum mismatch for $archive: expected $expected, got $actual"
+
+    # Opt-in, and then fail closed: built by the repository's release workflow, from the tag.
+    if [ "${INGOT_VERIFY_ATTESTATION:-}" = 1 ]; then
+        command -v gh >/dev/null 2>&1 || fail "INGOT_VERIFY_ATTESTATION=1 needs the GitHub CLI (gh) on PATH"
+        gh attestation verify "$tmp/$archive" --repo "$repo" \
+            --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag" \
+            --deny-self-hosted-runners \
+            || fail "the build provenance attestation of $archive did not verify; nothing was installed"
+        echo "install: verified the build provenance attestation of $archive"
+    fi
 
     tar -xzf "$tmp/$archive" -C "$tmp"
     mkdir -p "$dir"

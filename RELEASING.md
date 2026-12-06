@@ -77,7 +77,14 @@ then checks that the tag matches `version=` in `gradle.properties`, writes `SHA2
 archives, renders the Homebrew formula with `scripts/render-homebrew-formula.sh` from
 `packaging/homebrew/ingot.rb.tmpl` and the Scoop manifest with `scripts/render-scoop-manifest.sh`
 from `packaging/scoop/ingot.json.tmpl`, and publishes the release with the archives,
-`SHA256SUMS`, `ingot.rb` and `ingot.json` attached. If any platform fails to build or fails its
+`SHA256SUMS`, `ingot.rb` and `ingot.json` attached. Before publishing, the same job attests
+the build provenance of every archive and of `SHA256SUMS` with
+`actions/attest-build-provenance` (ING-105): the files it attests are the ones it publishes, so
+each attestation's subject digest is that of the release asset, and the signer workflow is
+`release.yml` at the tag. Only that job has `id-token: write` and `attestations: write`. A
+pre-release tag attests too, so a release candidate is the test of the step. `ingot.rb`,
+`ingot.json` and the Maven Central artifacts are not attested (the Central artifacts carry
+`.asc` signatures, [verifying artifacts](#verifying-artifacts)). If any platform fails to build or fails its
 smoke test, or an archive is missing, nothing is published; fix it with a new patch release,
 never by moving the tag.
 
@@ -310,6 +317,20 @@ Add the new release's Linux x64 archive hash, the `ingot-X.Y.Z-linux-x64.tar.gz`
 `SHA256SUMS`, to `IngotArchives.LINUX_X64` in `ingot-cli` (one pull request). The workflows
 that `ingot init --library` writes pin a release by that hash, and an archive cannot hold its
 own, so the next release carries it ([publishing a library](docs/release.md#publishing-a-library)).
+Mark the line `attested` (`new Archive("<hash>", true)`) once the release's attestation
+verifies; the workflows then also run `gh attestation verify` on that archive:
+
+```console
+$ gh release download vX.Y.Z -R romulofebasi/ingot -p 'ingot-X.Y.Z-linux-x64.tar.gz' -p SHA256SUMS
+$ for f in ingot-X.Y.Z-linux-x64.tar.gz SHA256SUMS; do
+    gh attestation verify "$f" --repo romulofebasi/ingot \
+      --signer-workflow romulofebasi/ingot/.github/workflows/release.yml \
+      --source-ref refs/tags/vX.Y.Z --deny-self-hosted-runners
+  done
+```
+
+Releases up to v0.12.0 have no attestation and stay unmarked. A tampered copy of the archive
+must fail the same command ([build provenance](docs/install.md#build-provenance)).
 
 Once Central shows the version (usually within an hour) and the Plugin Portal shows the
 plugin, run the Publish smoke workflow (`publish-smoke.yml`, manual dispatch) with the

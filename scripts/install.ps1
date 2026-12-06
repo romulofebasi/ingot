@@ -15,6 +15,11 @@
 #                       The mirror is fully trusted: SHA256SUMS comes from it too, so the
 #                       checksum only guards against a damaged download. It must be https,
 #                       except on 127.0.0.1 or localhost.
+#   INGOT_VERIFY_ATTESTATION
+#                       1 to also verify the archive's build provenance attestation with
+#                       `gh attestation verify` (needs an authenticated gh); the install fails
+#                       when gh is missing or the verification fails. Releases before the
+#                       attestations (ING-105) have none, so they fail it.
 #
 # The install directory holds only Ingot: install.ps1 marks it with a .ingot-install file and
 # refuses a directory that has other content and no marker, so it never deletes files it did not
@@ -145,6 +150,21 @@
         $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $tmp $archive)).Hash.ToLowerInvariant()
         if ($actual -ne $expected) { throw "install: checksum mismatch for ${archive}: expected $expected, got $actual" }
         Say "verified $archive against SHA256SUMS"
+
+        # Opt-in, and then fail closed: built by the repository's release workflow, from the tag.
+        # The attestation comes from GitHub by the archive's digest, so it also covers a mirror.
+        if ($env:INGOT_VERIFY_ATTESTATION -eq '1') {
+            if (-not (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue)) {
+                throw 'install: INGOT_VERIFY_ATTESTATION=1 needs the GitHub CLI (gh) on PATH'
+            }
+            & gh attestation verify (Join-Path $tmp $archive) --repo $repo `
+                --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag" `
+                --deny-self-hosted-runners
+            if ($LASTEXITCODE -ne 0) {
+                throw "install: the build provenance attestation of $archive did not verify (exit code $LASTEXITCODE); nothing was installed"
+            }
+            Say "verified the build provenance attestation of $archive"
+        }
 
         $extracted = Join-Path $tmp 'x'
         Expand-Archive -LiteralPath (Join-Path $tmp $archive) -DestinationPath $extracted
