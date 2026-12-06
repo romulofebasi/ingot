@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted (with ING-82)
 
 ## Date
 
