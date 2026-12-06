@@ -378,6 +378,30 @@ warns once per process, naming the volume. Nothing else changes.
 check and its rename, the rename does not replace it: the entry holds the same bytes and is
 already read-only, so this process keeps it and deletes its own temporary copy, with no retries.
 
+**Copies of marked files.** Builds copy files that Ingot marks out of `INGOT_HOME`, and on
+Windows a copy may keep the mark (ING-89, checked on the Windows job and on macOS):
+
+- **Gradle.** A `Copy` or `Sync` task (`installDist` among them) or `processResources` gives a
+  copy the mode of its source, so on macOS and Linux a copy of an output jar or a tree file was
+  `0444` and the next copy over it failed with "Permission denied". On Windows Gradle does not
+  carry the DOS attribute. In every `Copy` and `Sync` task (`processResources` and `installDist`
+  included), the plugin gives a copy of a file under `INGOT_HOME` that is not writable write
+  permission for its owner, on every system; the build's own read-only files keep their mode.
+  Archive tasks (`Jar`, `Zip`) are left alone: they write no file that a later copy replaces.
+  `gradle clean` deletes read-only files, so copies a build script makes itself (`Files.copy`)
+  are removed too.
+- **Maven.** maven-resources-plugin copies a package's resources from its tree into
+  `.ingot/maven/<package>/target/classes`, and on Windows the copies keep the mark. The clean
+  plugin of Maven 3.9 (3.2.0) cannot delete them, so the module of each package cleans with
+  maven-clean-plugin 3.5.0 and `force`. The jars that `dependency:copy-dependencies` copies are
+  built by Maven and never marked.
+- **`ingot build`.** The jars of `build/dist/lib` are writable copies: the mark is cleared on
+  Windows, and the owner gets write permission back elsewhere.
+- **Your own copies.** A copy you make yourself of a file under `INGOT_HOME` (a script with
+  `Files.copy`, `copy`, Explorer) keeps the mark on Windows. `gradle clean` deletes it; `mvn
+  clean` deletes it with maven-clean-plugin 3.5.0 or newer and `<force>true</force>`, and older
+  versions fail. Otherwise clear it with `attrib -R /S` on the directory.
+
 **Deleting `INGOT_HOME` by hand.** Explorer asks about each read-only file. Use
 `Remove-Item -Recurse -Force $env:USERPROFILE\.ingot` in PowerShell, or `attrib -R /S /D` on the
 directory first, or `ingot store prune` to remove what no lock uses.
