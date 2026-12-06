@@ -994,8 +994,18 @@ public final class Workspace {
      * @param tool the Ingot writing the record, for example {@code ingot 0.6.0}
      */
     public int export(Path target, String tool) {
+        return export(target, tool, lock -> {}, false);
+    }
+
+    /**
+     * {@link #export(Path, String)} of a lock that {@code guard} accepts: it receives the lock
+     * before anything is written and before any git process starts, and throws to refuse it, as
+     * an export policy does on a pre-merge worker ({@code ingot fetch --export --policy}, ADR-0034).
+     */
+    public int export(Path target, String tool, Consumer<Lockfile> guard, boolean hostTags) {
         Lockfile lock = lockfile().orElseThrow(() -> new IngotException(
                 "there is no " + Lockfile.FILE_NAME + " in " + dir + "; run `ingot lock` first"));
+        guard.accept(lock);
         Path dest = target.toAbsolutePath().normalize();
         if (Files.isSymbolicLink(dest)) {
             throw new IngotException(dest + " is a symbolic link; export writes a new directory and does not follow links");
@@ -1020,6 +1030,9 @@ public final class Workspace {
                 throw new IngotException("cannot read " + dest + ": " + e.getMessage(), e);
             }
         }
+        if (hostTags) {
+            checkHostTags(lock);
+        }
         List<Materialized> trees = fetch(false, false);
         Map<String, Path> byPath = new LinkedHashMap<>();
         for (int i = 0; i < trees.size(); i++) {
@@ -1027,6 +1040,39 @@ public final class Workspace {
         }
         Bundle.write(dest, parent, target.toString(), Provenance.EXPORT, tool, lock, byPath);
         return lock.entries().size();
+    }
+
+    /**
+     * Reads the tags of every tagged entry from its host, without fetching any tree, and fails
+     * unless each locked tag names the locked commit there (ADR-0034, rule {@code tag}): a lock
+     * the worker did not write cannot pass off another commit of an allowed repository as a
+     * release, which the content hash alone would accept.
+     */
+    private void checkHostTags(Lockfile lock) {
+        List<String> problems = new ArrayList<>();
+        try (PackageSource.Session _ = this.source.session();
+                Batch<String> batch = parallel.start(lock.entries(), LockEntry::source, e -> {
+                    if (e.tag().isEmpty()) {
+                        return "";
+                    }
+                    Optional<TaggedVersion> tag = source.hostVersions(e.ref()).stream().filter(t -> t.tag().equals(e.tag())).findFirst();
+                    if (tag.isEmpty()) {
+                        return e.path() + ": rule tag: its host has no tag " + e.tag();
+                    }
+                    return tag.get().commit().equals(e.commit()) ? ""
+                            : e.path() + ": rule tag: tag " + e.tag() + " names commit " + tag.get().commit() + " on its host, "
+                                    + Lockfile.FILE_NAME + " " + e.commit();
+                })) {
+            for (int i = 0; i < batch.size(); i++) {
+                if (!batch.get(i).isEmpty()) {
+                    problems.add(batch.get(i));
+                }
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new IngotException("the export refuses " + Lockfile.FILE_NAME + ": a locked tag does not name the locked commit on its"
+                    + " host; no tree was fetched (docs/trusted-export.md#the-export-policy):\n  " + String.join("\n  ", problems));
+        }
     }
 
     /**

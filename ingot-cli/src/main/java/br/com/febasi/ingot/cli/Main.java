@@ -4,6 +4,7 @@ import br.com.febasi.ingot.CacheTransport;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.StoreMaintenance;
 import br.com.febasi.ingot.Workspace;
+import br.com.febasi.ingot.bundle.ExportPolicy;
 import br.com.febasi.ingot.cli.adopt.BuildMode;
 import br.com.febasi.ingot.cli.adopt.Check;
 import br.com.febasi.ingot.cli.adopt.Doctor;
@@ -79,7 +80,9 @@ public final class Main {
               resolve    Print the build list without writing anything
               lock       Resolve and write ingot.lock
               fetch      Download and verify the sources of every locked package
-                         --export <dir>: write them as a bundle (trusted worker)
+                         --export <dir>: write them as a bundle (trusted worker);
+                         --policy <file> refuses a lock naming other repositories
+                         (--base-lock <file>, --allow-new <path>: pre-merge export)
                          --import <dir>: check a bundle against ingot.lock and use it
               vendor     Copy the locked sources into vendor/ingot with a provenance record
               tree       Show the dependency graph with versions and commits
@@ -807,9 +810,26 @@ public final class Main {
         List<String> rest = new ArrayList<>(args);
         Path export = directoryOption(rest, "--export", dir);
         Path imported = directoryOption(rest, "--import", dir);
+        String policyFile = valueOption(rest, "--policy");
+        String baseLockFile = valueOption(rest, "--base-lock");
+        Set<String> allowNew = new java.util.TreeSet<>();
+        for (int i = rest.indexOf("--allow-new"); i >= 0; i = rest.indexOf("--allow-new")) {
+            // Repeatable: one package path each.
+            if (i + 1 >= rest.size() || rest.get(i + 1).startsWith("-")) {
+                throw new UsageException("--allow-new needs a package path");
+            }
+            allowNew.add(rest.remove(i + 1));
+            rest.remove(i);
+        }
         Set<String> options = new HashSet<>(rest);
         if (export != null && imported != null) {
             throw new UsageException("--export and --import cannot be combined");
+        }
+        if (policyFile == null && (baseLockFile != null || !allowNew.isEmpty())) {
+            throw new UsageException("--base-lock and --allow-new need --policy <file>");
+        }
+        if (policyFile != null && export == null) {
+            throw new UsageException("--policy, --base-lock and --allow-new go with --export <dir>");
         }
         if (imported != null) {
             // No git and no network: the bundle is checked against ingot.lock and copied.
@@ -820,7 +840,14 @@ public final class Main {
         }
         if (export != null) {
             allow(options, "fetch --export", "--verify");
-            int n = workspace(dir, options).export(export, "ingot " + version());
+            java.util.function.Consumer<Lockfile> guard = lock -> {};
+            if (policyFile != null) {
+                // Read before any git process: a refused lock never reaches a host (ADR-0034).
+                ExportPolicy policy = ExportPolicy.read(dir.resolve(policyFile));
+                Optional<Lockfile> base = baseLockFile == null ? Optional.empty() : Optional.of(baseLock(dir.resolve(baseLockFile)));
+                guard = lock -> policy.enforce(lock, base, allowNew);
+            }
+            int n = workspace(dir, options).export(export, "ingot " + version(), guard, policyFile != null);
             out.println("exported " + n + (n == 1 ? " package" : " packages") + " to " + export);
             return OK;
         }
@@ -846,6 +873,15 @@ public final class Main {
                 ? "vendored " + r.packages() + (r.packages() == 1 ? " package" : " packages") + " into " + Workspace.VENDOR_DIRECTORY
                 : Workspace.VENDOR_DIRECTORY + " is up to date");
         return OK;
+    }
+
+    /** The base lock of a pre-merge export ({@code --base-lock}), any file name. */
+    private static Lockfile baseLock(Path file) {
+        try {
+            return Lockfile.parse(file.toString(), Files.readString(file, StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new IngotException("cannot read the base lock " + file + ": " + e.getMessage(), e);
+        }
     }
 
     /** Removes {@code flag} and its value from {@code args}; the value is a directory relative to {@code dir}. */
