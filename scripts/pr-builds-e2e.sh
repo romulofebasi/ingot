@@ -6,7 +6,8 @@
 #
 #   tools <out>           build this checkout's CLI, Gradle plugin and Maven extension as
 #                         0.0.0-pr-builds-e2e into <out> (the CLI and a Maven repository)
-#   worker <tools> <out>  the trusted worker: check scripts/pr-builds-e2e/ingot.lock against
+#   worker <tools> <out> <standin|private>
+#                         the trusted worker: check scripts/pr-builds-e2e/ingot.lock against
 #                         the private library's host and export it as a bundle into <out>
 #   pr <tools> <bundle>   the pull-request job: with no credential and a git that fails if
 #                         it is run, import the bundle into a Gradle and a Maven project and
@@ -14,10 +15,10 @@
 #   library <dir>         write the private library as a git repository into <dir>, the same
 #                         commit every time, so the committed lock pins it wherever it lives
 #
-# The private library is github.com/romulofebasi/ingot-e2e-private. The worker reads it with
-# INGOT_E2E_READ_TOKEN when that is set (see docs/pr-builds.md#the-end-to-end-run), and
-# otherwise from a local bare repository that `library` writes, through git's url.insteadOf:
-# the stand-in. Either way the lock, the bundle and the pull-request job are the same.
+# The private library is github.com/romulofebasi/ingot-e2e-private. `worker ... private` reads
+# it with INGOT_E2E_READ_TOKEN, required (see docs/pr-builds.md#the-end-to-end-run);
+# `worker ... standin` reads a local bare repository that `library` writes, through git's
+# url.insteadOf. Either way the lock, the bundle and the pull-request job are the same.
 #
 # Needs git, JDK 25 and, for `pr`, Maven 3.9 or newer. Not part of `check`.
 set -eu
@@ -71,25 +72,35 @@ tools() { # tools <out>
     [ "$("$out/ingot/bin/ingot" --version)" = "ingot $version" ] || fail "the CLI is not $version"
 }
 
-worker() { # worker <tools> <out>
+worker() { # worker <tools> <out> <standin|private>
     ingot="$1/ingot/bin/ingot"
     out=$2
     tmp=$(mktemp -d)
+    # The token file, if any, goes with the directory on every exit.
+    trap 'rm -rf "$tmp"' EXIT INT TERM
     export INGOT_HOME="$tmp/ingot-home"
     export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$tmp/gitconfig"
     : > "$GIT_CONFIG_GLOBAL"
-    if [ -n "${INGOT_E2E_READ_TOKEN:-}" ]; then
-        say "worker: reading $url with INGOT_E2E_READ_TOKEN"
-        # git reads the token through a credential helper; Ingot never sees it.
-        # shellcheck disable=SC2016 # expanded by the helper, not here
-        git config --global credential.https://github.com.helper \
-            '!f() { echo username=x-access-token; echo "password=${INGOT_E2E_READ_TOKEN}"; }; f'
-    else
-        say "worker: INGOT_E2E_READ_TOKEN is not set, so the private library is a local stand-in for $url"
-        library "$tmp/library"
-        git clone -q --bare "$tmp/library" "$tmp/ingot-e2e-private.git"
-        git config --global "url.file://$tmp/ingot-e2e-private.git.insteadOf" "$url"
-    fi
+    case "$3" in
+        private)
+            [ -n "${INGOT_E2E_READ_TOKEN:-}" ] || fail "worker private: INGOT_E2E_READ_TOKEN is not set in the ingot-e2e environment"
+            say "worker: reading $url with INGOT_E2E_READ_TOKEN"
+            # The token goes into a file only the credential helper reads, and out of the
+            # environment, so neither Ingot's JVM nor anything it starts inherits it.
+            (umask 077 && printf '%s\n' "$INGOT_E2E_READ_TOKEN" > "$tmp/token")
+            unset INGOT_E2E_READ_TOKEN
+            git config --global credential.https://github.com.helper \
+                "!f() { echo username=x-access-token; printf 'password='; cat '$tmp/token'; }; f"
+            ;;
+        standin)
+            unset INGOT_E2E_READ_TOKEN
+            say "worker: the private library is a local stand-in for $url, with the same commit"
+            library "$tmp/library"
+            git clone -q --bare "$tmp/library" "$tmp/ingot-e2e-private.git"
+            git config --global "url.file://$tmp/ingot-e2e-private.git.insteadOf" "$url"
+            ;;
+        *) fail "worker needs standin or private" ;;
+    esac
     project="$tmp/project"
     mkdir -p "$project"
     cp "$here/ingot.toml" "$here/ingot.lock" "$project/"
@@ -98,21 +109,25 @@ worker() { # worker <tools> <out>
     rm -rf "$out"
     "$ingot" -C "$project" fetch --export "$out"
     [ -f "$out/ingot.provenance" ] || fail "the export wrote no provenance record"
-    rm -rf "$tmp"
 }
 
 pr() { # pr <tools> <bundle>
     tools=$1
     bundle=$2
     ingot="$tools/ingot/bin/ingot"
-    tmp=$(mktemp -d)
-    export INGOT_HOME="$tmp/ingot-home"
-    export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-    unset MAVEN_OPTS MAVEN_ARGS INGOT_E2E_READ_TOKEN
-    # No credential reaches this job, and git itself fails if anything runs it.
+    # No credential reaches this job: checked in the runner's own system, global and local git
+    # configuration, before this script replaces it.
     if git config --show-origin --get-regexp '^credential' 2>/dev/null; then
         fail "a git credential helper is configured in the pull-request job"
     fi
+    [ -z "${INGOT_E2E_READ_TOKEN:-}" ] || fail "INGOT_E2E_READ_TOKEN is set in the pull-request job"
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT INT TERM
+    export INGOT_HOME="$tmp/ingot-home"
+    export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+    # INGOT_GIT would choose another git than the failing one below.
+    unset MAVEN_OPTS MAVEN_ARGS INGOT_GIT
+    # git itself fails if anything runs it.
     mkdir -p "$tmp/no-git"
     cat > "$tmp/no-git/git" <<EOF
 #!/bin/sh
@@ -227,7 +242,7 @@ EOF
 case "${1:-}" in
     library) library "$2" ;;
     tools) tools "$2" ;;
-    worker) worker "$2" "$3" ;;
+    worker) worker "$2" "$3" "${4:-}" ;;
     pr) pr "$2" "$3" ;;
-    *) fail "usage: pr-builds-e2e.sh library <dir> | tools <out> | worker <tools> <out> | pr <tools> <bundle>" ;;
+    *) fail "usage: pr-builds-e2e.sh library <dir> | tools <out> | worker <tools> <out> <standin|private> | pr <tools> <bundle>" ;;
 esac

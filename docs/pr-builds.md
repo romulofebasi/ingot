@@ -96,17 +96,29 @@ or bridge code and every week:
 2. **worker** checks `scripts/pr-builds-e2e/ingot.lock` against the private library's host
    (`ingot lock --locked --refresh`), exports it with `ingot fetch --export`, and uploads the
    bundle as an artifact named after the lock's hash.
-3. **pr**, with only `contents: read` and `actions: read` and no secret, downloads the bundle,
-   checks that no git credential helper is configured, puts a `git` on the `PATH` that fails
-   the job if anything runs it, imports the bundle into a Gradle and a Maven project, and runs a
-   full `./gradlew build -Pingot.locked=true` and `mvn verify -Dingot.locked=true`.
+3. **pr**, with only `contents: read` and no secret, fails if the runner's git configuration
+   has a credential helper, downloads the bundle (an artifact of the same run), puts a `git`
+   on the `PATH` that fails the job if anything runs it, imports the bundle into a Gradle and a
+   Maven project, and runs a full `./gradlew build -Pingot.locked=true` and
+   `mvn verify -Dingot.locked=true`.
 
 The private library is `github.com/romulofebasi/ingot-e2e-private`, one tagged commit that
 `scripts/pr-builds-e2e.sh library` writes identically every time, so the committed lock pins
-the same commit wherever the library lives. Scheduled and dispatched runs read it with the
-repository secret `INGOT_E2E_READ_TOKEN`. Pull-request runs never use the secret, and when it
-is not set the worker reads a local copy of the same commit through `url.insteadOf`, with a
-notice saying so. The pull-request job is identical either way.
+the same commit wherever the library lives. Which worker runs depends on one switch, the
+repository variable `INGOT_E2E_PRIVATE`:
+
+| | `INGOT_E2E_PRIVATE` unset | `INGOT_E2E_PRIVATE=true` |
+| :-- | :-- | :-- |
+| `pull_request` runs | Stand-in | Stand-in |
+| Scheduled and dispatched runs | Stand-in, with a notice | The real private repository, through the `ingot-e2e` environment; a missing secret fails the run |
+
+The stand-in is a local bare copy of the same commit, read through `url.insteadOf`. The real
+worker gets `INGOT_E2E_READ_TOKEN` from the environment `ingot-e2e`, whose deployment
+branches are `main` only: a pull request, or a dispatch of another branch, never reaches the
+secret, even if it edits the workflow. The worker writes the token to a file only git's
+credential helper reads and removes it from the environment before Ingot starts. The
+pull-request job is identical either way. So the weekly run exercises a real private
+repository only while `INGOT_E2E_PRIVATE` is `true`.
 
 To enable the real library, a maintainer:
 
@@ -114,13 +126,13 @@ To enable the real library, a maintainer:
    library to it: `sh scripts/pr-builds-e2e.sh library /tmp/ingot-e2e-private`, then
    `git -C /tmp/ingot-e2e-private push https://github.com/romulofebasi/ingot-e2e-private.git main v1.0.0`;
 2. creates a fine-grained personal access token with access to that repository only and the
-   permission "Contents: read-only", and stores it as the repository secret
-   `INGOT_E2E_READ_TOKEN` of `romulofebasi/ingot`;
-3. runs the workflow once with `workflow_dispatch` and checks that the worker's notice is gone.
-
-The library holds nothing confidential, so a repository secret is enough here. For real
-libraries, keep the token in an environment restricted to the protected branch, as
-[trusted export](trusted-export.md#github-actions) does.
+   permission "Contents: read-only";
+3. in `romulofebasi/ingot`, creates the environment `ingot-e2e` with deployment branches limited
+   to `main` (no required reviewers needed), and stores the token in it as the environment
+   secret `INGOT_E2E_READ_TOKEN`;
+4. sets the repository variable `INGOT_E2E_PRIVATE` to `true`;
+5. runs the workflow once with `workflow_dispatch` on `main` and checks that the job
+   "Trusted worker exports the private library" ran instead of the stand-in.
 
 What the run does not cover: the artifact lookup across workflow runs and the
 `pull_request_target` gate of the pre-merge export, which need the workflows on the default

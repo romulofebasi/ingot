@@ -162,7 +162,7 @@ jobs:
         env:
           INGOT_READ_TOKEN: ${{ secrets.INGOT_READ_TOKEN }}
         run: |
-          # git reads the token through a credential helper; Ingot never sees it.
+          # git reads the token through a credential helper; Ingot never reads it.
           # shellcheck disable=SC2016 # expanded by the helper, not here
           git config --global credential.https://github.com.helper \
             '!f() { echo username=x-access-token; echo "password=${INGOT_READ_TOKEN}"; }; f'
@@ -444,7 +444,7 @@ jobs:
           INGOT_READ_TOKEN: ${{ secrets.INGOT_READ_TOKEN }}
           INGOT_HOME: ${{ runner.temp }}/ingot-home
         run: |
-          # git reads the token through a credential helper; Ingot never sees it.
+          # git reads the token through a credential helper; Ingot never reads it.
           # shellcheck disable=SC2016 # expanded by the helper, not here
           git config --global credential.https://github.com.helper \
             '!f() { echo username=x-access-token; echo "password=${INGOT_READ_TOKEN}"; }; f'
@@ -501,5 +501,7 @@ The Ingot side of this flow is covered by tests with local stand-ins for the hos
 (`PreMergeExportTest`, `PreMergeExportCommandTest`, `PreMergeRedirectTest`); the workflows
 above pass `actionlint`. The export, the artifact handoff and a full Gradle and Maven build in
 a job with no library credential run in GitHub Actions every week
-([the end-to-end run](pr-builds.md#the-end-to-end-run)); the `pull_request_target` gate itself
-needs these workflows on the default branch of a repository that uses them.
+([the end-to-end run](pr-builds.md#the-end-to-end-run)), against a real private repository only
+while the repository variable `INGOT_E2E_PRIVATE` is `true`, and against a local stand-in of
+the same commit otherwise. The `pull_request_target` gate itself needs these workflows on the
+default branch of a repository that uses them.
