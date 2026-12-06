@@ -10,6 +10,13 @@
 #   INGOT_VERSION       the release to install when no argument is given (1.0.0 or v1.0.0)
 #   INGOT_INSTALL_DIR   where the binary goes (default ~/.local/bin)
 #   INGOT_REPO          owner/repo to download from (default romulofebasi/ingot)
+#   INGOT_VERIFY_ATTESTATION
+#                       1 to also verify the archive's build provenance attestation with
+#                       `gh attestation verify` (needs an authenticated gh); the install fails
+#                       when gh is missing or the verification fails. 0 or empty: no check;
+#                       any other value is an error. The attestation must come from
+#                       romulofebasi/ingot's release.yml, so it refuses another INGOT_REPO.
+#                       Releases up to v0.12.0 have no attestation, so they fail it.
 #
 # While the repository is private, downloads go through an authenticated `gh` CLI; once
 # it is public, curl is enough. Nothing runs with elevated privileges.
@@ -24,6 +31,16 @@ main() {
     case "$tag" in ""|v*) ;; *) tag="v$tag" ;; esac
 
     fail() { echo "install: $*" >&2; exit 1; }
+
+    # The identity an attestation must have is Ingot's own, never one taken from INGOT_REPO: a
+    # fork's release workflow can attest its own archives.
+    attested_repo=romulofebasi/ingot
+    case "${INGOT_VERIFY_ATTESTATION:-}" in
+        1) verify=true
+           [ "$repo" = "$attested_repo" ] || fail "INGOT_VERIFY_ATTESTATION=1 verifies only releases of $attested_repo, not of INGOT_REPO=$repo" ;;
+        0|"") verify=false ;;
+        *) fail "INGOT_VERIFY_ATTESTATION must be 1, 0 or empty, not '$INGOT_VERIFY_ATTESTATION'" ;;
+    esac
 
     case "$(uname -s)" in
         Darwin) os=macos ;;
@@ -74,6 +91,16 @@ main() {
         actual=$(shasum -a 256 "$tmp/$archive" | awk '{ print $1 }')
     fi
     [ "$actual" = "$expected" ] || fail "checksum mismatch for $archive: expected $expected, got $actual"
+
+    # Opt-in, and then fail closed: built by the repository's release workflow, from the tag.
+    if $verify; then
+        command -v gh >/dev/null 2>&1 || fail "INGOT_VERIFY_ATTESTATION=1 needs the GitHub CLI (gh) on PATH"
+        gh attestation verify "$tmp/$archive" --repo "$attested_repo" \
+            --signer-workflow "$attested_repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag" \
+            --deny-self-hosted-runners \
+            || fail "the build provenance attestation of $archive did not verify; nothing was installed"
+        echo "install: verified the build provenance attestation of $archive"
+    fi
 
     tar -xzf "$tmp/$archive" -C "$tmp"
     mkdir -p "$dir"

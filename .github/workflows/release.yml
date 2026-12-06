@@ -7,21 +7,23 @@ name: Release
 #
 # Ingot also attaches the native CLI (ING-17): native.yml builds and smoke tests
 # ingot-<version>-<os>-<arch>.tar.gz on every platform first (a .zip for Windows x64,
-# ING-66), and this job adds SHA256SUMS, the rendered Homebrew formula (ingot.rb) and the
-# rendered Scoop manifest (ingot.json). No release is published unless every platform,
-# Windows included, built and passed its smoke test.
+# ING-66), the assemble job adds SHA256SUMS, the rendered Homebrew formula (ingot.rb) and the
+# rendered Scoop manifest (ingot.json), and the attest job attests the build provenance of the
+# archives and SHA256SUMS (ING-105) before the release job publishes them. No release is
+# published unless every platform, Windows included, built and passed its smoke test, and its
+# files are attested.
 #
 # The JVM artifacts (ING-46, RELEASING.md "Maven Central and the Gradle Plugin Portal") are
 # staged in parallel with the native builds (ING-84): the stage job stages, signs and checks
 # the Maven Central bundle, proves the build reproducible with a second build, and has the
 # Plugin Portal validate the plugin, all from the tag and before anything is public. The
-# GitHub Release waits for natives and stage. Then the publish job publishes exactly the
+# GitHub Release waits for natives, stage and attest. Then the publish job publishes exactly the
 # staged bundle, whose digest it checks against the stage job's: the Gradle Plugin Portal
 # first (seconds, from the staged jars as they are), then Maven Central, which the job leaves
 # once Central is publishing; confirm-central watches for the artifacts off the critical path.
 #
-#   native (5 platforms) --+--> release (GitHub) --+--> publish --> confirm-central
-#   stage -----------------+-----------------------+
+#   native (5 platforms) --> assemble --> attest --+--> release (GitHub) --+--> publish --> confirm-central
+#   stage -----------------------------------------+-----------------------+
 #
 # stage and publish are the only jobs in the `release` environment and the only ones that see
 # its secrets, each on the steps that use them. A pre-release tag (`-rc.N` and the like) only
@@ -120,16 +122,22 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  release:
-    # No GitHub Release unless the bundle staged, checked and compared too.
-    needs: [native, stage]
+  # The release files, assembled once: the native archives, SHA256SUMS, the Homebrew formula and
+  # the Scoop manifest. attest and release both take them from the release-files artifact and
+  # check them against this job's SHA256SUMS and its digest, so the attested subjects are the
+  # published bytes.
+  assemble:
+    name: Assemble the release files
+    needs: native
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      sums-digest: ${{ steps.sums.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # git-cliff needs full history and all tags
+          persist-credentials: false
 
       # The archives are named after gradle.properties; a tag that disagrees would ship
       # binaries whose `ingot --version` is not the release.
@@ -153,6 +161,7 @@ jobs:
       # Each renderer fails when an archive it needs is missing, so a release never ships
       # without one of its platforms.
       - name: Checksums, Homebrew formula and Scoop manifest
+        id: sums
         env:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
@@ -163,6 +172,105 @@ jobs:
           sh scripts/render-scoop-manifest.sh "${TAG#v}" dist/SHA256SUMS \
             "https://github.com/$REPO/releases/download/$TAG" "$REPO" > dist/ingot.json
           jq -e . dist/ingot.json > /dev/null
+          echo "digest=$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            dist/ingot-*.tar.gz
+            dist/ingot-*.zip
+            dist/SHA256SUMS
+            dist/ingot.rb
+            dist/ingot.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # Build provenance (ING-105): a Sigstore-signed SLSA statement for every archive listed in
+  # SHA256SUMS and for SHA256SUMS itself, stored with GitHub's attestations API. This is the only
+  # job with id-token and attestations: write; it checks out nothing and runs no action but
+  # download-artifact and attest-build-provenance. The GitHub Release needs this job, so a
+  # release is never published without its attestations. A pre-release tag attests too, so a
+  # release candidate proves the job. The Maven Central jars are not attested: they carry
+  # signatures. Verify (docs/install.md#build-provenance):
+  #   gh attestation verify <file> --repo romulofebasi/ingot \
+  #     --signer-workflow romulofebasi/ingot/.github/workflows/release.yml \
+  #     --source-ref refs/tags/<tag> --deny-self-hosted-runners
+  attest:
+    name: Attest the release files
+    needs: assemble
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+
+      # SHA256SUMS is the assembled one, it lists exactly the archives here, and each matches.
+      - name: The files are the assembled ones
+        env:
+          SUMS_DIGEST: ${{ needs.assemble.outputs.sums-digest }}
+        run: |
+          cd dist
+          digest=$(sha256sum SHA256SUMS | cut -d' ' -f1)
+          if [ -z "$SUMS_DIGEST" ] || [ "$digest" != "$SUMS_DIGEST" ]; then
+            echo "::error::SHA256SUMS ($digest) is not the assembled one (${SUMS_DIGEST:-no digest})"
+            exit 1
+          fi
+          sha256sum -c --strict SHA256SUMS
+          listed=$(awk '{ print $2 }' SHA256SUMS | LC_ALL=C sort)
+          present=$(printf '%s\n' ingot-*.tar.gz ingot-*.zip | LC_ALL=C sort)
+          if [ "$listed" != "$present" ]; then
+            echo "::error::the archives here are not the ones SHA256SUMS lists"
+            exit 1
+          fi
+
+      - name: Attest the archives listed in SHA256SUMS
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+      - name: Attest SHA256SUMS
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/SHA256SUMS
+
+  release:
+    # No GitHub Release unless the bundle staged, checked and compared too, and the release
+    # files are attested.
+    needs: [native, stage, assemble, attest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # git-cliff needs full history and all tags
+
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+
+      # The bytes the attest job attested: the same SHA256SUMS, and every archive matches it.
+      - name: The files are the attested ones
+        env:
+          SUMS_DIGEST: ${{ needs.assemble.outputs.sums-digest }}
+        run: |
+          cd dist
+          digest=$(sha256sum SHA256SUMS | cut -d' ' -f1)
+          if [ -z "$SUMS_DIGEST" ] || [ "$digest" != "$SUMS_DIGEST" ]; then
+            echo "::error::SHA256SUMS ($digest) is not the attested one (${SUMS_DIGEST:-no digest})"
+            exit 1
+          fi
+          sha256sum -c --strict SHA256SUMS
 
       # An explicit range from the previous comparable tag: a final release lists
       # everything since the previous final (its pre-releases folded in), a

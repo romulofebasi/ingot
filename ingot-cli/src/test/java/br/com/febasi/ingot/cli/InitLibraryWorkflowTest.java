@@ -17,7 +17,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -160,9 +159,9 @@ class InitLibraryWorkflowTest {
         }
 
         Run step(String stepName, Map<String, String> expressions) throws IOException, InterruptedException {
-            Steps steps = Steps.of(workflow, name);
-            Steps.Step step = steps.steps.get(stepName);
-            assertTrue(step != null, "no step " + stepName + " in " + steps.steps.keySet());
+            WorkflowSteps steps = WorkflowSteps.of(workflow, name);
+            WorkflowSteps.Step step = steps.steps().get(stepName);
+            assertTrue(step != null, "no step " + stepName + " in " + steps.steps().keySet());
             Map<String, String> env = new HashMap<>(System.getenv());
             env.put("GIT_CONFIG_GLOBAL", Files.writeString(tmp.resolve("empty-gitconfig"), "").toString());
             env.put("GIT_CONFIG_NOSYSTEM", "1");
@@ -175,7 +174,7 @@ class InitLibraryWorkflowTest {
             env.putAll(extra);
             Map<String, String> e = new HashMap<>(expressions);
             e.put("runner.temp", temp.toString());
-            for (Map<String, String> vars : List.of(steps.env, step.env())) {
+            for (Map<String, String> vars : List.of(steps.env(), step.env())) {
                 vars.forEach((k, v) -> env.put(k, resolve(v, e)));
             }
             env.put("PATH", String.join(":", path) + (path.isEmpty() ? "" : ":") + env.get("PATH"));
@@ -368,9 +367,9 @@ class InitLibraryWorkflowTest {
     @Test
     void theSignJobRunsNoIngotJdkOrBuild() throws Exception {
         String workflow = library();
-        Steps sign = Steps.of(workflow, "sign");
-        assertEquals(List.of(NO_KEY, "Checkout", SIGN, PUSH), List.copyOf(sign.steps.keySet()));
-        assertFalse(sign.steps.values().stream().flatMap(s -> s.run().lines()).anyMatch(l -> l.strip().startsWith("ingot ")),
+        WorkflowSteps sign = WorkflowSteps.of(workflow, "sign");
+        assertEquals(List.of(NO_KEY, "Checkout", SIGN, PUSH), List.copyOf(sign.steps().keySet()));
+        assertFalse(sign.steps().values().stream().flatMap(s -> s.run().lines()).anyMatch(l -> l.strip().startsWith("ingot ")),
                 "no step runs ingot; the no-key step only prints the command");
     }
 
@@ -394,76 +393,6 @@ class InitLibraryWorkflowTest {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
-        }
-    }
-
-    /**
-     * A job of a workflow, read as the template writes it: the job's {@code env}, and each step's
-     * {@code env} and {@code run} script. Not a YAML parser; enough for these files.
-     */
-    private record Steps(Map<String, String> env, Map<String, Step> steps) {
-        record Step(Map<String, String> env, String run) {}
-
-        static Steps of(String workflow, String name) {
-            List<String> lines = workflow.lines().toList();
-            int start = lines.indexOf("  " + name + ":");
-            assertTrue(start >= 0, "no job " + name);
-            int end = start + 1;
-            while (end < lines.size() && (lines.get(end).isEmpty() || lines.get(end).startsWith("   "))) {
-                end++;
-            }
-            List<String> job = lines.subList(start + 1, end);
-            Map<String, String> env = map(job, job.indexOf("    env:"), 6);
-            Map<String, Step> steps = new LinkedHashMap<>();
-            for (int i = 0; i < job.size(); i++) {
-                if (!job.get(i).startsWith("      - name: ")) {
-                    continue;
-                }
-                String stepName = job.get(i).substring("      - name: ".length());
-                int j = i + 1;
-                while (j < job.size() && job.get(j).startsWith("        ")) {
-                    j++;
-                }
-                List<String> body = job.subList(i + 1, j);
-                int run = body.indexOf("        run: |");
-                StringBuilder script = new StringBuilder();
-                if (run >= 0) {
-                    for (String l : body.subList(run + 1, body.size())) {
-                        if (!l.startsWith("          ")) {
-                            break;
-                        }
-                        script.append(l.substring(10)).append('\n');
-                    }
-                } else {
-                    body.stream().filter(l -> l.startsWith("        run: ")).findFirst()
-                            .ifPresent(l -> script.append(l.substring("        run: ".length())).append('\n'));
-                }
-                steps.put(stepName, new Step(map(body, body.indexOf("        env:"), 10), script.toString()));
-            }
-            return new Steps(env, steps);
-        }
-
-        private static Map<String, String> map(List<String> lines, int at, int indent) {
-            Map<String, String> m = new LinkedHashMap<>();
-            if (at < 0) {
-                return m;
-            }
-            String prefix = " ".repeat(indent);
-            for (String l : lines.subList(at + 1, lines.size())) {
-                if (!l.startsWith(prefix) || l.charAt(indent) == ' ') {
-                    break;
-                }
-                if (l.strip().startsWith("#")) {
-                    continue;
-                }
-                int colon = l.indexOf(": ");
-                String value = l.substring(colon + 2).strip();
-                if (value.length() >= 2 && value.startsWith("'") && value.endsWith("'")) {
-                    value = value.substring(1, value.length() - 1).replace("''", "'");
-                }
-                m.put(l.substring(indent, colon), value);
-            }
-            return m;
         }
     }
 }
