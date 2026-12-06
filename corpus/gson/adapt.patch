@@ -4,7 +4,7 @@ diff --git a/gson/src/main/java/com/google/gson/internal/GsonBuildConfig.java b/
 new file mode 100644
 --- /dev/null
 +++ b/gson/src/main/java/com/google/gson/internal/GsonBuildConfig.java
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,39 @@
 +/*
 + * Copyright (C) 2018 The Gson authors
 + *
@@ -19,6 +19,13 @@ new file mode 100644
 + * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 + * See the License for the specific language governing permissions and
 + * limitations under the License.
++ */
++
++/*
++ * NOTICE: this file was changed for the Ingot compatibility corpus (ING-78). It is the
++ * output of templating-maven-plugin for gson/src/main/java-templates/com/google/gson/internal/
++ * GsonBuildConfig.java, with ${project.version} replaced by 2.13.1. It is not part of the
++ * upstream repository.
 + */
 +
 +package com.google.gson.internal;

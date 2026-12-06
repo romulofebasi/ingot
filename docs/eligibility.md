@@ -33,10 +33,11 @@ A consumer cannot supply the manifest itself yet ([ING-112](https://github.com/r
 | One module of a multi-module repository | Works | `ingot.toml` in the module's directory, tags `<dir>/vX.Y.Z`, and `path = "<dir>"` in the consumer ([subdirectories](manifest.md#packages-in-subdirectories)). The module may depend only on published artifacts or other Ingot packages, not on a sibling module that is not one | [jimfs](../corpus/jimfs), [slf4j-simple](../corpus/slf4j-simple), [gson](../corpus/gson) |
 | Annotation processors in the library's own build | Works | The processors under `[build] annotation-processors`, and `[allow-processors]` in the consumer's root manifest ([processors](manifest.md#annotation-processors)) | [jimfs](../corpus/jimfs) (AutoService) |
 | Resources and service files in `src/main/resources`, or written by a processor | Works | Nothing: resources are copied unchanged, and files a processor writes go into the jar | [slf4j-simple](../corpus/slf4j-simple), [jimfs](../corpus/jimfs) |
-| `module-info.java` in `src/main/java` | Works | `java = "9"` or newer: the descriptor and the classes are compiled at one release, so a library that targets Java 8 for its classes targets 9 as a package | [gson](../corpus/gson) |
-| `module-info.java` outside `src/main/java`, for a multi-release jar (`src/main/java9`, `src/java9/java`) | Works with adaptation | Without it, Ingot ignores the descriptor: the jar is an automatic module named by `module`. To ship the descriptor, move it into `src/main/java` and set `java = "9"` | [jspecify](../corpus/jspecify) (moved), [slf4j-simple](../corpus/slf4j-simple) (left automatic) |
+| `module-info.java` in `src/main/java` | Works | `java = "9"` or newer: the descriptor and the classes are compiled at one release, so a library that targets Java 8 for its classes targets 9 as a package. The consumer reads the descriptor from the jar: a named, explicit module | [gson](../corpus/gson) |
+| `module-info.java` outside `src/main/java`, for a multi-release jar (`src/main/java9`, `src/java9/java`), consumed on the class path | Works (automatic module, upstream descriptor dropped) | Nothing: Ingot ignores the descriptor, and the jar is an automatic module named by `module` | [slf4j-simple](../corpus/slf4j-simple) |
+| The same, with the library's own descriptor in the jar | Works with adaptation | Move the descriptor into `src/main/java` and set `java = "9"` | [jspecify](../corpus/jspecify) |
 | Sources a build step generates (templates, version classes, code generators) | Works with adaptation | Commit the generated source, as the build would write it | [gson](../corpus/gson) (`GsonBuildConfig`) |
-| Kotlin, Scala or Groovy sources | Not supported | Ingot compiles Java only. Today the package compiles into an empty jar and the consumer fails with `package ... does not exist` ([ING-111](https://github.com/romulofebasi/ingot/issues/216)) | [picnic](../corpus/picnic) |
+| Kotlin sources | Not supported | Ingot compiles Java only. Today the package compiles into an empty jar and the consumer fails with `package ... does not exist` ([ING-111](https://github.com/romulofebasi/ingot/issues/216)). Scala and Groovy sources are expected to behave the same, by the same rule, but the corpus checks Kotlin only | [picnic](../corpus/picnic) |
 
 Each claim is checked by the [Compatibility corpus workflow](https://github.com/romulofebasi/ingot/actions/workflows/corpus.yml),
 whose job for each library carries the entry's name. An entry passes only when it reaches the
@@ -73,8 +74,8 @@ Each library is pinned by its upstream tag and the commit the tag must point to,
 | [commons-cli](../corpus/commons-cli) | Apache Commons CLI 1.9.0, Apache-2.0 | Single module, no dependencies | Works | None |
 | [commons-text](../corpus/commons-text) | Apache Commons Text 1.12.0, Apache-2.0 | Maven dependency (commons-lang3) | Works | None |
 | [jimfs](../corpus/jimfs) | Jimfs 1.3.0, Apache-2.0 | Subdirectory `jimfs`, Maven dependencies, AutoService processor writing a service file | Works | None |
-| [slf4j-simple](../corpus/slf4j-simple) | SLF4J Simple 2.0.16, MIT | Subdirectory `slf4j-simple`, Maven dependency, service file in resources, descriptor in `src/main/java9` | Works | None; the jar is an automatic module |
-| [gson](../corpus/gson) | Gson 2.13.1, Apache-2.0 | Subdirectory `gson`, `module-info.java`, a source generated from a template | Works with adaptation | `GsonBuildConfig.java` committed; `java = "9"` |
+| [slf4j-simple](../corpus/slf4j-simple) | SLF4J Simple 2.0.16, MIT | Subdirectory `slf4j-simple`, Maven dependency, service file in resources, descriptor in `src/main/java9` | Works (automatic module, upstream descriptor dropped) | None |
+| [gson](../corpus/gson) | Gson 2.13.1, Apache-2.0 | Subdirectory `gson`, `module-info.java`, a source generated from a template | Works with adaptation | `GsonBuildConfig.java` committed, with a change notice; `java = "9"` |
 | [jspecify](../corpus/jspecify) | JSpecify 1.0.0, Apache-2.0 | JPMS module with its descriptor in `src/java9/java` | Works with adaptation | Descriptor moved into `src/main/java`; `java = "9"` |
 | [picnic](../corpus/picnic) | Picnic 0.7.0, Apache-2.0 | Kotlin sources | Not supported | None possible without the Kotlin compiler |
 
@@ -88,7 +89,10 @@ Each library is pinned by its upstream tag and the commit the tag must point to,
 3. **lock**, **build**, **smoke**: `ingot lock`, `ingot build` and `ingot run` in the consumer,
    whose last line must be the expected one.
 
-A failure names the library and the step (`corpus: gson: step build failed: ...`).
+A failure names the library and the step (`corpus: gson: step build failed: ...`). Each entry
+runs in its own process with `set -eu`, so any failing command stops it; a failure of fetch or
+adapt never counts as an expected "not supported". `scripts/corpus-selftest.sh` checks these
+failure paths offline, and the workflow runs it first.
 
 To add a library, add a directory with the four parts above and its name to the matrix of
 `.github/workflows/corpus.yml`, then a row here. Prefer a small, stable library with a
