@@ -244,8 +244,8 @@ git is stopped with every process it started.
 Releases after v0.12.0 carry a build provenance attestation (ING-105) for every
 `ingot-<version>-<os>-<arch>` archive and for `SHA256SUMS`: a
 [SLSA provenance](https://slsa.dev/spec/v1.0/provenance) statement signed through Sigstore by
-the release workflow, in the job that publishes the files, and stored with GitHub's
-attestations API. v0.12.0 and earlier have none. Check an archive with the
+the release workflow (its `attest` job, before the GitHub Release is published, so a release
+never lacks them) and stored with GitHub's attestations API. v0.12.0 and earlier have none. Check an archive with the
 [GitHub CLI](https://cli.github.com), recent enough to have `--signer-workflow` and
 `--source-ref`, and authenticated:
 
@@ -262,7 +262,10 @@ attestation matches the file's SHA-256, so a changed archive fails. The same wor
 
 The install scripts verify it when you ask: `INGOT_VERIFY_ATTESTATION=1` runs the same
 `gh attestation verify` after the checksum, and the install fails when `gh` is missing or the
-verification fails. Without it they behave as before:
+verification fails. `0` or unset leaves them as before, and any other value is an error. The
+identity checked is always `romulofebasi/ingot` and its `release.yml`: with
+`INGOT_VERIFY_ATTESTATION=1` the scripts refuse another `INGOT_REPO`, since a fork's release
+workflow can attest its own archives.
 
 ```console
 $ curl -fsSL https://raw.githubusercontent.com/romulofebasi/ingot/main/scripts/install.sh | INGOT_VERIFY_ATTESTATION=1 sh

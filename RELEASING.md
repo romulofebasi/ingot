@@ -77,12 +77,17 @@ then checks that the tag matches `version=` in `gradle.properties`, writes `SHA2
 archives, renders the Homebrew formula with `scripts/render-homebrew-formula.sh` from
 `packaging/homebrew/ingot.rb.tmpl` and the Scoop manifest with `scripts/render-scoop-manifest.sh`
 from `packaging/scoop/ingot.json.tmpl`, and publishes the release with the archives,
-`SHA256SUMS`, `ingot.rb` and `ingot.json` attached. Before publishing, the same job attests
-the build provenance of every archive and of `SHA256SUMS` with
-`actions/attest-build-provenance` (ING-105): the files it attests are the ones it publishes, so
-each attestation's subject digest is that of the release asset, and the signer workflow is
-`release.yml` at the tag. Only that job has `id-token: write` and `attestations: write`. A
-pre-release tag attests too, so a release candidate is the test of the step. `ingot.rb`,
+`SHA256SUMS`, `ingot.rb` and `ingot.json` attached. Those steps run in three jobs (ING-105):
+
+| Job | Does | Permissions |
+| :-- | :-- | :-- |
+| `assemble` | Checks the tag against `gradle.properties`, writes `SHA256SUMS`, renders `ingot.rb` and `ingot.json`, keeps them with the archives as the `release-files` artifact and outputs the digest of `SHA256SUMS` | `contents: read` |
+| `attest` | Downloads `release-files`, checks `SHA256SUMS` against that digest, every archive against `SHA256SUMS` and that it lists exactly the archives present, then attests the build provenance of each archive (`subject-checksums: SHA256SUMS`) and of `SHA256SUMS` with `actions/attest-build-provenance`. No checkout, no other action | `contents: read`, `id-token: write`, `attestations: write` |
+| `release` | Needs `attest`; downloads `release-files`, makes the same checks, and publishes the GitHub Release | `contents: write` |
+
+So the GitHub Release is never published without its attestations: a failed `attest` stops the
+run before `release`, and the attested digests are those of the published assets. A
+pre-release tag attests too, so a release candidate is the test of the job. `ingot.rb`,
 `ingot.json` and the Maven Central artifacts are not attested (the Central artifacts carry
 `.asc` signatures, [verifying artifacts](#verifying-artifacts)). If any platform fails to build or fails its
 smoke test, or an archive is missing, nothing is published; fix it with a new patch release,
@@ -317,8 +322,15 @@ Add the new release's Linux x64 archive hash, the `ingot-X.Y.Z-linux-x64.tar.gz`
 `SHA256SUMS`, to `IngotArchives.LINUX_X64` in `ingot-cli` (one pull request). The workflows
 that `ingot init --library` writes pin a release by that hash, and an archive cannot hold its
 own, so the next release carries it ([publishing a library](docs/release.md#publishing-a-library)).
-Mark the line `attested` (`new Archive("<hash>", true)`) once the release's attestation
-verifies; the workflows then also run `gh attestation verify` on that archive:
+The workflows then also run `gh attestation verify` on that archive when the line is marked
+`attested` (`new Archive("<hash>", true)`). Before marking it:
+
+1. Download the published `ingot-X.Y.Z-linux-x64.tar.gz` and `SHA256SUMS` from the release.
+2. Run the documented verification ([build provenance](docs/install.md#build-provenance)) on
+   both; each must exit 0.
+3. Check that the hash in the new line is the one in the verified `SHA256SUMS`.
+4. Only then add the line with `true`. If the verification fails, add it with `false` and open
+   an issue.
 
 ```console
 $ gh release download vX.Y.Z -R romulofebasi/ingot -p 'ingot-X.Y.Z-linux-x64.tar.gz' -p SHA256SUMS

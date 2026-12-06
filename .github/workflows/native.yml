@@ -27,6 +27,7 @@ on:
       - scripts/native-smoke.sh
       - scripts/native-smoke.ps1
       - scripts/install.ps1
+      - scripts/install.sh
       - .github/workflows/native.yml
   workflow_dispatch:
     inputs:
@@ -109,6 +110,33 @@ jobs:
           echo "archive=dist/$name.tar.gz" >> "$GITHUB_OUTPUT"
           ls -l "dist/$name/ingot"
 
+      # install.sh's INGOT_VERIFY_ATTESTATION (ING-105), against the published v0.12.0, which has
+      # no attestation: a bad value and another INGOT_REPO are refused before any download, 0
+      # installs as before, and 1 fails closed and installs nothing. Not on a release run, which
+      # should not depend on a download of an older release.
+      - name: install.sh attestation opt-in
+        if: matrix.os == 'linux' && matrix.arch == 'x64' && !startsWith(github.ref, 'refs/tags/')
+        env:
+          VERIFY_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          t="$RUNNER_TEMP/install-sh"
+          out="$RUNNER_TEMP/install-sh.log"
+          expect_fail() { # <message part> <command...>
+            want=$1; shift
+            if "$@" > "$out" 2>&1; then cat "$out"; echo "::error::install.sh succeeded: $*"; exit 1; fi
+            cat "$out"
+            grep -qF -- "$want" "$out" || { echo "::error::install.sh did not say: $want"; exit 1; }
+            if [ -e "$t/bad" ]; then echo "::error::install.sh installed something"; exit 1; fi
+          }
+          expect_fail "must be 1, 0 or empty" env INGOT_VERIFY_ATTESTATION=yes INGOT_INSTALL_DIR="$t/bad" sh scripts/install.sh 0.12.0
+          expect_fail "verifies only releases of romulofebasi/ingot" \
+            env INGOT_VERIFY_ATTESTATION=1 INGOT_REPO=someone/ingot INGOT_INSTALL_DIR="$t/bad" sh scripts/install.sh 0.12.0
+          expect_fail "did not verify; nothing was installed" \
+            env GH_TOKEN="$VERIFY_TOKEN" INGOT_VERIFY_ATTESTATION=1 INGOT_INSTALL_DIR="$t/bad" sh scripts/install.sh 0.12.0
+          INGOT_VERIFY_ATTESTATION=0 INGOT_INSTALL_DIR="$t/ok" sh scripts/install.sh 0.12.0
+          "$t/ok/ingot" --version
+
       # The same layout as the tar.gz archives, as a zip: ingot-<version>-windows-x64/ingot.exe
       # and lib/. .NET writes entry names with forward slashes, as the zip format requires.
       - name: Package (Windows)
@@ -144,6 +172,8 @@ jobs:
         env:
           VERSION: ${{ steps.package-windows.outputs.version }}
           ARCHIVE: ${{ steps.package-windows.outputs.archive }}
+          # Read-only; set as GH_TOKEN only for the install that verifies an attestation.
+          VERIFY_TOKEN: ${{ github.token }}
         run: |
           Set-StrictMode -Version 3.0
           $ErrorActionPreference = 'Stop'
@@ -185,7 +215,24 @@ jobs:
             powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm http://127.0.0.1:8765/install.ps1 | iex'
             if ($LASTEXITCODE -eq 0) { throw 'install.ps1 accepted an http mirror' }
             $env:INGOT_BASE_URL = 'http://127.0.0.1:8765'
+            # INGOT_VERIFY_ATTESTATION (ING-105): a bad value and another INGOT_REPO are refused,
+            # and 1 fails closed on this archive, which has no attestation; nothing is installed.
+            foreach ($case in @(@{ Value = 'yes'; Repo = $null; Token = $null },
+                                @{ Value = '1'; Repo = 'someone/ingot'; Token = $null },
+                                @{ Value = '1'; Repo = $null; Token = $env:VERIFY_TOKEN })) {
+              Write-Output "install.ps1 refuses INGOT_VERIFY_ATTESTATION=$($case.Value) INGOT_REPO=$($case.Repo):"
+              $env:INGOT_VERIFY_ATTESTATION = $case.Value
+              $env:INGOT_REPO = $case.Repo
+              $env:GH_TOKEN = $case.Token
+              powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm http://127.0.0.1:8765/install.ps1 | iex'
+              if ($LASTEXITCODE -eq 0) { throw "install.ps1 installed with INGOT_VERIFY_ATTESTATION=$($case.Value) INGOT_REPO=$($case.Repo)" }
+              if (Test-Path $env:INGOT_INSTALL_DIR) { throw 'install.ps1 installed something it refused' }
+            }
+            $env:INGOT_VERIFY_ATTESTATION = '0'; $env:INGOT_REPO = $null; $env:GH_TOKEN = $null
             $env:INGOT_INSTALL_DIR = $dir
+            powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm http://127.0.0.1:8765/install.ps1 | iex'
+            if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed with INGOT_VERIFY_ATTESTATION=0 ($LASTEXITCODE)" }
+            $env:INGOT_VERIFY_ATTESTATION = $null
             pwsh -NoProfile -File scripts/native-smoke.ps1 (Join-Path $dir 'ingot.exe') $env:VERSION
             if ($LASTEXITCODE -ne 0) { throw "the smoke test of the installed binary failed with $LASTEXITCODE" }
           } finally {

@@ -18,8 +18,10 @@
 #   INGOT_VERIFY_ATTESTATION
 #                       1 to also verify the archive's build provenance attestation with
 #                       `gh attestation verify` (needs an authenticated gh); the install fails
-#                       when gh is missing or the verification fails. Releases before the
-#                       attestations (ING-105) have none, so they fail it.
+#                       when gh is missing or the verification fails. 0 or empty: no check;
+#                       any other value is an error. The attestation must come from
+#                       romulofebasi/ingot's release.yml, so it refuses another INGOT_REPO.
+#                       Releases up to v0.12.0 have no attestation, so they fail it.
 #
 # The install directory holds only Ingot: install.ps1 marks it with a .ingot-install file and
 # refuses a directory that has other content and no marker, so it never deletes files it did not
@@ -67,6 +69,21 @@
     }
 
     $repo = if ($env:INGOT_REPO) { $env:INGOT_REPO } else { 'romulofebasi/ingot' }
+
+    # The identity an attestation must have is Ingot's own, never one taken from INGOT_REPO: a
+    # fork's release workflow can attest its own archives.
+    $attestedRepo = 'romulofebasi/ingot'
+    $verify = $false
+    switch ("$env:INGOT_VERIFY_ATTESTATION") {
+        '1' {
+            $verify = $true
+            if ($repo -ne $attestedRepo) {
+                throw "install: INGOT_VERIFY_ATTESTATION=1 verifies only releases of $attestedRepo, not of INGOT_REPO=$repo"
+            }
+        }
+        { $_ -eq '0' -or $_ -eq '' } { }
+        default { throw "install: INGOT_VERIFY_ATTESTATION must be 1, 0 or empty, not '$env:INGOT_VERIFY_ATTESTATION'" }
+    }
     $dir = if ($env:INGOT_INSTALL_DIR) { $env:INGOT_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\ingot' }
     $dir = [IO.Path]::GetFullPath($dir)
     $baseUrl = if ($env:INGOT_BASE_URL) { $env:INGOT_BASE_URL.TrimEnd('/') } else { $null }
@@ -153,12 +170,12 @@
 
         # Opt-in, and then fail closed: built by the repository's release workflow, from the tag.
         # The attestation comes from GitHub by the archive's digest, so it also covers a mirror.
-        if ($env:INGOT_VERIFY_ATTESTATION -eq '1') {
+        if ($verify) {
             if (-not (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue)) {
                 throw 'install: INGOT_VERIFY_ATTESTATION=1 needs the GitHub CLI (gh) on PATH'
             }
-            & gh attestation verify (Join-Path $tmp $archive) --repo $repo `
-                --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag" `
+            & gh attestation verify (Join-Path $tmp $archive) --repo $attestedRepo `
+                --signer-workflow "$attestedRepo/.github/workflows/release.yml" --source-ref "refs/tags/$tag" `
                 --deny-self-hosted-runners
             if ($LASTEXITCODE -ne 0) {
                 throw "install: the build provenance attestation of $archive did not verify (exit code $LASTEXITCODE); nothing was installed"
