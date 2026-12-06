@@ -201,6 +201,9 @@ For a build list with
   `.ingot/maven/<name>/target`. The build directory is outside your project's `target`, so
   `mvn clean` of the root project cannot delete a package while the build uses it; each
   package module cleans its own `target`.
+- A package without Java in `src/main/java` fails the build before Maven reads its module,
+  unless it holds resources only
+  ([a package with nothing to build](eligibility.md#a-package-with-nothing-to-build)).
 - The module directory is the package `name`. When two packages share a name, both use a
   name derived from the full path, such as `github-com-a-util`.
 - The package's tests are not compiled: they need its dev-dependencies, which consumers

@@ -14,6 +14,7 @@ import br.com.febasi.ingot.maven.MavenResolver;
 import br.com.febasi.ingot.maven.MavenScope;
 import br.com.febasi.ingot.output.Output;
 import br.com.febasi.ingot.output.CompileClasspath;
+import br.com.febasi.ingot.output.JavaSources;
 import br.com.febasi.ingot.output.OutputCache;
 import br.com.febasi.ingot.prebuilt.GitHubReleases;
 import br.com.febasi.ingot.prebuilt.ReleaseAssets;
@@ -230,6 +231,11 @@ public final class StandaloneBuild {
         Workspace.LockResult git = workspace.lock(o.locked(), true, o.refresh());
         // ADR-0020: a package of the build list runs annotation processors only when the root allows each one.
         Processors.requireAllowed((trusted == null ? workspace : trusted).manifest(), git.resolution());
+        // ING-111: a package Ingot cannot build fails before anything resolves or compiles, even
+        // when an output of it is cached already.
+        for (var pkg : git.resolution().packages()) {
+            JavaSources.require(pkg.path() + " " + pkg.version(), git.sources().get(pkg.path()).directory());
+        }
         MavenResolution maven = new MavenResolver(home, env).lock(workspace.directory(), git.resolution(),
                 new MavenResolver.Options(o.locked(), o.offline(), o.refresh(), o.verify()));
         // Every processor path is resolved and checked against the lock before anything is
@@ -537,6 +543,7 @@ public final class StandaloneBuild {
 
     /** Compiles {@code u}'s main sources and writes its jar unless its fingerprint is unchanged; returns whether it compiled. */
     private boolean buildMain(Unit u, Project p) {
+        JavaSources.requireLocal(u.label(), u.directory());
         List<Path> classpath = classpath(u, Scope.COMPILE, p);
         requireTrustedProcessors(u);
         // ADR-0020: the unit's own processors, which are this repository's choice and need no consent.

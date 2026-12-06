@@ -475,6 +475,24 @@ class IngotMavenExtensionTest {
     }
 
     @Test
+    void aPackageWithOnlyKotlinSourcesFailsTheBuildAndSaysWhy() throws Exception {
+        // ING-111: its module's sourceDirectory would hold nothing to compile, and the jar would be empty.
+        GitFixture table = GitFixture.create(tmp.resolve("table"));
+        table.manifest(GitFixture.packageManifest("table"));
+        table.file("src/main/kotlin/com/acme/table/Table.kt", "package com.acme.table\n\nclass Table\n");
+        table.commit("table");
+        table.tag("v1.0.0");
+        manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
+                + "\"example.com/acme/table\" = { version = \"1.0.0\", git = \"" + table.url() + "\" }\n");
+
+        Run r = maven("compile").failed();
+
+        assertTrue(r.says("ingot: example.com/acme/table 1.0.0 has no Java sources in src/main/java"), r.output());
+        assertTrue(r.says("1 .kt file in src/main/kotlin"), r.output());
+        assertTrue(r.says("docs/eligibility.md"), r.output());
+    }
+
+    @Test
     void lockedModeFailsWithoutALock()throws Exception {
         Run r = maven("compile", "-Dingot.locked=true").failed();
 

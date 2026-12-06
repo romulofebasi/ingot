@@ -363,6 +363,24 @@ class BinaryModeTest {
     }
 
     @Test
+    void aPackageWithOnlyKotlinSourcesFailsTheBuildAndSaysWhy() throws Exception {
+        // ING-111: it used to compile into an empty jar, and the consumer failed with "package ... does not exist".
+        GitFixture table = GitFixture.create(tmp.resolve("table"));
+        table.manifest(GitFixture.packageManifest("table"));
+        table.file("src/main/kotlin/com/acme/table/Table.kt", "package com.acme.table\n\nclass Table\n");
+        table.commit("table");
+        table.tag("v1.0.0");
+        write(app, "ingot.toml", Files.readString(app.resolve("ingot.toml"))
+                + "\"example.com/acme/table\" = { version = \"1.0.0\", git = \"" + table.url() + "\" }\n");
+
+        String out = gradle(app, "run").buildAndFail().getOutput();
+
+        assertTrue(out.contains("ingot: example.com/acme/table 1.0.0 has no Java sources in src/main/java"), out);
+        assertTrue(out.contains("1 .kt file in src/main/kotlin"), out);
+        assertTrue(out.contains("docs/eligibility.md"), out);
+    }
+
+    @Test
     void aConsumerWithItsOwnRepositoriesStillFindsTheCompiledPackages() throws Exception {
         Path empty = tmp.resolve("empty-repo");
         Files.createDirectories(empty);

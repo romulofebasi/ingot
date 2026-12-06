@@ -96,6 +96,7 @@ class ReleaseBindingTest {
     void aSinglePackageNamesThePathGivenWithPackage() {
         GitFixture lib = repo("lib");
         lib.manifest(GitFixture.packageManifest("lib"));
+        lib.file("src/main/java/lib/Lib.java", "package lib;\n\npublic class Lib {}\n");
         // A commit is built with the lock it holds, and the second release builds the first.
         new Workspace(lib.directory(), new GitSource(tmp.resolve("home"), new GitRunner(), w -> {}), Parallel.jobs(2)).lock(false, true);
         lib.commit("lib");

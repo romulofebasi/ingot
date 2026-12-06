@@ -203,7 +203,12 @@ A package runs the annotation processors it declares under `[build]`
   not compile yet (`file should be on source path`,
   [ING-110](https://github.com/romulofebasi/ingot/issues/215)); git packages with one do.
 - Only Java sources in `src/main/java` are compiled, and no build step of a library runs:
-  [which libraries Ingot can build](eligibility.md).
+  [which libraries Ingot can build](eligibility.md). A package with no Java there fails the build
+  and says what it holds instead, unless it holds resources only, or, for your own packages,
+  tests only ([a package with nothing to build](eligibility.md#a-package-with-nothing-to-build)).
+  Since ING-111, a root package with no Java sources, no resources and no tests fails
+  `ingot build` instead of writing an empty jar; a workspace root without `src/` still builds
+  nothing itself.
 - The `run` and `test` JVMs are the JDK that runs Ingot.
 
 ## Building Ingot itself

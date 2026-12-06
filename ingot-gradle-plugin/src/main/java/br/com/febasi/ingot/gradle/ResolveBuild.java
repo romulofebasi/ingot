@@ -3,6 +3,7 @@ package br.com.febasi.ingot.gradle;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.output.CompileException;
+import br.com.febasi.ingot.output.JavaSources;
 import br.com.febasi.ingot.output.Output;
 import br.com.febasi.ingot.output.OutputCache;
 import br.com.febasi.ingot.prebuilt.GitHubReleases;
@@ -142,6 +143,8 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                     throw new GradleException("ingot: " + p.path() + " contains " + IngotSettingsPlugin.NO_BUILD_FILE
                             + ", a file name reserved by Ingot");
                 }
+                // ING-111: in either mode, a package with nothing to compile would be an empty jar.
+                JavaSources.require(p.path() + " " + p.version(), m.directory());
                 List<String> maven = p.manifest().mavenDependencies().stream()
                         .map(d -> d.coordinate() + ":" + d.version()).toList();
                 // ADR-0017: the kind of each edge, as the package's manifest declares it.
