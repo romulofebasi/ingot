@@ -200,7 +200,9 @@ For a build list with
   `src/main/resources` there. Nothing is ever written to the cache; outputs go to
   `.ingot/maven/<name>/target`. The build directory is outside your project's `target`, so
   `mvn clean` of the root project cannot delete a package while the build uses it; each
-  package module cleans its own `target`.
+  package module cleans its own `target`, with `maven-clean-plugin` 3.5.0 and `force`: on
+  Windows the resources copied from the read-only tree keep their read-only mark, which older
+  clean plugins cannot delete ([store](store.md#the-read-only-mark-on-windows), ING-89).
 - The module directory is the package `name`. When two packages share a name, both use a
   name derived from the full path, such as `github-com-a-util`.
 - The package's tests are not compiled: they need its dev-dependencies, which consumers

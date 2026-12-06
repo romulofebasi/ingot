@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -194,11 +195,22 @@ public final class HomeFiles {
     /**
      * Clears the DOS read-only mark that {@link Files#copy} carries over on Windows, where a copy
      * gets the attributes of its source, on {@code copy}: a file Ingot has just copied out of
-     * {@code INGOT_HOME} into a directory of the user's. Elsewhere does nothing.
+     * {@code INGOT_HOME} into a directory of the user's. Where POSIX modes exist, {@link Files#copy}
+     * keeps the source's mode instead, so a copy of a {@code 0444} file gets write permission for
+     * its owner back (ING-89). Links are not followed.
      */
     public static void clearCopiedMark(Path copy) throws IOException {
-        if (marks(copy) && DISK.readOnly(copy)) {
-            DISK.readOnly(copy, false);
+        if (marks(copy)) {
+            if (DISK.readOnly(copy)) {
+                DISK.readOnly(copy, false);
+            }
+            return;
+        }
+        if (copy.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Set<PosixFilePermission> modes = Files.getPosixFilePermissions(copy, LinkOption.NOFOLLOW_LINKS);
+            if (modes.add(PosixFilePermission.OWNER_WRITE)) {
+                Files.setPosixFilePermissions(copy, modes);
+            }
         }
     }
 

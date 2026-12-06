@@ -16,6 +16,7 @@ import org.gradle.api.plugins.JavaLibraryPlugin;
 import org.gradle.api.plugins.JavaPlugin;
 import org.gradle.api.plugins.JavaPluginExtension;
 import org.gradle.api.Task;
+import org.gradle.api.tasks.AbstractCopyTask;
 import org.gradle.api.tasks.JavaExec;
 import org.gradle.api.tasks.TaskProvider;
 import org.gradle.api.tasks.compile.AbstractCompile;
@@ -82,6 +83,7 @@ final class ConfigureProject implements IsolatedAction<Project> {
         IngotBuild build = IngotBuild.decode(encodedBuild);
         project.getExtensions().add(IngotDependencies.class, "ingot", new IngotDependencies(project.getDependencies(), build));
         substitute(project, build);
+        project.getTasks().withType(AbstractCopyTask.class).configureEach(t -> t.eachFile(new WritableCopies(home)));
         if (projectRepositories && build.packages().stream().anyMatch(p -> !p.project())) {
             project.afterEvaluate(p -> {
                 RepositoryHandler repositories = p.getRepositories();
