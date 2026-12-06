@@ -28,6 +28,8 @@ Amended 2026-11-29 (ING-14): the details of decision 1, and the format decision 
 
 Amended 2026-11-30 (ING-15): `ingot fetch --import <dir>` runs no git process, verifies the bundle against the checkout's own `ingot.lock` with the rules of decision 5, copies only the listed files into `.ingot/import/`, and verifies the copy before it replaces an earlier import. Builds then use `.ingot/import` as they use a vendored tree; a project has one or the other. Importing needs `transport = "import"` in the root manifest, and builds use `.ingot/import` only with the import record that `ingot fetch --import` writes under `INGOT_HOME`, so a committed `.ingot/import` is never used. Export never reads a bundle: it reads git and compares every tree with its locked hash. Trusted export protects the credential, not the confidentiality of the sources from pull-request code; it is not for public repositories or fork pull requests unless the libraries may be disclosed. The worker exports the lock of the protected branch, so a pull request that changes `ingot.lock` has no bundle until it merges.
 
+Amended 2026-12-06 (ING-82): a second, pre-merge worker may export a pull request's lock, read as data at a commit a maintainer approved, under an export policy that Ingot enforces (`ingot fetch --export --policy`); see [ADR-0034](./0034-pre-merge-export.md).
+
 ## Consequences
 
 ### Positive

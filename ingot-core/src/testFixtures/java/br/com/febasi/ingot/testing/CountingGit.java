@@ -29,6 +29,21 @@ public final class CountingGit {
 
     /** Writes the wrapper script and its log into {@code dir}. */
     public static CountingGit create(Path dir) {
+        return create(dir, List.of());
+    }
+
+    /**
+     * Writes a wrapper that runs git with {@code -c <setting>} for each of {@code settings}, as a
+     * user's git configuration would, for example {@code url.<fixture>.insteadOf=https://host/}.
+     */
+    public static CountingGit create(Path dir, List<String> settings) {
+        StringBuilder options = new StringBuilder();
+        for (String s : settings) {
+            if (s.contains("'")) {
+                throw new IllegalArgumentException("a quote in a git setting: " + s);
+            }
+            options.append(" -c '").append(s).append('\'');
+        }
         try {
             Files.createDirectories(dir);
             Path log = dir.resolve("git-calls.log");
@@ -37,7 +52,7 @@ public final class CountingGit {
             Files.writeString(log, "");
             Files.writeString(args, "");
             Files.writeString(script, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '" + Shell.path(log) + "'\nprintf '%s\\n' \"$*\" >> '" + args
-                    + "'\nexec git \"$@\"\n", StandardCharsets.UTF_8);
+                    + "'\nexec git" + options + " \"$@\"\n", StandardCharsets.UTF_8);
             if (!script.toFile().setExecutable(true)) {
                 throw new IOException("cannot make " + script + " executable");
             }

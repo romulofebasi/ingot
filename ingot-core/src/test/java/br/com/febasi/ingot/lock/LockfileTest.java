@@ -81,6 +81,26 @@ class LockfileTest {
     }
 
     @Test
+    void aVersionThatIsNotTheOneItsTagNamesIsRefused() {
+        // ING-82 review: a lock must not call the commit of v0.9.1 version 9.9.9, which would pass for an upgrade.
+        String good = new Lockfile(List.of(DECIMAL)).render();
+        List<String> bad = List.of(
+                good.replace("version = \"0.9.1\"", "version = \"9.9.9\""),
+                good.replace("tag = \"v0.9.1\"", "tag = \"0.9.1\""),
+                good.replace("tag = \"v0.9.1\"", "tag = \"lib/v0.9.1\""),
+                good.replace("version = \"0.9.1\"", "version = \"rev\""));
+        for (String text : bad) {
+            TomlException e = assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", text), text);
+            assertTrue(e.getMessage().contains("is not the version of its tag"), e.getMessage());
+        }
+        // A subdirectory tag prefix, a pre-release and build metadata are versions of their tags.
+        LockEntry pre = new LockEntry("example.com/acme/mono/lib", "2.0.0-rc.1+build.5", "https://example.com/acme/mono.git", "lib",
+                "lib/v2.0.0-rc.1+build.5", "7be27d4f0c1a7e8b9d2c3f4a5b6c7d8e9f0a1b2c", "sha256:" + "4".repeat(64), List.of());
+        Lockfile ok = new Lockfile(List.of(DECIMAL, LIB, pre));
+        assertEquals(ok, Lockfile.parse("ingot.lock", ok.render()));
+    }
+
+    @Test
     void anUnsafeSubdirectoryInALockIsRefused() {
         String text = new Lockfile(List.of(LIB)).render().replace("subdir = \"lib\"", "subdir = \"../lib\"");
         TomlException e = assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", text));
