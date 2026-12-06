@@ -64,8 +64,8 @@ class PrebuiltTest {
         String text = new Lockfile(List.of(e)).render();
 
         assertTrue(text.contains("prebuilt = \"" + s.lockValue() + "\""), text);
-        assertEquals(e, Lockfile.parse("ingot.lock", text).entries().getFirst());
-        assertEquals(s, Prebuilt.Statement.of(Lockfile.parse("ingot.lock", text).entries().getFirst()).orElseThrow());
+        assertEquals(e, Lockfile.parse("ingot.lock", text).entries().get(0));
+        assertEquals(s, Prebuilt.Statement.of(Lockfile.parse("ingot.lock", text).entries().get(0)).orElseThrow());
 
         String unsigned = text.replace("signer = \"" + SIGNER + "\"\n", "");
         assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", unsigned));

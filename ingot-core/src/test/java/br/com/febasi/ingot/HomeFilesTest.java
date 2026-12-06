@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import com.sun.nio.file.ExtendedOpenOption;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.AccessDeniedException;
@@ -15,6 +14,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -400,8 +400,11 @@ class HomeFilesTest {
     void onWindowsADeleteWaitsForAFileAnotherHandleHoldsOpen() throws Exception {
         assumeTrue(HomeFiles.WINDOWS, "only Windows refuses to delete a file that is open without FILE_SHARE_DELETE");
         Path file = Files.writeString(tmp.resolve("held.jar"), "jar");
-        FileChannel held = FileChannel.open(file, StandardOpenOption.READ, ExtendedOpenOption.NOSHARE_DELETE);
-        Thread release = Thread.ofVirtual().start(() -> {
+        // com.sun.nio.file.ExtendedOpenOption (jdk.unsupported), looked up by name: javac --release
+        // warns about it without a lint key that could silence the warning.
+        OpenOption noShareDelete = (OpenOption) Class.forName("com.sun.nio.file.ExtendedOpenOption").getField("NOSHARE_DELETE").get(null);
+        FileChannel held = FileChannel.open(file, StandardOpenOption.READ, noShareDelete);
+        Thread release = br.com.febasi.ingot.parallel.Threads.start(() -> {
             try {
                 Thread.sleep(150);
                 held.close();

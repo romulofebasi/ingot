@@ -61,7 +61,7 @@ public final class Batch<R> implements AutoCloseable {
             return;
         }
         pending = null;
-        executor = items.isEmpty() ? null : Executors.newVirtualThreadPerTaskExecutor();
+        executor = items.isEmpty() ? null : Threads.perTask();
         for (Map.Entry<String, List<Integer>> g : groups.entrySet()) {
             Semaphore permits = parallel.permits(g.getKey());
             executor.execute(() -> {
@@ -95,7 +95,7 @@ public final class Batch<R> implements AutoCloseable {
         List<Runnable> notices = new ArrayList<>();
         try {
             Object[] result = new Object[1];
-            ScopedValue.where(Parallel.NOTICES, notices).run(() -> result[0] = work.apply(item));
+            Parallel.withNotices(notices, () -> result[0] = work.apply(item));
             @SuppressWarnings("unchecked")
             R value = (R) result[0];
             slots.get(i).complete(new Done<>(value, notices));
@@ -141,12 +141,19 @@ public final class Batch<R> implements AutoCloseable {
 
     /** Waits for item {@code i} and returns its result, or throws its failure unchanged. */
     public R value(int i) {
-        return switch (await(i)) {
-            case Done<R> d -> d.value();
-            case Failed<R> f -> throw rethrow(f.error());
-            case Skipped<R> s -> throw new IllegalStateException("item " + i + " was not run: an earlier item of its repository "
+        // An instanceof chain, not a pattern switch: the core compiles for Java 17 (ADR-0031).
+        Outcome<R> o = await(i);
+        if (o instanceof Done<R> d) {
+            return d.value();
+        }
+        if (o instanceof Failed<R> f) {
+            throw rethrow(f.error());
+        }
+        if (o instanceof Skipped<R>) {
+            throw new IllegalStateException("item " + i + " was not run: an earlier item of its repository "
                     + "failed or the batch was closed, so a caller reading in order never reaches it");
-        };
+        }
+        throw new AssertionError(o);
     }
 
     /** {@link #report} then {@link #value}. */
@@ -170,7 +177,7 @@ public final class Batch<R> implements AutoCloseable {
     public void close() {
         if (executor != null) {
             executor.shutdownNow();
-            executor.close();
+            Threads.close(executor);
         }
     }
 }

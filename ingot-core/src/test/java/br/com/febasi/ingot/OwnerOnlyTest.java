@@ -196,7 +196,7 @@ class OwnerOnlyTest {
         UserPrincipalLookupService lookup = tmp.getFileSystem().getUserPrincipalLookupService();
         for (OwnerOnly.WellKnown w : List.of(OwnerOnly.ADMINISTRATORS, OwnerOnly.LOCAL_SYSTEM, OwnerOnly.TRUSTED_INSTALLER)) {
             // The JDK does not resolve SID strings (CI evidence, ING-65); a name that does is used instead.
-            assertEquals(lookup.lookupPrincipalByName(w.names().getLast()), OwnerOnly.find(lookup::lookupPrincipalByName, w), w.sid());
+            assertEquals(lookup.lookupPrincipalByName(w.names().stream().reduce((a, b) -> b).orElseThrow()), OwnerOnly.find(lookup::lookupPrincipalByName, w), w.sid());
         }
     }
 

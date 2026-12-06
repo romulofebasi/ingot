@@ -118,7 +118,7 @@ class CatFileTest {
         CatFile reader = CatFile.start(silent(), tmp);
         try {
             CompletableFuture<Throwable> failure = new CompletableFuture<>();
-            Thread t = Thread.ofVirtual().start(() -> {
+            Thread t = br.com.febasi.ingot.parallel.Threads.start(() -> {
                 try {
                     reader.read("HEAD");
                     failure.complete(null);
@@ -163,6 +163,7 @@ class CatFileTest {
     }
 
     @Test
+    @SuppressWarnings("try") // only closed: no unnamed variable on Java 17 (ADR-0031)
     void aSessionKeepsOneReaderPerMirrorAndCloseEndsIt() {
         GitFixture repo = repo();
         String commit = repo.git("rev-parse", "HEAD").strip();
@@ -171,8 +172,8 @@ class CatFileTest {
         GitSource source = new GitSource(tmp.resolve("home"), git.runner(), m -> {});
         source.versions(ref);
         git.reset();
-        try (PackageSource.Session _ = source.session()) {
-            try (PackageSource.Session _ = source.offline().orElseThrow().session()) {
+        try (PackageSource.Session outer = source.session()) {
+            try (PackageSource.Session inner = source.offline().orElseThrow().session()) {
                 source.manifest(ref, commit);
                 source.offline().orElseThrow().manifest(ref, commit);
             }

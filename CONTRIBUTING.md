@@ -140,6 +140,15 @@ scheduled history lives on the `bench-results` branch; never commit to it by han
 ## Architecture rules
 
 - `ingot-core` uses the JDK only ([ADR-0005](docs/adr/0005-jdk-only-core-and-system-git.md)).
+- `ingot-core` compiles for Java 17, because the Gradle plugin and the Maven extension load it
+  into the build's own JVM ([ADR-0031](docs/adr/0031-bridge-runtime-baseline.md)): no pattern
+  switch, record pattern, unnamed variable, `SequencedCollection` method or `ScopedValue`.
+  Every thread it starts comes from `parallel.Threads`; no other code there creates a thread or
+  an executor.
+- No blocking call under `synchronized`: never run git or another process, wait for I/O, `join`,
+  `get` a future or sleep while holding a monitor. Use a `ReentrantLock` instead. Before Java 24
+  a virtual thread that blocks under a monitor pins its carrier, and enough pinned carriers
+  stop the threads that drain git's pipes, so git never ends.
 - Integrations consume `ingot.model/1` or the core API ([ADR-0006](docs/adr/0006-ingot-model-integration-contract.md)).
 - A new decision gets an ADR in `docs/adr/` and a row in its index.
 

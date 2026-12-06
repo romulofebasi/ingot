@@ -54,7 +54,7 @@ class OutputCacheTest {
     @BeforeEach
     void graph() throws IOException {
         decimal = GitFixture.create(tmp.resolve("decimal"));
-        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.manifest(GitFixture.compiledManifest("decimal"));
         decimal.file("src/main/java/com/acme/decimal/Decimal.java", """
                 package com.acme.decimal;
 
@@ -73,7 +73,7 @@ class OutputCacheTest {
         decimal.tag("v0.9.1");
 
         money = GitFixture.create(tmp.resolve("money"));
-        money.manifest(GitFixture.packageManifest("money",
+        money.manifest(GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
         money.file("src/main/java/com/acme/money/Money.java", """
                 package com.acme.money;
@@ -192,17 +192,17 @@ class OutputCacheTest {
     void theKeyChangesWithTheRelease() throws Exception {
         OutputCache cache = cache(JDK);
         Map<String, Output> before = plan(cache, project("billing", null));
-        decimal.manifest("[package]\nname = \"decimal\"\njava = \"21\"\n");
-        decimal.commit("java 21");
+        decimal.manifest("[package]\nname = \"decimal\"\njava = \"11\"\n");
+        decimal.commit("java 11");
         decimal.tag("v0.9.2");
         Map<String, Output> after = plan(cache, project("ledger", "0.9.2"));
 
-        assertEquals("21", after.get(DECIMAL).release());
+        assertEquals("11", after.get(DECIMAL).release());
         assertNotEquals(before.get(DECIMAL).key(), after.get(DECIMAL).key());
         cache.ensure(after.get(MONEY), after);
         try (JarFile jar = new JarFile(jar(cache, after.get(DECIMAL)).toFile())) {
             byte[] header = jar.getInputStream(jar.getEntry("com/acme/decimal/Decimal.class")).readNBytes(8);
-            assertEquals(65, header[7], "class file major version 65 is Java 21");
+            assertEquals(55, header[7], "class file major version 55 is Java 11");
         }
     }
 
@@ -245,7 +245,7 @@ class OutputCacheTest {
                 outputs.add(f.get());
             }
             OutputCache cache = cache(JDK);
-            Output m = outputs.getFirst();
+            Output m = outputs.get(0);
             assertTrue(cache.verify(m), "the published entry is complete");
             assertEquals(2, cache.usage().entries());
             assertEquals(0, cache.usage().temporary(), "every loser removed its temporary directory");
@@ -283,7 +283,7 @@ class OutputCacheTest {
 
         IngotException e = assertThrows(IngotException.class, () -> cache.ensure(plan.get(MONEY), plan));
 
-        assertTrue(e.getMessage().startsWith("cannot compile " + DECIMAL + " 0.9.3 (javac --release 25 of "), e.getMessage());
+        assertTrue(e.getMessage().startsWith("cannot compile " + DECIMAL + " 0.9.3 (javac --release 17 of "), e.getMessage());
         assertTrue(e.getMessage().contains("src/main/java/com/acme/decimal/Broken.java:3: error: "), e.getMessage());
         assertFalse(cache.present(plan.get(DECIMAL)));
         assertFalse(cache.present(plan.get(MONEY)));
@@ -304,7 +304,7 @@ class OutputCacheTest {
 
         assertFalse(cache.verify(m));
 
-        assertTrue(warnings.getLast().contains("was changed: " + m.jar() + " does not match its recorded SHA-256"), warnings.toString());
+        assertTrue(warnings.get(warnings.size() - 1).contains("was changed: " + m.jar() + " does not match its recorded SHA-256"), warnings.toString());
         assertFalse(cache.present(m));
         assertTrue(cache.ensure(m, plan));
         assertArrayEquals(good, Files.readAllBytes(jar(cache, m)));
@@ -319,7 +319,7 @@ class OutputCacheTest {
         Path helperClasses = tmp.resolve("helper-classes");
         assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", helperClasses.toString(),
                 helperSources.toString()));
-        decimal.manifest(GitFixture.packageManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
+        decimal.manifest(GitFixture.compiledManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
         decimal.file("src/main/java/com/acme/decimal/Greeting.java",
                 "package com.acme.decimal; public final class Greeting { public static String text() { return com.acme.helper.Helper.hi(); } }\n");
         decimal.commit("helper");
@@ -385,7 +385,7 @@ class OutputCacheTest {
                     Set.copyOf(files.map(p -> p.getFileName().toString()).toList()));
         }
         String module = Files.readString(version.resolve("money-1.4.0.module"));
-        assertTrue(module.contains("\"org.gradle.jvm.version\": 25"), module);
+        assertTrue(module.contains("\"org.gradle.jvm.version\": 17"), module);
         assertTrue(module.contains("\"sha256\": \"" + OutputCache.sha256(Files.readAllBytes(version.resolve("money-1.4.0.jar")))
                 + "\""), module);
         assertEquals(m, Output.decode(m.encode()));

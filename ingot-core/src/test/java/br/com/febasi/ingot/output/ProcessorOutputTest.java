@@ -64,7 +64,7 @@ class ProcessorOutputTest {
         String[][] releases = {{"v1.0.0", "1.0.0", ""}, {"v1.1.0", "1.1.0", ""},
                 {"v1.2.0", "1.1.0", "processor-options = { \"gen.greeting\" = \"ola\" }\n"}};
         for (String[] r : releases) {
-            money.manifest("[package]\nname = \"money\"\n\n[build]\nannotation-processors = [\"" + ProcessorFixture.coordinate(r[1])
+            money.manifest("[package]\nname = \"money\"\njava = \"17\"\n\n[build]\nannotation-processors = [\"" + ProcessorFixture.coordinate(r[1])
                     + "\"]\n" + r[2]);
             money.commit("money " + r[0]);
             money.tag(r[0]);
@@ -74,7 +74,7 @@ class ProcessorOutputTest {
 
     private Map<String, Output> plan(Path home, GitFixture money, String version) throws IOException {
         GitFixture billing = GitFixture.create(tmp.resolve("billing-" + version + "-" + home.getFileName()));
-        billing.manifest(GitFixture.packageManifest("billing",
+        billing.manifest(GitFixture.compiledManifest("billing",
                 "\"" + MONEY + "\" = { version = \"" + version + "\", git = \"" + money.url() + "\" }"));
         billing.file("src/main/java/com/acme/billing/Billing.java",
                 "package com.acme.billing; public final class Billing { public static String m() { return com.acme.money.Money.generated(); } }\n");

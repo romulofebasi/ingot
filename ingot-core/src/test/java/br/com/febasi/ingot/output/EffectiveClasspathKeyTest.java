@@ -47,13 +47,13 @@ class EffectiveClasspathKeyTest {
         helper1 = helper("1.0.0", 1);
         helper2 = helper("2.0.0", 2);
         GitFixture decimal = GitFixture.create(tmp.resolve("decimal"));
-        decimal.manifest(GitFixture.packageManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
+        decimal.manifest(GitFixture.compiledManifest("decimal", "\"maven:com.acme:helper\" = \"1.0.0\""));
         decimal.file("src/main/java/com/acme/decimal/Decimal.java",
                 "package com.acme.decimal; public class Decimal { public static int v() { return com.acme.helper.Helper.VERSION; } }\n");
         decimal.commit("decimal");
         decimal.tag("v0.9.0");
         GitFixture money = GitFixture.create(tmp.resolve("money"));
-        money.manifest(GitFixture.packageManifest("money",
+        money.manifest(GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
         money.file("src/main/java/com/acme/money/Money.java",
                 "package com.acme.money; public class Money { public static int v() { return com.acme.decimal.Decimal.v(); } }\n");
@@ -74,7 +74,7 @@ class EffectiveClasspathKeyTest {
     @Test
     void theKeyOfAPackageWithoutMavenArtifactsStaysThePlannedOne() throws Exception {
         GitFixture alone = GitFixture.create(tmp.resolve("alone"));
-        alone.manifest(GitFixture.packageManifest("alone"));
+        alone.manifest(GitFixture.compiledManifest("alone"));
         alone.file("src/main/java/com/acme/alone/A.java", "package com.acme.alone; public class A {}\n");
         alone.commit("alone");
         alone.tag("v1.0.0");
@@ -201,7 +201,7 @@ class EffectiveClasspathKeyTest {
         assertEquals(List.of("package " + d.module() + " " + d.key()), byModule.lines());
         assertEquals(byOutput.lines(), byModule.lines());
         assertEquals(Map.of(d.module(), d.key()), OutputCache.packageKeys(OutputCache.effective(plan.get(MONEY), byModule.lines())));
-        assertTrue(new CompileClasspath().module("com.acme:helper", "1.0.0", helper1, cache.root()).lines().getFirst()
+        assertTrue(new CompileClasspath().module("com.acme:helper", "1.0.0", helper1, cache.root()).lines().get(0)
                 .startsWith("maven com.acme:helper 1.0.0 sha256:"));
     }
 

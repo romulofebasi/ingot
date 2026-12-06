@@ -207,8 +207,9 @@ public final class Resolver {
      * One session of the source spans the resolution, so the reads of each repository share
      * what the source keeps open (ING-56).
      */
+    @SuppressWarnings("try") // only closed: no unnamed variable on Java 17 (ADR-0031)
     private Outcome resolve(Manifest root, Set<String> local, List<Edge> edges) {
-        try (PackageSource.Session _ = source.session(); Ahead ahead = ahead(root, local)) {
+        try (PackageSource.Session session = source.session(); Ahead ahead = ahead(root, local)) {
             return traverse(root, local, edges, ahead);
         }
     }
@@ -549,16 +550,19 @@ public final class Resolver {
                 ref -> ahead != null ? new Listing(ahead.versions(ref), false)
                         : list(ref, wanted.get(ref.path()), tryCache.get(ref.path())))) {
             for (Step s : steps) {
-                switch (s) {
-                    case Report r -> r.notices().run();
-                    case Lookup l -> {
-                        Listing all = batch.get(index.get(l.want().ref().path()));
-                        if (!all.settled()) {
-                            online.add(l.want().ref().url());
-                        }
-                        next.add(new Node(l.want().ref().path(), find(l.want(), all.tags()), l.want().chain(), all.settled()));
+                // An instanceof chain, not a pattern switch: the core compiles for Java 17 (ADR-0031).
+                if (s instanceof Report r) {
+                    r.notices().run();
+                } else if (s instanceof Lookup l) {
+                    Listing all = batch.get(index.get(l.want().ref().path()));
+                    if (!all.settled()) {
+                        online.add(l.want().ref().url());
                     }
-                    case Fail f -> throw f.error();
+                    next.add(new Node(l.want().ref().path(), find(l.want(), all.tags()), l.want().chain(), all.settled()));
+                } else if (s instanceof Fail f) {
+                    throw f.error();
+                } else {
+                    throw new AssertionError(s);
                 }
             }
         }

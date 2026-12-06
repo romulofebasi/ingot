@@ -307,7 +307,10 @@ public final class OutputTransport {
         if (candidates.isEmpty()) {
             return 0;
         }
-        Collections.shuffle(candidates, random);
+        // Collections.shuffle(List, RandomGenerator) is Java 21: the same Fisher-Yates shuffle.
+        for (int i = candidates.size() - 1; i > 0; i--) {
+            Collections.swap(candidates, i, random.nextInt(i + 1));
+        }
         Path scratch = home.resolve(OutputCache.DIRECTORY).resolve("tmp")
                 .resolve("check-" + Long.toHexString(ProcessHandle.current().pid()) + "-" + Long.toHexString(random.nextLong()));
         Map<String, Path> compiled = new HashMap<>();

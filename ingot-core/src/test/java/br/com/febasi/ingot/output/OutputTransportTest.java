@@ -76,12 +76,12 @@ class OutputTransportTest {
     /** A worker home with both packages compiled and exported, and a clean CI home with the sources imported. */
     private Fixture fixture() throws Exception {
         GitFixture decimal = GitFixture.create(tmp.resolve("decimal"));
-        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.manifest(GitFixture.compiledManifest("decimal"));
         decimal.file("src/main/java/com/acme/decimal/Decimal.java", "package com.acme.decimal; public class Decimal {}\n");
         decimal.commit("decimal");
         decimal.tag("v0.9.0");
         GitFixture money = GitFixture.create(tmp.resolve("money"));
-        money.manifest(GitFixture.packageManifest("money",
+        money.manifest(GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
         money.file("src/main/java/com/acme/money/Money.java",
                 "package com.acme.money; public class Money { com.acme.decimal.Decimal d; }\n");

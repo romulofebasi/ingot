@@ -23,6 +23,28 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
 }
 
+// The modules the bridges load compile for an older release than the rest (ADR-0031), still with
+// the JDK 25 toolchain: one JDK builds everything (ADR-0007). ING-100 adds the Gradle plugin, the
+// Maven extension and ingot-maven-resolver to this set.
+val bridgeModules = setOf("ingot-core")
+if (project.name in bridgeModules) {
+    val bridgeRelease = providers.gradleProperty("ingot.bridgeRelease").map(String::toInt).get()
+    tasks.withType<JavaCompile>().configureEach {
+        options.release = bridgeRelease
+    }
+    // -Pingot.bridgeTestJava=17 runs the tests on that JDK (a Gradle toolchain), so the floor is
+    // tested, not only compiled: --release does not catch reflection or pinning.
+    providers.gradleProperty("ingot.bridgeTestJava").map(String::toInt).orNull?.let { testJava ->
+        val launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(testJava) }
+        tasks.withType<Test>().configureEach { javaLauncher = launcher }
+    }
+    // -Pingot.testJvmArgs="-Dingot.threads=virtual -Djdk.virtualThreadScheduler.parallelism=2
+    // -Djdk.tracePinnedThreads=full" runs the tests under pinning detection (ADR-0031).
+    providers.gradleProperty("ingot.testJvmArgs").orNull?.let { args ->
+        tasks.withType<Test>().configureEach { jvmArgs(args.split(" ").filter(String::isNotBlank)) }
+    }
+}
+
 tasks.withType<Javadoc>().configureEach {
     (options as StandardJavadocDocletOptions).addBooleanOption("Xdoclint:all,-missing", true)
 }
