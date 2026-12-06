@@ -75,3 +75,13 @@ jobs:
             */build/reports/tests/
             */build/test-results/
           retention-days: 7
+
+      # The JUnit XML of every run, green ones too: it shows which tests ran on Windows and which
+      # an assumption skipped there (ING-104). Small; the HTML reports stay failure-only.
+      - name: Test results
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-test-results
+          path: "*/build/test-results/"
+          retention-days: 7
