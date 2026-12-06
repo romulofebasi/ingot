@@ -438,7 +438,7 @@ subdirectories, then every file in one request; files, modes and the order are t
 
 A **bundle** is a directory of locked package trees with an `ingot.provenance` record
 ([bundle.md](bundle.md)). `ingot vendor` writes one into `vendor/ingot/` of the project
-([vendor.md](vendor.md)); `ingot fetch --export` writes one for a credentialless job, which
+([vendor.md](vendor.md)); `ingot fetch --export` writes one for a job without the libraries' git credentials, which
 checks it and copies it into `.ingot/import/` with `ingot fetch --import`
 ([trusted-export.md](trusted-export.md)). When a bundle matches `ingot.lock`, the `Workspace` puts a
 `BundleSource` in front of the git source: locked commits are served from the bundle, after

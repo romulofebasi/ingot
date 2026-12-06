@@ -269,11 +269,12 @@ What it does not guarantee:
 A credential in a workflow that a pull request can modify can be read by that pull
 request. For private dependencies in CI, follow
 [ADR-0008](adr/0008-private-libraries-vendor-and-export.md): vendor the sources, or let a
-protected worker export a verified bundle to the credentialless job.
+protected worker export a verified bundle to a job without the libraries' git credentials
+([pull request builds](pr-builds.md)).
 
-With the trusted export, the pull-request job holds no credential (it can still read the
-imported sources, so it is not for public repositories or fork pull requests unless the
-libraries may be disclosed), and
+With the trusted export, the pull-request job holds no library credential, only the platform's
+scoped token (it can still read the imported sources, so it is not for public repositories or
+fork pull requests unless the libraries may be disclosed), and
 `ingot fetch --import` checks the bundle against the checkout's `ingot.lock` before anything
 builds from it ([trusted-export.md](trusted-export.md#threat-model)).
 

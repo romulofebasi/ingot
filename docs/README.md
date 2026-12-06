@@ -43,10 +43,11 @@ grouped by what you are doing.
 
 | Guide | For |
 | :-- | :-- |
-| [CI recipes](ci.md) | Locked builds, the moved-tag watch and update pull requests |
+| [CI recipes](ci.md) | First the choice for private libraries in pull requests, then locked builds, the moved-tag watch and update pull requests |
 | [Cache directories](cache.md) | `ingot store export` and `import` for CI and team caches, with a GitHub Actions example |
 | [Vendoring](vendor.md) | `ingot vendor`, builds without credentials |
-| [Trusted export](trusted-export.md) | Private packages in credentialless pull-request CI, with a GitHub Actions example |
+| [Pull request builds](pr-builds.md) | Pull request builds without the libraries' git credentials: vendoring, trusted export or caches, the limits, and the end-to-end run |
+| [Trusted export](trusted-export.md) | The worker, the import and the pre-merge export, with GitHub Actions workflows |
 | [Bundles and `ingot.provenance`](bundle.md) | The bundle format and its verification |
 | [The store](store.md) | The content-addressed store, link modes and `ingot store prune` |
 
