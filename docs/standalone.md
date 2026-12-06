@@ -135,12 +135,21 @@ artifact that only another member declared. Declare what you use.
 
 ### Modules
 
-A package or member with `src/main/java/module-info.java` is compiled as that module: its compile
-class path above becomes the module path, and its descriptor `requires` what it uses by module
-name. A git package or member with its own `module-info.java` is that module; one with
-`[package] module` is an automatic module of that name; any other jar is an automatic module
-named after its file. A package without `module-info.java` compiles on the class path, where a
-modular dependency is an ordinary jar.
+A package or member with `src/main/java/module-info.java` is compiled as that module, and its
+descriptor `requires` what it uses by module name. A git package or member with its own
+`module-info.java` is that module; one with `[package] module` is an automatic module of that
+name; any other jar is an automatic module named after its file (`util-1.0.0.jar` is `util`).
+The jars of the compile class path above that the descriptor requires, directly or through the
+descriptors of the modules it requires, go on the module path; the rest stay on the class path,
+which automatic modules read. So a jar the module does not require cannot break its compile, even
+when two jars share a name, a file name is no module name, or two jars split a package. A package
+without `module-info.java` compiles on the class path, where a modular dependency is an ordinary
+jar.
+
+When the descriptor requires a name two jars share, the build fails and names both; when a
+required module is missing, javac's error is followed by the module names the jars have. Give a
+git package a name with `[package] module`. Only `src/main/java/module-info.java` is a descriptor,
+and a module's `src/main/java` must hold no links: javac reads it through the source path.
 
 Only compilation follows the descriptor. Tests, `ingot run` and `ingot package` use the class
 path, where the descriptor is ignored, so the program runs in the unnamed module. The jars keep

@@ -247,6 +247,118 @@ class StandaloneBuildTest {
         assertTrue(e.getMessage().contains("package money is not visible"), e.getMessage());
     }
 
+    /** A git package {@code example.com/<owner>/<name>} 1.0.0 named {@code name}, with {@code module} unless null, and one class. */
+    private GitFixture modulePackage(String owner, String name, String module, String type, String body) {
+        GitFixture f = GitFixture.create(tmp.resolve("repos").resolve(owner).resolve(name));
+        f.manifest("[package]\nname = \"" + name + "\"\n" + (module == null ? "" : "module = \"" + module + "\"\n"));
+        f.file("src/main/java/" + type.replace('.', '/') + ".java", Samples.type(type, body));
+        f.commit(name);
+        f.tag("v1.0.0");
+        return f;
+    }
+
+    private static String dependency(String path, GitFixture f) {
+        return "\"" + path + "\" = { version = \"1.0.0\", git = \"" + f.url() + "\" }";
+    }
+
+    private void modularApp(String dependencies, String descriptor, String main) throws IOException {
+        manifest(app, "name = \"app\"\nmain = \"app.App\"", dependencies, "");
+        write(app, "src/main/java/module-info.java", descriptor);
+        write(app, "src/main/java/app/App.java", Samples.type("app.App",
+                "public static void main(String[] args) { System.out.println(" + main + "); }"));
+    }
+
+    @Test
+    void aModuleRequiresOneOfTwoAutomaticModulesThatSplitAPackage() throws Exception {
+        // Review of ING-110: with every jar on the module path, javac failed with "reads package
+        // shared from both". Only what the descriptor requires is a module; the rest stays on the class path.
+        GitFixture a = modulePackage("acme", "a", "com.acme.a", "shared.A", "public static String a() { return \"a\"; }");
+        GitFixture b = modulePackage("acme", "b", "com.acme.b", "shared.B", "public static String b() { return \"b\"; }");
+        modularApp(dependency("example.com/acme/a", a) + "\n" + dependency("example.com/acme/b", b),
+                "module com.acme.app {\n    requires com.acme.a;\n}\n", "shared.A.a()");
+
+        assertEquals(0, standalone(app).run(StandaloneBuild.Options.DEFAULT, null, List.of()), errors());
+        assertEquals("a", output().strip());
+    }
+
+    @Test
+    void twoPackagesWhoseJarsShareAFileNameDoNotBreakAModuleThatRequiresNeither() throws Exception {
+        // Both jars are util-1.0.0.jar in the output cache, so both would be the automatic module "util".
+        GitFixture x = modulePackage("x", "util", null, "x.X", "public static String x() { return \"x\"; }");
+        GitFixture y = modulePackage("y", "util", null, "y.Y", "public static String y() { return \"y\"; }");
+        modularApp(dependency("example.com/x/util", x) + "\n" + dependency("example.com/y/util", y),
+                "module com.acme.app {}\n", "\"alone\"");
+
+        assertEquals(0, standalone(app).run(StandaloneBuild.Options.DEFAULT, null, List.of()), errors());
+        assertEquals("alone", output().strip());
+    }
+
+    @Test
+    void requiringANameTwoJarsShareSaysWhichAndHowToRenameThem() throws Exception {
+        GitFixture x = modulePackage("x", "util", null, "x.X", "");
+        GitFixture y = modulePackage("y", "util", null, "y.Y", "");
+        modularApp(dependency("example.com/x/util", x) + "\n" + dependency("example.com/y/util", y),
+                "module com.acme.app {\n    requires util;\n}\n", "\"never\"");
+
+        IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
+
+        assertTrue(e.getMessage().contains("two jars of the compile class path are the module util"), e.getMessage());
+        assertTrue(e.getMessage().contains("[package] module"), e.getMessage());
+    }
+
+    @Test
+    void aMavenJarWhoseFileNameIsNoModuleNameStaysOnTheClassPath() throws Exception {
+        // "native" is a keyword, so native-utils-1.0.jar has no automatic module name.
+        repo.artifact("com.example", "native-utils", "1.0").jar(Samples.jar(tmp.resolve("work"),
+                Map.of("nat.Utils", Samples.type("nat.Utils", "")), List.of(), Map.of())).publish();
+        modularApp("\"maven:com.example:native-utils\" = \"1.0\"", "module com.acme.app {}\n", "\"plain\"");
+
+        assertEquals(0, standalone(app).run(StandaloneBuild.Options.DEFAULT, null, List.of()), errors());
+        assertEquals("plain", output().strip());
+    }
+
+    @Test
+    void aMissingRequiredModuleNamesTheModulesThereAre() throws Exception {
+        GitFixture a = modulePackage("acme", "a", "com.acme.a", "shared.A", "");
+        modularApp(dependency("example.com/acme/a", a), "module com.acme.app {\n    requires com.acme.missing;\n}\n", "\"never\"");
+
+        IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
+
+        assertTrue(e.getMessage().contains("module not found: com.acme.missing"), e.getMessage());
+        assertTrue(e.getMessage().contains("com.acme.a"), "the hint lists the modules on the path: " + e.getMessage());
+        assertTrue(e.getMessage().contains("[package] module"), e.getMessage());
+    }
+
+    @Test
+    void aDescriptorOutsideSrcMainJavaIsAnError() throws Exception {
+        manifest(app, "name = \"app\"", "", "");
+        write(app, "src/main/java/app/module-info.java", "module com.acme.app {}\n");
+        write(app, "src/main/java/app/App.java", Samples.type("app.App", ""));
+
+        IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
+
+        assertTrue(e.getMessage().contains("src/main/java/app/module-info.java"), e.getMessage());
+        assertTrue(e.getMessage().contains("only src/main/java/module-info.java"), e.getMessage());
+    }
+
+    @Test
+    void aModuleWithALinkedSourceIsAnError() throws Exception {
+        manifest(app, "name = \"app\"", "", "");
+        write(app, "src/main/java/module-info.java", "module com.acme.app {}\n");
+        write(app, "elsewhere/Linked.java", Samples.type("app.Linked", ""));
+        Files.createDirectories(app.resolve("src/main/java/app"));
+        try {
+            Files.createSymbolicLink(app.resolve("src/main/java/app/Linked.java"), app.resolve("elsewhere/Linked.java"));
+        } catch (UnsupportedOperationException | IOException e) {
+            org.junit.jupiter.api.Assumptions.abort("this system cannot create symbolic links: " + e.getMessage());
+        }
+        write(app, "src/main/java/app/App.java", Samples.type("app.App", "static Linked l;"));
+
+        IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
+
+        assertTrue(e.getMessage().contains("src/main/java/app/Linked.java is a link"), e.getMessage());
+    }
+
     @Test
     void anUnchangedBuildIsSkippedAndEveryInputChangeCompilesAgain() throws Exception {
         application();

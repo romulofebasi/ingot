@@ -23,9 +23,9 @@ import javax.tools.ToolProvider;
  * {@code javax.tools} in the calling thread, with the compile recipe of binary mode (ING-32):
  * {@code --release <java> -g -encoding UTF-8}, no implicit source path, and annotation
  * processing off ({@code -proc:none}) unless a processor path is given. Sources with a
- * {@code module-info.java} compile as that module, with the dependencies on the module path and
- * the descriptor's directory as the source path (ING-110), as binary mode compiles a git package
- * with one; other sources compile on the class path.
+ * {@code src/main/java/module-info.java} compile as that module, with the descriptor's directory
+ * as the source path (ING-110), as binary mode compiles a git package with one, and the jars it
+ * requires on the module path ({@link ModulePath}); other sources compile on the class path.
  *
  * <p>The processor path is that of the package's declared annotation processors (ADR-0020),
  * checked against {@code ingot.lock}; it is empty for a package without them, so no code from a
@@ -86,12 +86,22 @@ final class Javac {
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         Path descriptor = sources.stream().filter(p -> p.getFileName().toString().equals("module-info.java")).findFirst().orElse(null);
         boolean module = descriptor != null;
+        ModulePath path = null;
+        if (module) {
+            ModulePath.requireLayout(root, descriptor);
+            path = ModulePath.of(descriptor, classpath);
+        }
         List<String> arguments = module ? sourcePath(options, descriptor.toAbsolutePath().getParent()) : options;
         StringWriter notes = new StringWriter();
         boolean ok;
         try (StandardJavaFileManager files = javac.getStandardFileManager(diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
             Files.createDirectories(classes);
-            files.setLocationFromPaths(module ? StandardLocation.MODULE_PATH : StandardLocation.CLASS_PATH, classpath);
+            if (module) {
+                files.setLocationFromPaths(StandardLocation.MODULE_PATH, path.modules());
+                files.setLocationFromPaths(StandardLocation.CLASS_PATH, path.classpath());
+            } else {
+                files.setLocationFromPaths(StandardLocation.CLASS_PATH, classpath);
+            }
             files.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(classes));
             if (options.contains("-processorpath")) {
                 // Sources processors generate go next to the classes, not into them (ADR-0020).
@@ -115,7 +125,7 @@ final class Javac {
             if (errors.isEmpty()) {
                 errors.add("  " + notes.toString().strip());
             }
-            String hint = processorHint(classpath, options);
+            String hint = processorHint(classpath, options) + (module ? path.hint(errors) : "");
             throw new IngotException("cannot compile " + what + " (javac " + String.join(" ", options.subList(0, 2)) + " of "
                     + compilerId() + "):\n" + String.join("\n", errors) + hint);
         }
@@ -128,8 +138,12 @@ final class Javac {
      * already. The fingerprint keeps the options without it, so it holds no absolute path.
      */
     private static List<String> sourcePath(List<String> options, Path root) {
+        int at = options.indexOf("-sourcepath");
+        if (at < 0 || at + 1 >= options.size()) {
+            throw new IllegalStateException("the compile options have no -sourcepath to set: " + options);
+        }
         List<String> out = new ArrayList<>(options);
-        out.set(out.indexOf("-sourcepath") + 1, root.toString());
+        out.set(at + 1, root.toString());
         return out;
     }
 
