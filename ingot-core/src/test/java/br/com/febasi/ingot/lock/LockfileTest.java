@@ -101,6 +101,32 @@ class LockfileTest {
     }
 
     @Test
+    void aPreReleaseWithBuildMetadataAtTheRootRoundTrips() {
+        // ING-83 review of ING-82: the version-tag check keeps v1.0.0-rc.1+b, metadata included.
+        String text = """
+                lock-version = 1
+
+                [[package]]
+                path = "example.com/acme/rc"
+                version = "1.0.0-rc.1+b"
+                source = "https://example.com/acme/rc.git"
+                tag = "v1.0.0-rc.1+b"
+                commit = "8be27d4f0c1a7e8b9d2c3f4a5b6c7d8e9f0a1b2c"
+                hash = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+                dependencies = []
+                """;
+        Lockfile lock = Lockfile.parse("ingot.lock", text);
+        LockEntry rc = lock.find("example.com/acme/rc").orElseThrow();
+        assertEquals("1.0.0-rc.1+b", rc.version());
+        assertEquals("v1.0.0-rc.1+b", rc.tag());
+        assertEquals(lock, Lockfile.parse("ingot.lock", lock.render()));
+        assertTrue(lock.render().endsWith(text.substring(text.indexOf("[[package]]"))), lock.render());
+        // Without the build metadata the version is another string than the tag's: refused.
+        assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", text.replace("version = \"1.0.0-rc.1+b\"",
+                "version = \"1.0.0-rc.1\"")));
+    }
+
+    @Test
     void anUnsafeSubdirectoryInALockIsRefused() {
         String text = new Lockfile(List.of(LIB)).render().replace("subdir = \"lib\"", "subdir = \"../lib\"");
         TomlException e = assertThrows(TomlException.class, () -> Lockfile.parse("ingot.lock", text));
