@@ -53,15 +53,31 @@ jobs:
       - name: Gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      # ThreadsTest asserts that the test JVM starts the threads the property chose, so the
-      # forced virtual path cannot silently fall back to platform threads.
+      # --info logs the command line of every test JVM, so the next step can check that the
+      # tests ran on JDK 21 with the flags: without them they would pass on platform threads.
       - name: Tests, virtual threads forced, two carriers
-        run: >-
-          ./gradlew --no-daemon
-          -Pingot.bridgeTestJava=21
-          -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64
-          "-Pingot.testJvmArgs=-Dingot.threads=virtual -Djdk.virtualThreadScheduler.parallelism=2 -Djdk.tracePinnedThreads=full"
-          :ingot-core:test :ingot-maven-resolver:test
+        run: |
+          status=0
+          ./gradlew --no-daemon --info \
+            -Pingot.bridgeTestJava=21 \
+            -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64 \
+            "-Pingot.testJvmArgs=-Dingot.threads=virtual -Djdk.virtualThreadScheduler.parallelism=2 -Djdk.tracePinnedThreads=full" \
+            :ingot-core:test :ingot-maven-resolver:test > gradle.log 2>&1 || status=$?
+          grep -E '^> Task |tests completed|BUILD|FAILED' gradle.log
+          exit "$status"
+
+      - name: The test JVMs ran on JDK 21 with the flags
+        run: |
+          grep "Starting process 'Gradle Test Executor" gradle.log > executors.txt || true
+          cut -c1-400 executors.txt
+          [ -s executors.txt ] || { echo "::error title=Pinning::no test JVM found in the log"; exit 1; }
+          for want in "$JAVA_HOME_21_X64/bin/java" -Dingot.threads=virtual -Djdk.virtualThreadScheduler.parallelism=2 \
+              -Djdk.tracePinnedThreads=full; do
+            if grep -v -F -e "$want" executors.txt | grep -q .; then
+              echo "::error title=Pinning::a test JVM ran without $want"
+              exit 1
+            fi
+          done
 
       # jdk.tracePinnedThreads prints the pinned thread's stack to the test's standard output,
       # which Gradle keeps in the test reports: a first line ending in "reason:MONITOR" and the
