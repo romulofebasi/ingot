@@ -37,6 +37,24 @@ final class SyntheticPoms {
      */
     static final String COMPILER_PLUGIN_VERSION = "3.13.0";
 
+    /**
+     * ING-89: the clean plugin of a package's module, the first version with {@code force}. On
+     * Windows the resources plugin copies a tree's resources with their DOS read-only mark into
+     * {@code target/classes}, and an older clean plugin (3.2.0 is Maven 3.9's default) fails to
+     * delete them.
+     */
+    static final String CLEAN_PLUGIN_VERSION = "3.5.0";
+
+    /** The clean plugin with {@code force}: it deletes read-only files, such as resources copied from a read-only tree. */
+    private static final String CLEAN_PLUGIN = "      <plugin>\n"
+            + "        <groupId>org.apache.maven.plugins</groupId>\n"
+            + "        <artifactId>maven-clean-plugin</artifactId>\n"
+            + "        <version>" + CLEAN_PLUGIN_VERSION + "</version>\n"
+            + "        <configuration>\n"
+            + "          <force>true</force>\n"
+            + "        </configuration>\n"
+            + "      </plugin>\n";
+
     private SyntheticPoms() {}
 
     /** Writes every module POM and the aggregator; returns the module POM of each package path. */
@@ -122,6 +140,7 @@ final class SyntheticPoms {
                     + "          <proc>none</proc>\n"
                     + "        </configuration>\n"
                     + "      </plugin>\n"
+                    + CLEAN_PLUGIN
                     + "    </plugins>\n";
         }
         StringBuilder paths = new StringBuilder();
@@ -147,6 +166,7 @@ final class SyntheticPoms {
                 + (args.isEmpty() ? "" : "          <compilerArgs>\n" + args + "          </compilerArgs>\n")
                 + "        </configuration>\n"
                 + "      </plugin>\n"
+                + CLEAN_PLUGIN
                 + "    </plugins>\n";
     }
 

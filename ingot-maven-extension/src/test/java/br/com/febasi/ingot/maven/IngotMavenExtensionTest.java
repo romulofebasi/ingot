@@ -341,6 +341,41 @@ class IngotMavenExtensionTest {
         }
     }
 
+    /**
+     * ING-89: tree files are read-only (the DOS attribute on Windows, mode 0444 elsewhere), and
+     * maven-resources-plugin copies a package's resources out of its tree with that mark on
+     * Windows. Copying again over those copies, and {@code mvn clean}, must still work: the
+     * package's module cleans with a clean plugin that deletes read-only files. The jars that
+     * maven-dependency-plugin copies are built by Maven and never marked.
+     */
+    @Test
+    void copiesOfReadOnlyTreeFilesAreCopiedAgainAndCleaned() throws Exception {
+        maven("package", "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies").succeeded();
+        Path resource = app.resolve(".ingot/maven/money/target/classes/com/acme/money/currency.txt");
+        assertTrue(Files.isRegularFile(resource));
+        assertTrue(Files.isRegularFile(app.resolve("target/dependency/money-1.4.0.jar")));
+        Path tree = cachedSources(MONEY).resolve("src/main/resources/com/acme/money/currency.txt");
+        String observed = "resource marked=" + marked(resource) + ", tree marked=" + marked(tree);
+
+        // A copy over the earlier copies: what a dependency with newer files does.
+        maven("package", "-Dmaven.resources.overwrite=true", "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies",
+                "-Doverwrite=true").succeeded();
+        Run clean = maven("clean").succeeded();
+
+        assertFalse(Files.exists(app.resolve("target")), observed + "\n" + clean.output());
+        assertFalse(Files.exists(app.resolve(".ingot/maven/money/target")), observed + "\n" + clean.output());
+        assertTrue(marked(tree), "the tree keeps its mark");
+    }
+
+    /** Whether {@code file} carries Ingot's mark: the DOS attribute where it is used, no write permission elsewhere. */
+    private static boolean marked(Path file) throws IOException {
+        var views = file.getFileSystem().supportedFileAttributeViews();
+        if (views.contains("dos") && !views.contains("posix")) {
+            return Boolean.TRUE.equals(Files.getAttribute(file, "dos:readonly", java.nio.file.LinkOption.NOFOLLOW_LINKS));
+        }
+        return !Files.isWritable(file);
+    }
+
     @Test
     void aMavenDependencyOfAPackageIsPassedThroughToItsConsumers() throws Exception {
         publish("helper", "");
