@@ -14,7 +14,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 import org.gradle.testkit.runner.BuildResult;
-import org.gradle.testkit.runner.GradleRunner;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,7 +37,7 @@ class ReadOnlyCopiesTest {
     @BeforeEach
     void graph() throws Exception {
         GitFixture decimal = GitFixture.create(tmp.resolve("decimal"));
-        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.manifest(GitFixture.compiledManifest("decimal"));
         decimal.file("src/main/java/com/acme/decimal/Decimal.java", """
                 package com.acme.decimal;
 
@@ -54,7 +53,7 @@ class ReadOnlyCopiesTest {
         decimal.tag("v0.9.0");
 
         GitFixture money = GitFixture.create(tmp.resolve("money"));
-        money.manifest(GitFixture.packageManifest("money",
+        money.manifest(GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
         money.file("src/main/java/com/acme/money/Money.java", """
                 package com.acme.money;
@@ -73,7 +72,7 @@ class ReadOnlyCopiesTest {
 
         home = tmp.resolve("ingot-home");
         app = tmp.resolve("app");
-        write("ingot.toml", "[package]\nname = \"app\"\n\n[dependencies]\n"
+        write("ingot.toml", "[package]\nname = \"app\"\njava = \"17\"\n\n[dependencies]\n"
                 + "\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n");
         write("build.gradle.kts", """
                 import java.nio.file.Files
@@ -151,7 +150,7 @@ class ReadOnlyCopiesTest {
         all.add("--configuration-cache");
         all.add("--stacktrace");
         all.add("-Pingot.home=" + home);
-        return GradleRunner.create()
+        return Runners.create()
                 .withProjectDir(app.toFile())
                 .withPluginClasspath()
                 .withTestKitDir(Path.of(System.getProperty("ingot.testKitDir")).toFile())

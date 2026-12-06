@@ -78,20 +78,17 @@ val generateGradleFloor by tasks.registering {
 }
 sourceSets.main { resources.srcDir(generateGradleFloor) }
 
-// The whole TestKit suite on the floor Gradle. Every test build already uses the configuration
-// cache; the Gradle user home of these TestKit builds turns isolated projects on as well.
+// The whole TestKit suite on the floor Gradle, with the configuration cache, which every test
+// build already uses. Isolated projects are checked by scripts/gradle-floor-e2e.sh on a plain
+// consumer build: several suite builds use `allprojects` on purpose, and on 8.8 the task
+// dependencies the plugin adds for checked packages (ING-74) are rejected by isolated projects.
 val testGradleFloor by tasks.registering(Test::class) {
-    description = "Runs the TestKit suite on Gradle $gradleFloor with the configuration cache and isolated projects."
+    description = "Runs the TestKit suite on Gradle $gradleFloor with the configuration cache."
     group = "verification"
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
-    val kit = layout.buildDirectory.dir("test-kit-floor").get().asFile
-    systemProperty("ingot.testKitDir", kit.absolutePath)
+    systemProperty("ingot.testKitDir", layout.buildDirectory.dir("test-kit-floor").get().asFile.absolutePath)
     systemProperty("ingot.gradleVersion", gradleFloor)
-    doFirst {
-        kit.mkdirs()
-        File(kit, "gradle.properties").writeText("org.gradle.unsafe.isolated-projects=true\n")
-    }
 }
 
 // The plugin's sources compiled against the jars of the floor Gradle's distribution instead of
