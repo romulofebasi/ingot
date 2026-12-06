@@ -181,6 +181,38 @@ in standalone mode) and the core checks it before any processor runs:
   dependencies (Dagger) can therefore resolve to other transitive versions in each, and a project
   built by both keeps the entries of the last build.
 
+## Class paths of compiled packages
+
+A package whose compile closure has Maven artifacts is compiled by the host build against the
+class path the host resolves, and its compiled output is keyed by that class path
+([ADR-0032](adr/0032-outputs-keyed-by-the-effective-class-path.md)). The Gradle plugin records
+the Maven artifacts of that class path, so another checkout of the same lock (a CI job with a
+warm `INGOT_HOME`) finds the output without compiling the package first:
+
+```toml
+[[classpath]]
+package = "github.com/acme/money-java"
+artifact = "com.acme:helper"
+version = "2.0.0"
+hash = "sha256:9b1d...07aa"
+```
+
+The fields are those of `[[processor]]`; entries are sorted by package, artifact and version.
+
+- `ingotCompile` and `ingotCheck` write them in a build without `ingot.locked`, as a build
+  writes processor entries; a locked build never changes them, and fails on every run while
+  the class path Gradle resolves differs from them, until the lock is updated. Commit them with
+  the lock.
+- They are a key, not a trust decision: the plugin checks them against the class path Gradle
+  resolves before anything compiles against the output they name (`ingotCheck`), so an edited or
+  stale entry makes a build fail once and record the class path Gradle resolves, never run other
+  bytecode.
+- The section is additive like `[[processor]]`: `lock-version` stays `1`, it is part of neither
+  `inputs` nor the package digest, `ingot lock` keeps it and drops the entries of packages that
+  left the build list, and Ingot 0.11 and earlier ignore it.
+- Standalone mode does not write it: its class path comes from `[[maven]]` already, and its key
+  uses those entries in the same format ([standalone.md](standalone.md)).
+
 ## The content hash
 
 ```

@@ -2,6 +2,7 @@ package br.com.febasi.ingot.output;
 
 import br.com.febasi.ingot.HomeFiles;
 import br.com.febasi.ingot.IngotException;
+import br.com.febasi.ingot.lock.ClasspathLockEntry;
 import br.com.febasi.ingot.lock.Lockfile;
 import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.MavenDependency;
@@ -54,6 +55,11 @@ import java.util.stream.Stream;
  * JDK that compiles, the options and {@code --release}, the package's commit and content hash,
  * and the same for every package of its closure, plus the Maven artifacts of the closure and
  * the package's module name, which its jar's manifest carries. A package compiled against another version of a dependency is another entry.
+ *
+ * <p>A package whose closure has Maven artifacts is compiled by the host build, against the class
+ * path the host resolved, which platforms and constraints can change. Its entry is named by its
+ * effective key ({@link #effective}, ING-74): the planned key and every entry of that class path
+ * with its digest. Every other key is the planned one.
  */
 public final class OutputCache {
     /** Where entries live, relative to the Ingot home. */
@@ -254,6 +260,120 @@ public final class OutputCache {
     }
 
     /**
+     * The output of {@code planned} as compiled against {@code classpath} (ING-74, ADR-0032): when
+     * its closure has Maven artifacts, the host resolved them and its key is the SHA-256 of the
+     * planned key and the lines of the class path ({@link CompileClasspath}) in canonical order,
+     * so two hosts that resolve different artifacts, or different bytes, never share an entry and
+     * two that resolve the same class path do, in whatever order they list it. Without Maven
+     * artifacts the plan already fixes the class path: {@code planned} is returned unchanged and
+     * its key stays as before.
+     *
+     * @throws IngotException when a line is not in the class path format, such as a {@code package}
+     *     line whose key is not a hex SHA-256
+     */
+    public static Output effective(Output planned, List<String> classpath) {
+        if (planned.maven().isEmpty()) {
+            return planned;
+        }
+        if (!planned.classpath().isEmpty()) {
+            throw new IllegalArgumentException(planned.path() + " " + planned.version() + " already has an effective class path");
+        }
+        List<String> lines = CompileClasspath.canonical(classpath);
+        return new Output(effectiveKey(planned.key(), lines), planned.path(), planned.version(), planned.commit(), planned.group(),
+                planned.name(), planned.release(), planned.sources(), planned.dependencies(), planned.closure(), planned.trees(),
+                planned.maven(), planned.compiler(), planned.kinds(), planned.processors(), planned.processorOptions(),
+                planned.processorJars(), planned.moduleName(), lines);
+    }
+
+    /** The effective key of {@code lines}, already checked and in canonical order, under the planned key {@code planned}. */
+    static String effectiveKey(String planned, List<String> lines) {
+        StringBuilder key = new StringBuilder(Output.SCHEMA).append(" effective\nplanned ").append(planned).append('\n');
+        for (String line : lines) {
+            key.append("classpath ").append(line).append('\n');
+        }
+        return sha256(key.toString());
+    }
+
+    /**
+     * The output {@code planned} has under the class path {@code lock} records for it (ING-74,
+     * ADR-0032): its {@code [[classpath]]} entries, and the packages of its closure under the keys
+     * {@code closure} gives ({@code group:name:version} to the key of the output the build uses;
+     * one for every package of the closure).
+     * This is the key another checkout of the same lock finds without resolving anything; the
+     * bridge checks it against the class path it resolves. Empty when the lock records no class
+     * path for the package, or a package of its closure has no key. Without Maven artifacts it is
+     * {@code planned}.
+     */
+    public static java.util.Optional<Output> pinned(Output planned, Map<String, String> closure, Lockfile lock) {
+        if (planned.maven().isEmpty()) {
+            return java.util.Optional.of(planned);
+        }
+        List<ClasspathLockEntry> entries = lock.classpath(planned.path());
+        if (entries.isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        List<String> lines = new ArrayList<>();
+        if (closure.size() != planned.closure().size()) {
+            return java.util.Optional.empty();
+        }
+        closure.forEach((module, key) -> lines.add(PACKAGE_LINE + module + " " + key));
+        for (ClasspathLockEntry e : entries) {
+            lines.add("maven " + e.artifact() + " " + e.version() + " " + e.hash());
+        }
+        try {
+            return java.util.Optional.of(effective(planned, lines));
+        } catch (IngotException e) {
+            return java.util.Optional.empty();
+        }
+    }
+
+    /**
+     * Whether {@code lock} records exactly the Maven artifacts of {@code effective}'s class path
+     * ({@code [[classpath]]} of its package, and at least one): a class path recorded on a machine
+     * stands for the package only then (ADR-0032 rule 5).
+     */
+    public static boolean pinnedBy(Output effective, Lockfile lock) {
+        List<ClasspathLockEntry> recorded = lock.classpath(effective.path());
+        return !recorded.isEmpty() && recorded.equals(pins(effective).stream().sorted(ClasspathLockEntry.ORDER).toList());
+    }
+
+    /** The {@code [[classpath]]} entries that record the Maven artifacts of {@code effective}'s class path. */
+    public static List<ClasspathLockEntry> pins(Output effective) {
+        List<ClasspathLockEntry> out = new ArrayList<>();
+        for (String line : effective.classpath()) {
+            if (line.startsWith("maven ")) {
+                String[] f = line.split(" ");
+                out.add(new ClasspathLockEntry(effective.path(), f[1], f[2], f[3]));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The packages {@code o} was compiled against by entry key, from the {@code package} lines of
+     * its effective class path: {@code group:name:version} to key. Empty for a planned output.
+     *
+     * @throws IngotException when a line names something else than a hex SHA-256 as a key, before
+     *     any caller resolves it as a path
+     */
+    public static Map<String, String> packageKeys(Output o) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String line : o.classpath()) {
+            if (line.startsWith(PACKAGE_LINE)) {
+                String[] f = line.substring(PACKAGE_LINE.length()).split(" ");
+                if (f.length != 2 || !CompileClasspath.KEY.matcher(f[1]).matches()) {
+                    throw new IngotException("the class path of " + o.path() + " " + o.version() + " names " + line
+                            + ", which is not the key of a compiled output");
+                }
+                out.put(f[0], f[1]);
+            }
+        }
+        return out;
+    }
+
+    private static final String PACKAGE_LINE = "package ";
+
+    /**
      * The entry of {@code o}, which may not exist: the prebuilt entry this build approves when it
      * exists ({@link #prebuiltEntry}), otherwise the entry compiled from source.
      */
@@ -331,34 +451,34 @@ public final class OutputCache {
     }
 
     /**
-     * Compiles {@code o} against a class path the host build resolved (the Maven artifacts and
-     * the packages of its closure) and publishes it, unless its entry exists.
+     * Compiles {@code planned} against the class path the host build resolved (the Maven artifacts
+     * and the packages of its closure) and publishes it under its effective key
+     * ({@link #effective}), unless that entry exists.
+     *
+     * @param processorPath the annotation processor path of {@code planned} (ADR-0020), which the
+     *     host resolved and the core checked against {@code ingot.lock} ({@code Processors.verify})
+     *     before this call; empty without processors
+     * @return the effective output, whose entry is present, or empty when nothing was stored
+     *     because the processor path is not pinned yet
      */
-    public void store(Output o, List<Path> classpath) {
-        store(o, classpath, List.of());
-    }
-
-    /**
-     * {@link #store(Output, List)} with the annotation processor path of {@code o} (ADR-0020),
-     * which the host resolved and the core checked against {@code ingot.lock}
-     * ({@code Processors.verify}) before this call.
-     */
-    public void store(Output o, List<Path> classpath, List<Path> processorPath) {
-        if (!o.processors().isEmpty() && processorPath.isEmpty()) {
-            throw new IngotException(o.path() + " " + o.version() + " declares annotation processors " + o.processors()
-                    + " but its processor path is empty");
+    public java.util.Optional<Output> store(Output planned, CompileClasspath classpath, List<Path> processorPath) {
+        if (!planned.processors().isEmpty() && processorPath.isEmpty()) {
+            throw new IngotException(planned.path() + " " + planned.version() + " declares annotation processors "
+                    + planned.processors() + " but its processor path is empty");
         }
+        Output o = effective(planned, classpath.lines());
         if (present(o)) {
-            return;
+            return java.util.Optional.of(o);
         }
         if (!o.processors().isEmpty() && !pinnedPath(o, processorPath)) {
             // The key would not name these processor bytes (ADR-0020, M1 of the ING-43 review): compile
             // nothing into the shared cache; the host build keeps its own compile.
             warnings.accept("the compiled output of " + o.path() + " " + o.version() + " is not stored: its annotation processor"
                     + " path is not pinned in ingot.lock with these bytes yet");
-            return;
+            return java.util.Optional.empty();
         }
-        publish(o, JavaCompilation.compile(o, classpath, processorPath));
+        publish(o, JavaCompilation.compile(o, classpath.files(), processorPath));
+        return java.util.Optional.of(o);
     }
 
     /** Whether the files of {@code processorPath} have exactly the SHA-256s {@code o}'s key names. */
@@ -527,7 +647,7 @@ public final class OutputCache {
     public Removed retain(Set<String> trees, Instant cutoff) {
         long[] n = new long[3];
         for (Path e : entries()) {
-            if (!olderThan(e, cutoff) || live(e, trees)) {
+            if (!olderThan(e, cutoff) || (live(e, trees) && !planless(e))) {
                 continue;
             }
             long size = GitSource.size(e);
@@ -550,6 +670,20 @@ public final class OutputCache {
         try {
             return trees.containsAll(Output.decode(Files.readString(entry.resolve(RECORD), StandardCharsets.UTF_8)).trees());
         } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether {@code entry} holds a package with Maven artifacts under its planned key, as Ingot
+     * wrote them before ING-74: no build reads such an entry any more.
+     */
+    private static boolean planless(Path entry) {
+        try {
+            Output o = Output.decode(Files.readString(entry.resolve(RECORD), StandardCharsets.UTF_8));
+            return !o.maven().isEmpty() && o.classpath().isEmpty();
+        } catch (IOException | RuntimeException e) {
+            // An unreadable record is not live either ({@link #live}); this keeps nothing else.
             return false;
         }
     }

@@ -67,20 +67,28 @@ public abstract class VerifyProcessors extends DefaultTask {
                         + ", which is not a published artifact; a processor path holds only Maven artifacts (ADR-0020)");
             }
             File file = a.getFile();
-            String plain = m.getModule() + "-" + m.getVersion() + ".jar";
-            String artifact = m.getGroup() + ":" + m.getModule();
-            String name = file.getName();
-            if (!name.equals(plain)) {
-                int dot = name.lastIndexOf('.');
-                String extension = dot < 0 ? "" : name.substring(dot + 1);
-                String stem = dot < 0 ? name : name.substring(0, dot);
-                String prefix = m.getModule() + "-" + m.getVersion();
-                String classifier = stem.startsWith(prefix + "-") ? stem.substring(prefix.length() + 1) : "";
-                artifact += ":" + extension + (classifier.isEmpty() ? "" : ":" + classifier);
-            }
-            out.add(artifact + FIELD + m.getVersion() + FIELD + file.getAbsolutePath());
+            out.add(artifact(m, file) + FIELD + m.getVersion() + FIELD + file.getAbsolutePath());
         }
         return out;
+    }
+
+    /**
+     * The artifact of {@code file} as {@code ingot.lock} names it: {@code group:artifact}, followed
+     * by {@code :extension[:classifier]} when the file is not {@code <artifact>-<version>.jar}.
+     */
+    static String artifact(ModuleComponentIdentifier m, File file) {
+        String plain = m.getModule() + "-" + m.getVersion() + ".jar";
+        String artifact = m.getGroup() + ":" + m.getModule();
+        String name = file.getName();
+        if (!name.equals(plain)) {
+            int dot = name.lastIndexOf('.');
+            String extension = dot < 0 ? "" : name.substring(dot + 1);
+            String stem = dot < 0 ? name : name.substring(0, dot);
+            String prefix = m.getModule() + "-" + m.getVersion();
+            String classifier = stem.startsWith(prefix + "-") ? stem.substring(prefix.length() + 1) : "";
+            artifact += ":" + extension + (classifier.isEmpty() ? "" : ":" + classifier);
+        }
+        return artifact;
     }
 
     @TaskAction

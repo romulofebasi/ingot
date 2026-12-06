@@ -54,7 +54,10 @@ repository. Then:
 1. **Git packages** are compiled once per machine into the output cache of binary mode
    ([store.md](store.md#compiled-outputs), ING-32) and consumed as jars, so a package used by ten
    projects is compiled once. A package that needs a Maven artifact to compile is compiled
-   against the jars of its closure and the compile class path of the Maven graph. With
+   against the jars of its closure and the compile class path of the Maven graph, and stored
+   under a key that names that class path with the locked SHA-256 of each artifact
+   ([ADR-0032](adr/0032-outputs-keyed-by-the-effective-class-path.md)): it is shared only with
+   projects whose Maven class path is the same. With
    `[prebuilt] use = "signed"`, a package whose signed tag vouches for a release asset is
    downloaded instead ([prebuilt binaries](prebuilt.md)).
 2. **Maven artifacts** are resolved and pinned by `ingot-maven-resolver`

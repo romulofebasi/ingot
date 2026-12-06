@@ -23,8 +23,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import org.gradle.api.GradleException;
@@ -129,7 +131,10 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                             + String.join(", ", known) + ")");
                 }
             }
-            Binary binary = mode.equals(IngotSettings.BINARY) ? new Binary(home, r, verify, workspace) : null;
+            Binary binary = mode.equals(IngotSettings.BINARY)
+                    ? new Binary(home, r, verify, workspace, ClasspathBindings.directory(home, root),
+                            getParameters().getRefresh().get(), fromSource)
+                    : null;
             List<IngotBuild.Package> packages = new ArrayList<>();
             for (ResolvedPackage p : r.resolution().packages()) {
                 Materialized m = r.sources().get(p.path());
@@ -156,9 +161,15 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                 String output = "";
                 if (binary != null && !fromSource.contains(p.path())) {
                     Output o = binary.plan.get(p.path());
-                    if (binary.available(o)) {
+                    Output available = binary.consumable(o);
+                    if (available != null) {
                         consumed = IngotBuild.BINARY;
-                        repository = binary.cache.repository(o).toString();
+                        repository = binary.cache.repository(available).toString();
+                        if (!o.maven().isEmpty()) {
+                            // ING-74: ingotCheck resolves its class path again before anything compiles against it.
+                            output = Base64.getEncoder().encodeToString(o.encode().getBytes(StandardCharsets.UTF_8)) + ":"
+                                    + available.key();
+                        }
                     } else {
                         consumed = IngotBuild.PENDING;
                         output = Base64.getEncoder().encodeToString(o.encode().getBytes(StandardCharsets.UTF_8));
@@ -175,7 +186,7 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
                     .map(m -> new IngotBuild.Member(m.path(), m.directory().toAbsolutePath().normalize().toString(), "")).toList();
             IngotBuild build = new IngotBuild(packages, members);
 
-            if (!build.projects().isEmpty()) {
+            if (!build.synthesized().isEmpty()) {
                 Files.createDirectories(Path.of(getParameters().getBuildRoot().get()));
             }
             return build.encode();
@@ -197,21 +208,88 @@ public abstract class ResolveBuild implements ValueSource<String, ResolveBuild.P
         final OutputCache cache;
         final Map<String, Output> plan;
         private final boolean verify;
+        private final Path bindings;
+        private final boolean refresh;
+        private final Set<String> fromSource;
+        private final br.com.febasi.ingot.lock.Lockfile lock;
+        private final Map<String, Optional<Output>> consumed = new HashMap<>();
 
-        Binary(Path home, Workspace.LockResult r, boolean verify, Workspace workspace) {
+        Binary(Path home, Workspace.LockResult r, boolean verify, Workspace workspace, Path bindings, boolean refresh,
+                Set<String> fromSource) {
             this.cache = new OutputCache(home, w -> LOGGER.warn("ingot: warning: " + w));
             // ADR-0027: with [prebuilt] use = "signed", a missing output may come from a release asset
             // that a trusted signed tag vouches for; the core checks it, the plugin only passes it on.
             workspace.prebuilts(r.lockfile(), new GitHubReleases(), w -> LOGGER.warn("ingot: warning: " + w)).ifPresent(cache::prebuilt);
             this.plan = cache.plan(r.resolution(), r.sources(), r.lockfile());
             this.verify = verify;
+            this.bindings = bindings;
+            this.refresh = refresh;
+            this.fromSource = fromSource;
+            this.lock = r.lockfile();
         }
 
         /**
-         * Whether {@code o} can be consumed as a jar now: it is in the cache (checked against its
-         * record with {@code verify}), or Ingot compiles it here because it needs no Maven artifact.
+         * The output to consume {@code o} as a jar now, or {@code null} to build it as a project
+         * whose {@code ingotCompile} stores it.
          */
-        boolean available(Output o) {
+        Output consumable(Output o) {
+            Optional<Output> known = consumed.get(o.path());
+            if (known == null) {
+                known = Optional.ofNullable(find(o));
+                consumed.put(o.path(), known);
+            }
+            return known.orElse(null);
+        }
+
+        private Output find(Output o) {
+            if (o.maven().isEmpty()) {
+                return available(o) ? o : null;
+            }
+            // ING-74: the output is keyed by the class path Gradle resolves for it, which only a task
+            // knows. The key ingot.lock records ([[classpath]]) stands for it, unless this machine
+            // recorded another class path for this checkout; ingotCheck checks either one against
+            // what Gradle resolves before anything compiles against it. -Pingot.refresh=true
+            // ignores this machine's records.
+            Map<String, String> closure = new HashMap<>();
+            for (String c : o.closure()) {
+                Output d = fromSource.contains(c) ? null : consumable(plan.get(c));
+                if (d != null) {
+                    closure.put(plan.get(c).module(), d.key());
+                } else if (!fromSource.contains(c)) {
+                    return null;
+                }
+            }
+            // A machine's record stands for the package only while ingot.lock records the same Maven
+            // artifacts: never without [[classpath]] entries, never against a locked build's lock.
+            Optional<Output> bound = refresh ? Optional.empty()
+                    : ClasspathBindings.read(bindings, o).filter(e -> OutputCache.pinnedBy(e, lock));
+            Optional<Output> chosen = bound.isPresent() ? bound : OutputCache.pinned(o, closure, lock);
+            if (chosen.isEmpty()) {
+                return null;
+            }
+            Output e = chosen.get();
+            // Every package it was compiled against must be the output this build consumes, unless
+            // the build compiles that package from source.
+            Map<String, String> against;
+            try {
+                against = OutputCache.packageKeys(e);
+            } catch (br.com.febasi.ingot.IngotException malformed) {
+                return null;
+            }
+            for (Map.Entry<String, String> c : closure.entrySet()) {
+                if (!c.getValue().equals(against.get(c.getKey()))) {
+                    return null;
+                }
+            }
+            return (verify ? cache.verify(e) : cache.present(e)) ? e : null;
+        }
+
+        /**
+         * Whether {@code o}, whose class path the plan fixes, can be consumed as a jar now: it is in
+         * the cache (checked against its record with {@code verify}), or Ingot compiles it here
+         * because it needs no Maven artifact.
+         */
+        private boolean available(Output o) {
             if (verify ? cache.verify(o) : cache.present(o)) {
                 return true;
             }

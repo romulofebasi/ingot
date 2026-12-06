@@ -25,7 +25,8 @@ import org.gradle.api.provider.ProviderFactory;
  * <p>The {@code ingot} block of the settings script ({@link IngotSettings}) chooses the mode.
  * Gradle properties: {@code ingot.mode} is the default mode; {@code ingot.locked=true} fails
  * instead of writing {@code ingot.lock} (use it in CI); {@code ingot.refresh=true} asks the
- * hosts even when the lock already answers, as {@code ingot lock --refresh};
+ * hosts even when the lock already answers, as {@code ingot lock --refresh}, and ignores the class
+ * paths this machine recorded for packages that need Maven artifacts (ING-74);
  * {@code ingot.verify=true} hashes every cached source tree and compiled output again instead
  * of trusting its record, as {@code --verify}; {@code ingot.home} overrides {@code INGOT_HOME}.
  */
@@ -71,12 +72,12 @@ public class IngotSettingsPlugin implements Plugin<Settings> {
         IngotBuild build = members(settings, IngotBuild.decode(encoded));
         encoded = build.encode();
 
-        if (!build.projects().isEmpty()) {
+        if (!build.synthesized().isEmpty()) {
             // ResolveBuild created buildRoot: checking it here would make it a configuration cache input.
             settings.include(IngotBuild.GROUP_PROJECT);
             settings.project(IngotBuild.GROUP_PROJECT).setProjectDir(buildRoot);
         }
-        for (IngotBuild.Package p : build.projects()) {
+        for (IngotBuild.Package p : build.synthesized()) {
             String path = build.projectPath(p.path());
             settings.include(path);
             ProjectDescriptor d = settings.project(path);

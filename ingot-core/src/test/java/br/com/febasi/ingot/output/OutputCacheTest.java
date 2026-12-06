@@ -335,12 +335,14 @@ class OutputCacheTest {
         assertEquals(List.of("com.acme:helper:1.0.0"), d.dependencies());
         assertThrows(IllegalArgumentException.class, () -> cache.ensure(m, plan));
 
-        cache.store(d, List.of(helperClasses));
-        cache.store(m, List.of(helperClasses, jar(cache, d)));
+        Output storedD = cache.store(d, new CompileClasspath().file(helperClasses), List.of()).orElseThrow();
+        Output storedM = cache.store(m, new CompileClasspath().file(helperClasses)
+                .output(storedD, jar(cache, storedD)), List.of()).orElseThrow();
 
-        assertTrue(cache.verify(d));
-        assertTrue(cache.verify(m));
-        String pom = Files.readString(cache.entry(d).resolve(d.file(".pom")));
+        assertTrue(cache.verify(storedD));
+        assertTrue(cache.verify(storedM));
+        assertFalse(cache.present(d), "ING-74: stored under the key of the class path it was compiled against, not the planned key");
+        String pom = Files.readString(cache.entry(storedD).resolve(d.file(".pom")));
         assertTrue(pom.contains("<groupId>com.acme</groupId>") && pom.contains("<artifactId>helper</artifactId>"), pom);
     }
 

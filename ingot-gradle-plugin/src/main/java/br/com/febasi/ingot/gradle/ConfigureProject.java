@@ -2,6 +2,7 @@ package br.com.febasi.ingot.gradle;
 
 import java.io.File;
 import java.io.Serial;
+import java.nio.file.Path;
 import java.util.List;
 import br.com.febasi.ingot.manifest.DependencyKind;
 import java.util.Map;
@@ -14,7 +15,11 @@ import org.gradle.api.artifacts.repositories.ArtifactRepository;
 import org.gradle.api.plugins.JavaLibraryPlugin;
 import org.gradle.api.plugins.JavaPlugin;
 import org.gradle.api.plugins.JavaPluginExtension;
+import org.gradle.api.Task;
+import org.gradle.api.tasks.JavaExec;
 import org.gradle.api.tasks.TaskProvider;
+import org.gradle.api.tasks.compile.AbstractCompile;
+import org.gradle.api.tasks.testing.Test;
 import org.gradle.api.tasks.compile.JavaCompile;
 
 /**
@@ -31,6 +36,13 @@ final class ConfigureProject implements IsolatedAction<Project> {
 
     /** The task of a {@link IngotBuild#PENDING} package that stores Ingot's compile of it. */
     static final String STORE_TASK = "ingotCompile";
+
+    /**
+     * The task of a binary package that needs Maven artifacts which checks, before any
+     * {@code JavaCompile} of the build's own projects, that the output consumed was compiled
+     * against the class path Gradle resolves (ING-74).
+     */
+    static final String CHECK_TASK = "ingotCheck";
 
     /** The task of a package with annotation processors that checks their path against {@code ingot.lock} (ADR-0020). */
     static final String VERIFY_TASK = "ingotProcessors";
@@ -79,11 +91,57 @@ final class ConfigureProject implements IsolatedAction<Project> {
                 }
             });
         }
-        for (IngotBuild.Package p : build.projects()) {
+        boolean synthesized = false;
+        for (IngotBuild.Package p : build.synthesized()) {
             if (build.projectPath(p.path()).equals(project.getPath())) {
                 synthesize(project, build, p);
+                synthesized = true;
             }
         }
+        if (!synthesized && !project.getPath().equals(IngotBuild.GROUP_PROJECT)) {
+            checkedFirst(project, build);
+        }
+    }
+
+    /**
+     * ING-74: every task of the build's own projects that compiles or runs against the packages
+     * ({@link #compilesOrRuns}) runs after the {@code ingotCheck} of every binary package compiled
+     * against a class path Gradle resolves, so nothing compiles against, or runs, an output whose
+     * class path changed. A workspace member skips only the checks of the packages that compile
+     * against it, since those checks need its classes.
+     */
+    private static void checkedFirst(Project project, IngotBuild build) {
+        java.util.Optional<String> member = build.members().stream().filter(m -> m.projectPath().equals(project.getPath()))
+                .map(IngotBuild.Member::path).findFirst();
+        List<String> checks = build.packages().stream().filter(IngotBuild.Package::checked)
+                .filter(p -> member.isEmpty() || !closure(p).contains(member.get()))
+                .map(p -> build.projectPath(p.path()) + ":" + CHECK_TASK).toList();
+        if (checks.isEmpty()) {
+            return;
+        }
+        project.getTasks().configureEach(t -> {
+            if (compilesOrRuns(t)) {
+                t.dependsOn(checks);
+            }
+        });
+    }
+
+    /**
+     * Whether {@code task} compiles or runs against its class path: any {@link AbstractCompile}
+     * (Java, Groovy, Scala), a Kotlin compile task, matched by its type name so the plugin does not
+     * depend on the Kotlin plugin, a {@link Test} or a {@link JavaExec}.
+     */
+    static boolean compilesOrRuns(Task task) {
+        if (task instanceof AbstractCompile || task instanceof Test || task instanceof JavaExec) {
+            return true;
+        }
+        for (Class<?> c = task.getClass(); c != null; c = c.getSuperclass()) {
+            String name = c.getSimpleName();
+            if (name.contains("KotlinCompile") || name.contains("KotlinJvmCompile")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -115,7 +173,7 @@ final class ConfigureProject implements IsolatedAction<Project> {
         if (packages.isEmpty() && members.isEmpty()) {
             return;
         }
-        boolean synthesized = build.projects().stream().anyMatch(p -> build.projectPath(p.path()).equals(project.getPath()));
+        boolean synthesized = build.synthesized().stream().anyMatch(p -> build.projectPath(p.path()).equals(project.getPath()));
         project.getConfigurations().configureEach(c -> {
             // ADR-0020: a package's processor path is its own graph, never the build list's.
             if (synthesized && c.getName().equals(JavaPlugin.ANNOTATION_PROCESSOR_CONFIGURATION_NAME)) {
@@ -162,6 +220,16 @@ final class ConfigureProject implements IsolatedAction<Project> {
             t.getJava().setSrcDirs(List.of());
             t.getResources().setSrcDirs(List.of());
         });
+        if (p.checked()) {
+            // Consumed as a jar: the project only resolves the package's class path for ingotCheck.
+            java.getSourceSets().named("main", t -> {
+                t.getJava().setSrcDirs(List.of());
+                t.getResources().setSrcDirs(List.of());
+            });
+            for (String task : List.of(JavaPlugin.JAR_TASK_NAME, JavaPlugin.TEST_TASK_NAME, "assemble")) {
+                project.getTasks().named(task, t -> t.setEnabled(false));
+            }
+        }
         int release = Integer.parseInt(p.java());
         project.getTasks().withType(JavaCompile.class).configureEach(t -> {
             t.getOptions().getRelease().set(release);
@@ -189,16 +257,52 @@ final class ConfigureProject implements IsolatedAction<Project> {
             var store = project.getTasks().register(STORE_TASK, StoreOutput.class, t -> {
                 t.setDescription("Compiles " + p.path() + " " + p.version() + " into Ingot's machine-wide output cache.");
                 t.doNotTrackState("it writes Ingot's machine-wide output cache, where an entry is complete or absent");
-                t.getOutput().set(p.output());
-                t.getHome().set(home);
-                t.getClasspath().from(java.getSourceSets().getByName("main").getCompileClasspath());
-                if (verify != null) {
-                    t.getProcessorPath().from(project.getConfigurations().named(JavaPlugin.ANNOTATION_PROCESSOR_CONFIGURATION_NAME));
-                    t.dependsOn(verify);
-                }
+                configure(t, project, java, build, p, verify);
             });
             project.getTasks().named(JavaPlugin.COMPILE_JAVA_TASK_NAME, t -> t.finalizedBy(store));
+        } else if (p.checked()) {
+            project.getTasks().register(CHECK_TASK, StoreOutput.class, t -> {
+                t.setDescription("Checks that the compiled output of " + p.path() + " " + p.version()
+                        + " this build consumes was compiled against the class path Gradle resolves.");
+                configure(t, project, java, build, p, verify);
+                t.getConsumedKey().set(p.consumedKey());
+                t.getChecked().set(project.getLayout().getBuildDirectory().file("ingot-check"));
+            });
         }
+    }
+
+    /** The inputs of {@code ingotCompile} and {@code ingotCheck}: the package and the class path Gradle resolves for it. */
+    private void configure(StoreOutput t, Project project, JavaPluginExtension java, IngotBuild build, IngotBuild.Package p,
+            TaskProvider<VerifyProcessors> verify) {
+        t.getOutput().set(p.plannedOutput());
+        t.getConsumedKey().convention("");
+        t.getHome().set(home);
+        t.getRootDirectory().set(rootDirectory);
+        t.getLocked().set(locked);
+        t.getClasspath().from(java.getSourceSets().getByName("main").getCompileClasspath());
+        // ING-74: the identity of every entry, so the output is keyed by the class path Gradle resolved.
+        Configuration compile = project.getConfigurations()
+                .getByName(java.getSourceSets().getByName("main").getCompileClasspathConfigurationName());
+        t.getClasspathEntries().set(compile.getIncoming().getArtifacts().getResolvedArtifacts().map(StoreOutput::classpathEntries));
+        t.getBindings().set(ClasspathBindings.directory(Path.of(home), Path.of(rootDirectory)).toString());
+        // A package of the closure stored by its own ingotCompile is compiled against here as
+        // that stored output, so this output is the same whether it was pending or binary.
+        for (String c : closure(p)) {
+            build.find(c).filter(d -> IngotBuild.PENDING.equals(d.mode())).ifPresent(d -> {
+                t.getPackageProjects().put(build.projectPath(c), d.plannedOutput());
+                t.dependsOn(build.projectPath(c) + ":" + STORE_TASK);
+            });
+        }
+        if (verify != null) {
+            t.getProcessorPath().from(project.getConfigurations().named(JavaPlugin.ANNOTATION_PROCESSOR_CONFIGURATION_NAME));
+            t.dependsOn(verify);
+        }
+    }
+
+    /** The package paths {@code p}'s planned output compiles against. */
+    private static List<String> closure(IngotBuild.Package p) {
+        String text = new String(java.util.Base64.getDecoder().decode(p.plannedOutput()), java.nio.charset.StandardCharsets.UTF_8);
+        return br.com.febasi.ingot.output.Output.decode(text).closure();
     }
 
     /**

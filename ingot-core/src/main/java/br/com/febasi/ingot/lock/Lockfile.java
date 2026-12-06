@@ -37,9 +37,13 @@ import java.util.Set;
  *     {@code maven}, and part of neither digest.
  * @param processorPaths the {@code [[processor-path]]} records: for each package with entries,
  *     the processors its path was resolved for and the digest of its entries, sorted by package
+ * @param classpaths the {@code [[classpath]]} section (ING-74, ADR-0032): the Maven artifacts of
+ *     the compile class path a bridge resolved for each package it compiled into the output cache,
+ *     sorted by package, artifact and version. Additive like {@code processors}, and part of
+ *     neither digest
  */
 public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, List<ProcessorLockEntry> processors,
-        List<ProcessorPath> processorPaths) {
+        List<ProcessorPath> processorPaths, List<ClasspathLockEntry> classpaths) {
     public static final String FILE_NAME = "ingot.lock";
     public static final int FORMAT = 1;
     private static final Set<String> KEYS = Set.of("path", "version", "source", "subdir", "tag", "commit", "hash", "signer", "binding",
@@ -50,6 +54,7 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
     private static final Set<String> MAVEN_KEYS = Set.of("artifact", "version", "scope", "repository", "hash", "dependencies");
     private static final Set<String> PROCESSOR_KEYS = Set.of("package", "artifact", "version", "hash");
     private static final Set<String> PROCESSOR_PATH_KEYS = Set.of("package", "processors", "digest");
+    private static final Set<String> CLASSPATH_KEYS = Set.of("package", "artifact", "version", "hash");
     /** Names what the inputs digest covers; change it whenever resolution reads something new. */
     private static final String INPUTS_DOMAIN = "ingot.lock inputs 1\n";
     /** Names what {@link #digest()} covers. */
@@ -67,6 +72,15 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
         List<ProcessorPath> paths = new ArrayList<>(processorPaths == null ? List.of() : processorPaths);
         paths.sort(Comparator.comparing(ProcessorPath::pkg));
         processorPaths = List.copyOf(paths);
+        List<ClasspathLockEntry> resolved = new ArrayList<>(classpaths == null ? List.of() : classpaths);
+        resolved.sort(ClasspathLockEntry.ORDER);
+        classpaths = List.copyOf(resolved);
+    }
+
+    /** A lock without a class path section. */
+    public Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, List<ProcessorLockEntry> processors,
+            List<ProcessorPath> processorPaths) {
+        this(entries, inputs, maven, processors, processorPaths, List.of());
     }
 
     /** A lock without a processor section. */
@@ -143,17 +157,29 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
 
     /** This lock with its inputs digest recomputed for {@code root}. */
     public Lockfile withInputs(Manifest root) {
-        return new Lockfile(entries, inputs(root, entries), maven, processors, processorPaths);
+        return new Lockfile(entries, inputs(root, entries), maven, processors, processorPaths, classpaths);
     }
 
     /** This lock with {@code section} as its Maven section. */
     public Lockfile withMaven(MavenLock section) {
-        return new Lockfile(entries, inputs, section, processors, processorPaths);
+        return new Lockfile(entries, inputs, section, processors, processorPaths, classpaths);
     }
 
     /** This lock with {@code section} and {@code paths} as its processor section. */
     public Lockfile withProcessors(List<ProcessorLockEntry> section, List<ProcessorPath> paths) {
-        return new Lockfile(entries, inputs, maven, section, paths);
+        return new Lockfile(entries, inputs, maven, section, paths, classpaths);
+    }
+
+    /** This lock with {@code entries} as the {@code [[classpath]]} entries of {@code pkg}, replacing the ones it had. */
+    public Lockfile withClasspath(String pkg, List<ClasspathLockEntry> entries) {
+        List<ClasspathLockEntry> next = new ArrayList<>(classpaths.stream().filter(e -> !e.pkg().equals(pkg)).toList());
+        next.addAll(entries);
+        return new Lockfile(this.entries, inputs, maven, processors, processorPaths, next);
+    }
+
+    /** The {@code [[classpath]]} entries of {@code pkg}, in lock order. */
+    public List<ClasspathLockEntry> classpath(String pkg) {
+        return classpaths.stream().filter(e -> e.pkg().equals(pkg)).toList();
     }
 
     /** The {@code [[processor-path]]} record of {@code pkg}. */
@@ -199,6 +225,13 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
             field(sb, "package", p.pkg());
             list(sb, "processors", p.processors());
             field(sb, "digest", p.digest());
+        }
+        for (ClasspathLockEntry c : classpaths) {
+            sb.append("\n[[classpath]]\n");
+            field(sb, "package", c.pkg());
+            field(sb, "artifact", c.artifact());
+            field(sb, "version", c.version());
+            field(sb, "hash", c.hash());
         }
         return sb.toString();
     }
@@ -342,7 +375,20 @@ public record Lockfile(List<LockEntry> entries, String inputs, MavenLock maven, 
         } else if (records != null) {
             throw new TomlException(root.entry("processor-path").keyPosition(), "processor-path must be written as [[processor-path]] tables");
         }
-        return new Lockfile(entries, inputs, new MavenLock(optional(root, "maven-inputs"), maven), processors, paths);
+        List<ClasspathLockEntry> classpaths = new ArrayList<>();
+        Object resolved = root.get("classpath");
+        if (resolved instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof TomlTable t) {
+                    keys(t, CLASSPATH_KEYS, "classpath");
+                    classpaths.add(new ClasspathLockEntry(required(t, "package", "classpath"), required(t, "artifact", "classpath"),
+                            required(t, "version", "classpath"), required(t, "hash", "classpath")));
+                }
+            }
+        } else if (resolved != null) {
+            throw new TomlException(root.entry("classpath").keyPosition(), "classpath must be written as [[classpath]] tables");
+        }
+        return new Lockfile(entries, inputs, new MavenLock(optional(root, "maven-inputs"), maven), processors, paths, classpaths);
     }
 
     private static LockEntry entry(TomlTable t) {

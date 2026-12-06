@@ -291,7 +291,9 @@ on a dependency.
 Each package version is compiled once per machine into the output cache under
 `$INGOT_HOME/build` ([store.md](store.md#compiled-outputs)) and the build consumes the jar.
 A second project with the same dependency does not compile it again; nothing of the package
-is built under the project's `build/` directory, and no `:ingot:<name>` project exists for it.
+is built under the project's `build/` directory, and no `:ingot:<name>` project exists for it,
+except a project without sources for a package that needs Maven artifacts, which checks its
+class path (below).
 
 **When packages are compiled.** During configuration, in the plugin's value source, when the
 output is missing. Ingot compiles with `javax.tools` in the Gradle daemon, in the thread that
@@ -316,7 +318,9 @@ compiles against, transitively, compile-only and optional dependencies included;
 artifacts of that closure; for each dependency that is not `compile`, its kind and
 selected version, which its metadata states (a runtime-only dependency enters the key only
 this way); and the package's annotation processors with their versions and options. A package compiled
-against another version of one of its dependencies, or by another JDK, is another output. So:
+against another version of one of its dependencies, or by another JDK, is another output. A
+package that needs Maven artifacts adds the class path Gradle resolved for it
+(packages that need Maven artifacts, below). So:
 
 - Two projects that select the same versions share every output. A project that selects
   `decimal-java 0.9.1` where another selects `0.9.0` gets its own `money-java` output, even
@@ -346,10 +350,54 @@ against, has a `maven:` dependency that no package `provides` cannot be compiled
 configuration. A runtime-only `maven:` dependency does not count: nothing is compiled against
 it. The first build that needs it (and every package that compiles against it) builds it as a source project, and its `ingotCompile` task, which
 runs after `compileJava`, compiles it again with Ingot's recipe against the class path Gradle
-resolved and stores the output. The next build of any project consumes the jar. The key uses
-the declared Maven coordinates, so a package compiled by a project whose platform or
-constraints raised an artifact's version is shared with projects that did not; that is the
-usual contract of a published library, compiled against its declared versions.
+resolved and stores the output. The next build of this project consumes the jar.
+
+Such an output is keyed by the class path it was compiled against, not by the declared Maven
+coordinates ([ADR-0032](adr/0032-outputs-keyed-by-the-effective-class-path.md)): the key
+above plus each class path entry, a Maven artifact as Gradle resolved it with the SHA-256 of
+its file, a package by the key of its output, and any other file or directory (a file added to
+the class path by hand) by the SHA-256 of its content. A platform or a constraint that raises
+an artifact's version for every project, the synthesized ones included, therefore gives that
+project its own output, whatever order projects build in. Packages without Maven artifacts are
+unaffected: their class path is fixed by the lock.
+
+- **Recorded class path.** `ingotCompile` records the Maven artifacts of the class path in
+  `ingot.lock` (`[[classpath]]`, [lockfile.md](lockfile.md#class-paths-of-compiled-packages),
+  not in a locked build) and the whole class path for this checkout under
+  `$INGOT_HOME/bindings/`, never in the checkout. The next configuration computes the key from
+  the lock, or from the machine's record when the lock records the same Maven artifacts (a
+  record differs from the lock's key only in what the lock cannot state: a package of the
+  closure built from source, or the order of two entries that provide the same class), and
+  consumes the output without resolving anything. Another checkout of the same lock, such as a
+  CI job with a warm `INGOT_HOME`, consumes it at once. A package the lock records no class path
+  for is built as a project, and its record is neither written nor read until the lock records
+  one; its `ingotCompile` finds the stored output when the class path is the same.
+- **Locked builds.** With `-Pingot.locked=true`, a class path that differs from the one
+  `ingot.lock` records fails the build on every run, in `ingotCheck` or `ingotCompile`, with a
+  message to update `ingot.lock`: build once without `ingot.locked`, review the `[[classpath]]`
+  entries and commit them. A locked build never writes the lock, and never passes on the
+  strength of a machine record.
+- **Checked on every build.** A package consumed this way also has a project without sources,
+  `:ingot:<name>`, whose `ingotCheck` resolves its class path again and compares its key with the
+  output consumed. Every task of the build's own projects that compiles or runs against the
+  packages runs after it: any `AbstractCompile` (Java, Groovy, Scala), Kotlin compile tasks
+  (recognized by their type name, so the plugin does not depend on the Kotlin plugin), `Test`
+  and `JavaExec`, in projects with or without the Java plugin. A workspace member skips only
+  the checks of packages that compile against it, since those checks need its classes. When the
+  keys differ (build logic added a platform, a repository serves other bytes), the check
+  compiles and records the output of the class path Gradle resolves now and fails the build
+  with "run the build again": nothing compiles against, or runs, the other output. The check is
+  up to date while its class path does not change. A custom task of another type that reads
+  the jar is not ordered after it.
+- **The cost of the check projects.** They appear in the IDE as empty projects, and Gradle
+  resolves their compile class path on each build (the check itself is skipped while it is up to
+  date). Their `jar`, `test` and `assemble` tasks are disabled.
+- **The package's own class path is what counts.** The check compares the class path Gradle
+  resolves for the package's project, which build logic applied to every project changes. A
+  platform or constraint applied only in your own project changes the version your project runs
+  with, not the bytecode of the package: the package stays compiled against its own class path,
+  as a published library is compiled against its declared versions.
+- `-Pingot.refresh=true` also ignores the machine's records.
 
 **Errors.** A package that does not compile fails the build during configuration with
 `javac`'s errors, the file and line inside the package, and the JDK used. Nothing is
@@ -464,7 +512,8 @@ only the packages the edit touches are read from their hosts
 ([settled packages](lockfile.md#settled-packages)). Both happen inside the value source, so
 the configuration cache inputs do not change: the result is still the build list. Force a
 read of every host with
-`-Pingot.refresh=true`, the equivalent of `ingot lock --refresh`; CI that restores
+`-Pingot.refresh=true`, the equivalent of `ingot lock --refresh`, which also ignores the class
+paths this machine recorded for packages that need Maven artifacts; CI that restores
 `INGOT_HOME` from a cache should run it on a schedule, and pass `-Pingot.verify=true`
 (the equivalent of `--verify`) so every cached tree is hashed again instead of trusting
 its record. In binary mode the value source also checks one output directory per package,
