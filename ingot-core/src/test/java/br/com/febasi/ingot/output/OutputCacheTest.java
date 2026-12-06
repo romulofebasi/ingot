@@ -291,6 +291,22 @@ class OutputCacheTest {
     }
 
     @Test
+    void aPackageWithoutJavaSourcesIsNotCompiledIntoAnEmptyJar() throws Exception {
+        // ING-111: every compile of the output cache checks the tree first.
+        decimal.git("rm", "-q", "src/main/java/com/acme/decimal/Decimal.java");
+        decimal.file("src/main/kotlin/com/acme/decimal/Decimal.kt", "package com.acme.decimal\n\nobject Decimal\n");
+        decimal.commit("kotlin");
+        decimal.tag("v0.9.5");
+        OutputCache cache = cache(JDK);
+        Map<String, Output> plan = plan(cache, project("billing", "0.9.5"));
+
+        IngotException e = assertThrows(IngotException.class, () -> cache.ensure(plan.get(MONEY), plan));
+
+        assertTrue(e.getMessage().startsWith(DECIMAL + " 0.9.5 has no Java sources in src/main/java"), e.getMessage());
+        assertFalse(cache.present(plan.get(DECIMAL)), "no empty jar is cached");
+    }
+
+    @Test
     void aChangedJarIsCaughtByVerifyAndCompiledAgain() throws Exception {
         OutputCache cache = cache(JDK);
         Map<String, Output> plan = plan(cache, project("billing", null));

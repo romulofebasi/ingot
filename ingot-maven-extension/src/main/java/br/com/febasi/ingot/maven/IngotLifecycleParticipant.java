@@ -4,6 +4,7 @@ import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.Workspace;
 import br.com.febasi.ingot.manifest.DependencyKind;
 import br.com.febasi.ingot.manifest.ManifestParser;
+import br.com.febasi.ingot.output.JavaSources;
 import br.com.febasi.ingot.parallel.Parallel;
 import br.com.febasi.ingot.processor.Processors;
 import br.com.febasi.ingot.resolve.Resolution;
@@ -106,6 +107,8 @@ public class IngotLifecycleParticipant extends AbstractMavenLifecycleParticipant
             List<IngotReactor.Package> packages = new ArrayList<>();
             for (ResolvedPackage p : r.resolution().packages()) {
                 Materialized m = r.sources().get(p.path());
+                // ING-111: the module's sourceDirectory is src/main/java; with nothing to compile its jar would be empty.
+                JavaSources.require(p.path() + " " + p.version(), m.directory());
                 List<String> maven = p.manifest().mavenDependencies().stream()
                         .map(d -> d.coordinate() + ":" + d.version()).toList();
                 // ADR-0017: the kind of each edge, as the package's manifest declares it.

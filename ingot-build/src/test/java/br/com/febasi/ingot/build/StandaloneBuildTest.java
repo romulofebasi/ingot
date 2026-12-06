@@ -179,6 +179,99 @@ class StandaloneBuildTest {
         }
     }
 
+    /** A git package {@code example.com/acme/<name>} 1.0.0 with {@code files} (path, content) and no others. */
+    private GitFixture gitPackage(String name, String... files) {
+        GitFixture f = GitFixture.create(tmp.resolve("repos").resolve(name));
+        f.manifest(GitFixture.packageManifest(name));
+        for (int i = 0; i < files.length; i += 2) {
+            f.file(files[i], files[i + 1]);
+        }
+        f.commit(name);
+        f.tag("v1.0.0");
+        return f;
+    }
+
+    private void consumerOf(GitFixture pkg, String name, String main) throws IOException {
+        manifest(app, "name = \"app\"\nmain = \"app.App\"",
+                "\"example.com/acme/" + name + "\" = { version = \"1.0.0\", git = \"" + pkg.url() + "\" }", "");
+        write(app, "src/main/java/app/App.java", Samples.type("app.App", "public static void main(String[] args) throws Exception {\n"
+                + main + "\n}"));
+    }
+
+    @Test
+    void aGitPackageWithOnlyKotlinSourcesFailsAndSaysWhy() throws Exception {
+        // ING-111: it used to compile into an empty jar, and the consumer failed with "package table does not exist".
+        GitFixture table = gitPackage("table", "src/main/kotlin/table/Table.kt", "package table\nclass Table\n",
+                "src/main/kotlin/table/Row.kt", "package table\nclass Row\n");
+        consumerOf(table, "table", "System.out.println(new table.Table());");
+
+        IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
+
+        assertTrue(e.getMessage().startsWith("example.com/acme/table 1.0.0 has no Java sources in src/main/java"), e.getMessage());
+        assertTrue(e.getMessage().contains("2 .kt files in src/main/kotlin"), e.getMessage());
+        assertTrue(e.getMessage().contains("docs/eligibility.md"), e.getMessage());
+        assertFalse(errors().contains("compiled example.com/acme/table"), "nothing is compiled into the output cache: " + errors());
+    }
+
+    @Test
+    void theCheckRunsBeforeTheMavenArtifactsOfThePackageResolve() throws Exception {
+        // As corpus/picnic, whose manifest names kotlin-stdlib: the reason is the sources, not a download.
+        GitFixture table = GitFixture.create(tmp.resolve("repos").resolve("table"));
+        table.manifest(GitFixture.packageManifest("table", "\"maven:com.example:kotlin-like\" = \"9.9\""));
+        table.file("src/main/kotlin/table/Table.kt", "package table\nclass Table\n");
+        table.commit("table");
+        table.tag("v1.0.0");
+        consumerOf(table, "table", "");
+
+        IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
+
+        assertTrue(e.getMessage().startsWith("example.com/acme/table 1.0.0 has no Java sources in src/main/java"), e.getMessage());
+    }
+
+    @Test
+    void aGitPackageWithNothingToBuildFails() throws Exception {
+        GitFixture empty = gitPackage("empty", "README.md", "nothing here\n");
+        consumerOf(empty, "empty", "");
+
+        IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
+
+        assertTrue(e.getMessage().startsWith("example.com/acme/empty 1.0.0 has no Java sources in src/main/java and no resources"),
+                e.getMessage());
+        assertTrue(e.getMessage().contains("docs/eligibility.md"), e.getMessage());
+    }
+
+    @Test
+    void aGitPackageWithJavaOutsideSrcMainJavaNamesTheDirectory() throws Exception {
+        GitFixture old = gitPackage("old", "src/java/old/Old.java", Samples.type("old.Old", ""));
+        consumerOf(old, "old", "");
+
+        IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
+
+        assertTrue(e.getMessage().contains("1 .java file in src/java"), e.getMessage());
+    }
+
+    @Test
+    void aGitPackageWithResourcesOnlyStaysValid() throws Exception {
+        GitFixture messages = gitPackage("messages", "src/main/resources/messages.txt", "hello from resources\n");
+        consumerOf(messages, "messages",
+                "System.out.println(new String(App.class.getResourceAsStream(\"/messages.txt\").readAllBytes()).strip());");
+
+        assertEquals(0, standalone(app).run(StandaloneBuild.Options.DEFAULT, null, List.of()), errors());
+        assertEquals("hello from resources", output().strip());
+    }
+
+    @Test
+    void aRootPackageWithOnlyKotlinSourcesFails() throws Exception {
+        manifest(app, "name = \"app\"", "", "");
+        write(app, "src/main/kotlin/app/App.kt", "package app\nfun main() {}\n");
+
+        IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
+
+        assertTrue(e.getMessage().startsWith("app has no Java sources in src/main/java"), e.getMessage());
+        assertTrue(e.getMessage().contains("1 .kt file in src/main/kotlin"), e.getMessage());
+        assertFalse(Files.exists(app.resolve("build/libs/app.jar")), "no empty jar is written");
+    }
+
     @Test
     void anUnchangedBuildIsSkippedAndEveryInputChangeCompilesAgain() throws Exception {
         application();

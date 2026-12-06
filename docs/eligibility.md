@@ -37,7 +37,27 @@ A consumer cannot supply the manifest itself yet ([ING-112](https://github.com/r
 | `module-info.java` outside `src/main/java`, for a multi-release jar (`src/main/java9`, `src/java9/java`), consumed on the class path | Works (automatic module, upstream descriptor dropped) | Nothing: Ingot ignores the descriptor, and the jar is an automatic module named by `module` | [slf4j-simple](../corpus/slf4j-simple) |
 | The same, with the library's own descriptor in the jar | Works with adaptation | Move the descriptor into `src/main/java` and set `java = "9"` | [jspecify](../corpus/jspecify) |
 | Sources a build step generates (templates, version classes, code generators) | Works with adaptation | Commit the generated source, as the build would write it | [gson](../corpus/gson) (`GsonBuildConfig`) |
-| Kotlin sources | Not supported | Ingot compiles Java only. Today the package compiles into an empty jar and the consumer fails with `package ... does not exist` ([ING-111](https://github.com/romulofebasi/ingot/issues/216)). Scala and Groovy sources are expected to behave the same, by the same rule, but the corpus checks Kotlin only | [picnic](../corpus/picnic) |
+| Kotlin sources | Not supported | Ingot compiles Java only, so the build fails before anything compiles and names the package and its `.kt` files ([below](#a-package-with-nothing-to-build)). Scala and Groovy sources fail the same way, by the same rule (Ingot's tests check them; the corpus checks Kotlin only) | [picnic](../corpus/picnic) |
+
+### A package with nothing to build
+
+Before a package compiles, Ingot checks that it has something its recipe builds: a `.java`
+file in `src/main/java`, or resources in `src/main/resources` and no other sources (a package of
+resources only is valid). A package whose `src/main/java` holds no Java fails the build when it
+has sources Ingot does not compile, `.kt`, `.scala` or `.groovy` files, or `.java` files in
+another directory, or when it has nothing at all. The error names the package and what it holds
+instead:
+
+```console
+error: example.com/corpus/picnic/picnic 0.7.0 has no Java sources in src/main/java, the only directory Ingot compiles; it has 6 .kt files in src/commonMain/kotlin. Ingot compiles Java only and never runs a library's build, so its jar would be empty (https://github.com/romulofebasi/ingot/blob/main/docs/eligibility.md)
+```
+
+Without the check, such a package compiled into an empty jar and the consumer failed with
+`package ... does not exist`. The check runs wherever packages compile: `ingot build`, `run`,
+`test` and `package` (for git packages and for your own packages, where tests alone also count),
+the Gradle plugin in both modes, and the Maven extension. Test source sets (`src/test`,
+`src/jvmTest`), hidden directories, and those of other packages (with their own `ingot.toml`)
+are not counted.
 
 Each claim is checked by the [Compatibility corpus workflow](https://github.com/romulofebasi/ingot/actions/workflows/corpus.yml),
 whose job for each library carries the entry's name. An entry passes only when it reaches the
@@ -55,7 +75,6 @@ Maven plugins instead of Ingot's recipe).
 | :-- | :-- |
 | A library without `ingot.toml` and semver tags needs a commit upstream or a fork; a consumer cannot supply the manifest | [ING-112](https://github.com/romulofebasi/ingot/issues/217) |
 | In standalone mode, your own package cannot have a `module-info.java` yet: `ingot build` fails with `file should be on source path`. Git packages with one compile | [ING-110](https://github.com/romulofebasi/ingot/issues/215) |
-| A package without Java sources compiles into an empty jar without a warning | [ING-111](https://github.com/romulofebasi/ingot/issues/216) |
 
 ## The corpus
 

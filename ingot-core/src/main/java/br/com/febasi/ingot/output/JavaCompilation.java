@@ -83,6 +83,8 @@ final class JavaCompilation {
      */
     static Jars compile(Output o, List<Path> classpath, List<Path> processorPath) {
         Path root = o.sources();
+        // ING-111: a package with nothing this recipe builds fails here, not in its consumer.
+        JavaSources.require(o.path() + " " + o.version(), root);
         List<Path> sources = files(root.resolve(JAVA)).stream().filter(p -> p.toString().endsWith(".java")).toList();
         Written written = sources.isEmpty() ? new Written(new TreeMap<>(), new TreeMap<>()) : javac(o, sources, classpath, processorPath);
         SortedMap<String, byte[]> jar = new TreeMap<>(written.classes());

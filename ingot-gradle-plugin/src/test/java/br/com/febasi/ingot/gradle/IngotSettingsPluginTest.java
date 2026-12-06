@@ -406,6 +406,23 @@ class IngotSettingsPluginTest {
     }
 
     @Test
+    void aPackageWithNothingToBuildFailsTheBuildInSourceModeToo() throws Exception {
+        // ING-111: source mode would make it a java-library project that compiles nothing.
+        GitFixture empty = GitFixture.create(tmp.resolve("empty"));
+        empty.manifest(GitFixture.packageManifest("empty"));
+        empty.file("README.md", "nothing here\n");
+        empty.commit("empty");
+        empty.tag("v1.0.0");
+        manifest("\"" + MONEY + "\" = { version = \"1.4.0\", git = \"" + money.url() + "\" }\n"
+                + "\"example.com/acme/empty\" = { version = \"1.0.0\", git = \"" + empty.url() + "\" }\n");
+
+        BuildResult r = gradle("compileJava").buildAndFail();
+
+        assertTrue(r.getOutput().contains("ingot: example.com/acme/empty 1.0.0 has no Java sources in src/main/java and no resources"),
+                r.getOutput());
+    }
+
+    @Test
     void theHelperWorksInTheGroovyDsl() throws Exception {
         Files.delete(app.resolve("build.gradle.kts"));
         write("build.gradle", """

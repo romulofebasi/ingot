@@ -308,6 +308,8 @@ transitively ([ADR-0017](adr/0017-dependency-kinds.md)), with `javac --release <
 `<java>` is the package's `java` key (default 25), as in source mode. Annotation processors
 do not run, as in source mode, where a package's processor path is empty, unless the package
 declares them and you allow them ([annotation processors](#annotation-processors)).
+A package without Java in `src/main/java` fails the build in either mode, unless it holds
+resources only ([a package with nothing to build](eligibility.md#a-package-with-nothing-to-build)).
 `src/main/resources` goes into the jar. Jars have sorted entries and a fixed time, so the same inputs on the same
 JDK give the same bytes. Tests of a package are not compiled.
 
