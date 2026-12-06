@@ -71,13 +71,22 @@ jobs:
           grep "Starting process 'Gradle Test Executor" gradle.log > executors.txt || true
           cut -c1-400 executors.txt
           [ -s executors.txt ] || { echo "::error title=Pinning::no test JVM found in the log"; exit 1; }
-          for want in "$JAVA_HOME_21_X64/bin/java" -Dingot.threads=virtual -Djdk.virtualThreadScheduler.parallelism=2 \
-              -Djdk.tracePinnedThreads=full; do
+          for want in -Dingot.threads=virtual -Djdk.virtualThreadScheduler.parallelism=2 -Djdk.tracePinnedThreads=full; do
             if grep -v -F -e "$want" executors.txt | grep -q .; then
               echo "::error title=Pinning::a test JVM ran without $want"
               exit 1
             fi
           done
+          # Gradle may pick any JDK 21 it detects (the runner has more than one), so ask each one.
+          sed -n 's/.* Command: \([^ ]*\) .*/\1/p' executors.txt | sort -u > javas.txt
+          while read -r java; do
+            version=$("$java" -version 2>&1 | head -1)
+            echo "$java: $version"
+            case "$version" in
+              *'version "21.'* | *'version "21"'*) ;;
+              *) echo "::error title=Pinning::a test JVM ran on $java, not JDK 21"; exit 1 ;;
+            esac
+          done < javas.txt
 
       # jdk.tracePinnedThreads prints the pinned thread's stack to the test's standard output,
       # which Gradle keeps in the test reports: a first line ending in "reason:MONITOR" and the
