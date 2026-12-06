@@ -237,8 +237,11 @@ read and compare 146 API types.
 
 ## The API model
 
-Read from class files with the JDK's class-file API (`java.lang.classfile`), so the core keeps
-depending on the JDK only ([ADR-0005](adr/0005-jdk-only-core-and-system-git.md)).
+Read from class files with the JDK's class-file API (`java.lang.classfile`), so it depends on
+the JDK only ([ADR-0005](adr/0005-jdk-only-core-and-system-git.md)). The model and the diff live in
+`ingot-build`, which runs on JDK 25, and not in `ingot-core`: the class-file API needs Java 24,
+and the core is loaded by the Gradle plugin and the Maven extension in the build's own JVM
+([ADR-0031](adr/0031-bridge-runtime-baseline.md)).
 
 - **Types.** Classes, interfaces, enums, records and annotation interfaces that code outside
   their package can name: public top-level types, and public or protected member types of such
