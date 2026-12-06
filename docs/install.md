@@ -227,7 +227,8 @@ use, to show that they reach every host; it prints the host, never the URL, and 
 information from git's messages. git runs without a terminal prompt, and SSH in batch mode
 unless you set an SSH command yourself (`GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`,
 which are left as they are). A host that has not answered after 15 seconds is a warning, and
-git is stopped with every process it started.
+git is stopped with every process it started (on Windows, not the processes that Git for Windows'
+`ssh` starts in turn, such as a `ProxyCommand`: see [trust](trust.md)).
 
 ## Checking what you install
 

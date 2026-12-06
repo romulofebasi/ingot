@@ -183,6 +183,21 @@ jobs:
           $zip = Split-Path -Leaf $env:ARCHIVE
           $hash = (Get-FileHash -Algorithm SHA256 (Join-Path $mirror $zip)).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText((Join-Path $mirror 'SHA256SUMS'), "$hash  $zip`n")
+          # Runs install.ps1, which must refuse with a message that contains $Want: a refusal for
+          # another reason (a download that failed, a typo in the case) fails the step. PowerShell
+          # may wrap a long error at the console width, so the output is compared with its line
+          # breaks removed and with all whitespace collapsed.
+          function Assert-Refused([string] $Want, [string] $What) {
+            $out = & { $ErrorActionPreference = 'Continue'; powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm http://127.0.0.1:8765/install.ps1 | iex' 2>&1 } | Out-String
+            $code = $LASTEXITCODE
+            Write-Output $out
+            if ($code -eq 0) { throw "install.ps1 $What" }
+            $joined = $out -replace '\r?\n', ''
+            $collapsed = $out -replace '\s+', ' '
+            if (-not ($joined.Contains($Want) -or $collapsed.Contains($Want))) {
+              throw "install.ps1 failed (exit code $code) without saying: $Want"
+            }
+          }
           $server = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', $mirror.FullName -PassThru -WindowStyle Hidden
           try {
             Start-Sleep -Seconds 2
@@ -206,26 +221,23 @@ jobs:
             New-Item -ItemType Directory -Force -Path (Join-Path $shared 'lib') | Out-Null
             Set-Content -Path (Join-Path $shared 'lib\other.jar') -Value 'not ingot'
             $env:INGOT_INSTALL_DIR = $shared.FullName
-            powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm http://127.0.0.1:8765/install.ps1 | iex'
-            if ($LASTEXITCODE -eq 0) { throw 'install.ps1 installed into a directory that holds other files' }
+            Assert-Refused 'did not put there' 'installed into a directory that holds other files'
             if (-not (Test-Path (Join-Path $shared 'lib\other.jar'))) { throw 'install.ps1 deleted a file it did not put there' }
             Write-Output 'install.ps1 refuses a plain http mirror that is not on this machine:'
             $env:INGOT_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'never'
             $env:INGOT_BASE_URL = 'http://mirror.example.com'
-            powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm http://127.0.0.1:8765/install.ps1 | iex'
-            if ($LASTEXITCODE -eq 0) { throw 'install.ps1 accepted an http mirror' }
+            Assert-Refused 'must be https' 'accepted an http mirror'
             $env:INGOT_BASE_URL = 'http://127.0.0.1:8765'
             # INGOT_VERIFY_ATTESTATION (ING-105): a bad value and another INGOT_REPO are refused,
             # and 1 fails closed on this archive, which has no attestation; nothing is installed.
-            foreach ($case in @(@{ Value = 'yes'; Repo = $null; Token = $null },
-                                @{ Value = '1'; Repo = 'someone/ingot'; Token = $null },
-                                @{ Value = '1'; Repo = $null; Token = $env:VERIFY_TOKEN })) {
+            foreach ($case in @(@{ Value = 'yes'; Repo = $null; Token = $null; Want = 'must be 1, 0 or empty' },
+                                @{ Value = '1'; Repo = 'someone/ingot'; Token = $null; Want = 'verifies only releases of' },
+                                @{ Value = '1'; Repo = $null; Token = $env:VERIFY_TOKEN; Want = 'did not verify' })) {
               Write-Output "install.ps1 refuses INGOT_VERIFY_ATTESTATION=$($case.Value) INGOT_REPO=$($case.Repo):"
               $env:INGOT_VERIFY_ATTESTATION = $case.Value
               $env:INGOT_REPO = $case.Repo
               $env:GH_TOKEN = $case.Token
-              powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm http://127.0.0.1:8765/install.ps1 | iex'
-              if ($LASTEXITCODE -eq 0) { throw "install.ps1 installed with INGOT_VERIFY_ATTESTATION=$($case.Value) INGOT_REPO=$($case.Repo)" }
+              Assert-Refused $case.Want "installed with INGOT_VERIFY_ATTESTATION=$($case.Value) INGOT_REPO=$($case.Repo)"
               if (Test-Path $env:INGOT_INSTALL_DIR) { throw 'install.ps1 installed something it refused' }
             }
             $env:INGOT_VERIFY_ATTESTATION = '0'; $env:INGOT_REPO = $null; $env:GH_TOKEN = $null
