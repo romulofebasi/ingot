@@ -31,6 +31,25 @@ gradlePlugin {
     }
 }
 
+// Publishes the plugin to the Plugin Portal from the staged Maven repository as it is (ING-84):
+// the jars, POM and signatures that scripts/publish-stage.sh signed, checked and compared with a
+// rebuild, never a fresh build. The release workflow's publish job runs it; publishPlugins
+// stays for `--validate-only` in its stage job.
+tasks.register<com.gradle.publish.PublishExistingTask>("publishStagedPlugin") {
+    group = "Plugin Portal"
+    description = "Publishes the staged plugin artifacts in build/staging/repository to the Gradle Plugin Portal."
+    val plugin = gradlePlugin.plugins.getByName("ingot")
+    pluginId = plugin.id
+    displayName = plugin.displayName
+    pluginDescription = plugin.description
+    tags = plugin.tags
+    website = gradlePlugin.website
+    vcsUrl = gradlePlugin.vcsUrl
+    pluginVersion = project.version.toString()
+    pluginCoordinates = "${project.group}:${project.name}:${project.version}"
+    fileRepositoryRoot = rootProject.layout.buildDirectory.dir("staging/repository")
+}
+
 tasks.pluginUnderTestMetadata {
     // TestKit builds load the plugin as users do: with ingot-core, which the jar embeds.
     pluginClasspath.from(configurations.named("embeddedClasses"))
