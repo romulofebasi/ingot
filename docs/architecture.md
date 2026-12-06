@@ -109,7 +109,7 @@ flowchart LR
 | `ingot-maven-extension` | Core extension that adds packages as reactor modules, with a workspace reader | `ingot-core` (bundled in its jar), Maven API (provided) |
 | `ingot-lsp` | Language server for `ingot.toml` (`ingot lsp`), with JSON-RPC on the JDK | `ingot-core` |
 | `ingot-maven-resolver` | Resolves `maven:` coordinates for standalone mode, pins them by SHA-256 in `ingot.lock` ([maven-artifacts.md](maven-artifacts.md)) | `ingot-core`, Maven Resolver 2.0 with the Maven 3 model builder |
-| `ingot-build` | Standalone build: `ingot build`, `test`, `run`, `package` with `javax.tools` in process, the JUnit Platform console launcher in a forked JVM, reproducible jars ([standalone.md](standalone.md)) | `ingot-core`, `ingot-maven-resolver` |
+| `ingot-build` | Standalone build: `ingot build`, `test`, `run`, `package` with `javax.tools` in process, the JUnit Platform console launcher in a forked JVM, reproducible jars ([standalone.md](standalone.md)); the API model and diff of `ingot release` and `ingot api-diff` ([release.md](release.md#the-api-model)) | `ingot-core`, `ingot-maven-resolver` |
 | `ingot-bench` | JMH microbenchmarks and git graph scenarios ([benchmarks.md](benchmarks.md)) | `ingot-core`, JMH |
 
 `ingot-core` has **no third-party dependencies** ([ADR-0005](adr/0005-jdk-only-core-and-system-git.md)).
