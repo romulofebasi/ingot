@@ -47,6 +47,7 @@
 | [ADR-0032](./0032-outputs-keyed-by-the-effective-class-path.md) | Compiled outputs keyed by the effective class path | Accepted | 2026-12-05 |
 | [ADR-0033](./0033-localised-guided-cli.md) | A localised, guided CLI | Accepted | 2026-12-05 |
 | [ADR-0034](./0034-pre-merge-export.md) | Pre-merge export of a pull request's lock, under an export policy and a maintainer gate | Accepted | 2026-12-06 |
+| [ADR-0035](./0035-consumer-side-overlays.md) | Consumer-side overlays for libraries without `ingot.toml` | Proposed | 2026-12-06 |
 
 
 ## Conventions
