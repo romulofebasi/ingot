@@ -1,6 +1,8 @@
 package br.com.febasi.ingot.parallel;
 
+import br.com.febasi.ingot.IngotException;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -20,9 +22,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>The system property {@value #PROPERTY} overrides the choice: {@code virtual},
  * {@code platform} or {@code auto} (the default). {@code virtual} lets a test on Java 21 run the
- * virtual path under pinning detection. When virtual threads are chosen and the JDK does not
- * provide them, for example a native image without the reflection entry for
- * {@code Thread.ofVirtual}, the first use fails rather than quietly running something else.
+ * virtual path under pinning detection. An unknown value, or virtual threads chosen on a runtime
+ * without them (for example a native image without the reflection entry for
+ * {@code Thread.ofVirtual}), fails every call that would start a thread with an
+ * {@link IngotException}, rather than quietly running something else.
  *
  * <p>The core compiles for Java 17, which has no {@code Thread.ofVirtual}, so the factory is
  * reached by reflection.
@@ -33,6 +36,19 @@ public final class Threads {
 
     /** The first Java release whose virtual threads do not pin their carrier under a monitor (JEP 491). */
     static final int VIRTUAL_FROM = 24;
+
+    /**
+     * The stack of a platform thread. Below Java 24 a resolution can park hundreds of them (pipe
+     * drainers, items waiting for reads ahead); none of them recurses deeply.
+     */
+    static final long PLATFORM_STACK = 512 * 1024;
+
+    private static final String VALUES = "expected virtual, platform or auto";
+
+    /** The factory for the value of {@value #PROPERTY} it was chosen for; {@code null} until the first thread. */
+    private static volatile Choice choice;
+
+    private record Choice(String mode, ThreadFactory factory) {}
 
     private Threads() {
     }
@@ -49,25 +65,25 @@ public final class Threads {
             case "":
                 return feature >= VIRTUAL_FROM;
             default:
-                throw new IllegalArgumentException("-D" + PROPERTY + "=" + mode + ": expected virtual, platform or auto");
+                throw new IngotException("-D" + PROPERTY + "=" + mode + ": " + VALUES);
         }
     }
 
     /** Whether this process starts virtual threads. */
     public static boolean virtual() {
-        return !(Holder.FACTORY instanceof Platform);
+        return !(factory() instanceof Platform);
     }
 
     /** Starts {@code work} on a new thread: a pipe drainer, a writer, one exchange with a process. */
     public static Thread start(Runnable work) {
-        Thread t = Holder.FACTORY.newThread(work);
+        Thread t = factory().newThread(work);
         t.start();
         return t;
     }
 
     /** An executor that runs each task on a thread of its own, without a bound. */
     public static ExecutorService perTask() {
-        return Executors.newCachedThreadPool(Holder.FACTORY);
+        return Executors.newCachedThreadPool(factory());
     }
 
     /**
@@ -98,22 +114,34 @@ public final class Threads {
             Object builder = Thread.class.getMethod("ofVirtual").invoke(null);
             return (ThreadFactory) Class.forName("java.lang.Thread$Builder").getMethod("factory").invoke(builder);
         } catch (ReflectiveOperationException | LinkageError e) {
-            throw new IllegalStateException("virtual threads were chosen (" + PROPERTY + "=" + System.getProperty(PROPERTY, "auto")
-                    + " on Java " + Runtime.version().feature() + "), but this runtime does not provide them: " + e, e);
+            throw new IngotException("virtual threads were chosen (-D" + PROPERTY + "=" + System.getProperty(PROPERTY, "auto")
+                    + " on Java " + Runtime.version().feature() + "), but this runtime does not provide them (" + e
+                    + "); set -D" + PROPERTY + "=platform", e);
         }
     }
 
-    private static final class Holder {
-        static final ThreadFactory FACTORY = wantsVirtual(System.getProperty(PROPERTY), Runtime.version().feature())
-                ? virtualFactory() : new Platform();
+    /**
+     * The factory for the current value of {@value #PROPERTY}, chosen on first use and again when
+     * the value changes. A failed choice is not kept, so every call fails the same way: no class
+     * initialization error that later turns into {@code NoClassDefFoundError}.
+     */
+    static ThreadFactory factory() {
+        String mode = System.getProperty(PROPERTY);
+        Choice c = choice;
+        if (c == null || !Objects.equals(c.mode(), mode)) {
+            c = new Choice(mode, wantsVirtual(mode, Runtime.version().feature()) ? virtualFactory() : new Platform());
+            choice = c;
+        }
+        return c.factory();
     }
 
     private static final class Platform implements ThreadFactory {
-        private final AtomicInteger count = new AtomicInteger();
+        /** Shared, so two factories chosen at once still name their threads apart. */
+        private static final AtomicInteger COUNT = new AtomicInteger();
 
         @Override
         public Thread newThread(Runnable work) {
-            Thread t = new Thread(work, "ingot-" + count.incrementAndGet());
+            Thread t = new Thread(null, work, "ingot-" + COUNT.incrementAndGet(), PLATFORM_STACK);
             t.setDaemon(true);
             return t;
         }

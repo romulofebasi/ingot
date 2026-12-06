@@ -561,6 +561,8 @@ public final class Resolver {
                     next.add(new Node(l.want().ref().path(), find(l.want(), all.tags()), l.want().chain(), all.settled()));
                 } else if (s instanceof Fail f) {
                     throw f.error();
+                } else {
+                    throw new AssertionError(s);
                 }
             }
         }

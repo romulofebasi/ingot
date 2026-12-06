@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import br.com.febasi.ingot.IngotException;
 import java.lang.reflect.Method;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -42,7 +43,7 @@ class ThreadsTest {
     void thePropertyOverridesTheChoice() {
         assertTrue(Threads.wantsVirtual("virtual", 21), "a pinning run forces the virtual path on Java 21");
         assertFalse(Threads.wantsVirtual("platform", 25));
-        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Threads.wantsVirtual("fixed", 25));
+        IngotException e = assertThrows(IngotException.class, () -> Threads.wantsVirtual("fixed", 25));
         assertEquals("-Dingot.threads=fixed: expected virtual, platform or auto", e.getMessage());
     }
 
@@ -65,9 +66,39 @@ class ThreadsTest {
             Thread t = f.newThread(() -> { });
             assertTrue(isVirtual(t));
         } else {
-            IllegalStateException e = assertThrows(IllegalStateException.class, Threads::virtualFactory);
+            IngotException e = assertThrows(IngotException.class, Threads::virtualFactory);
             assertTrue(e.getMessage().startsWith("virtual threads were chosen"), e.getMessage());
+            assertTrue(e.getMessage().endsWith("; set -Dingot.threads=platform"), e.getMessage());
         }
+    }
+
+    /**
+     * An unknown value fails every call with the same {@link IngotException}, not once with an
+     * initialization error and then with {@code NoClassDefFoundError}; a valid value works again.
+     */
+    @Test
+    void anUnknownPropertyValueFailsEveryCallAndRecovers() throws Exception {
+        String before = System.getProperty(Threads.PROPERTY);
+        System.setProperty(Threads.PROPERTY, "fixed");
+        try {
+            for (int i = 0; i < 3; i++) {
+                IngotException e = assertThrows(IngotException.class, () -> Threads.start(() -> { }));
+                assertEquals("-Dingot.threads=fixed: expected virtual, platform or auto", e.getMessage());
+                assertThrows(IngotException.class, Threads::perTask);
+            }
+            System.setProperty(Threads.PROPERTY, "platform");
+            Thread t = Threads.start(() -> { });
+            t.join();
+            assertFalse(isVirtual(t));
+            assertFalse(Threads.virtual());
+        } finally {
+            if (before == null) {
+                System.clearProperty(Threads.PROPERTY);
+            } else {
+                System.setProperty(Threads.PROPERTY, before);
+            }
+        }
+        assertEquals(Threads.wantsVirtual(before, Runtime.version().feature()), Threads.virtual());
     }
 
     /**

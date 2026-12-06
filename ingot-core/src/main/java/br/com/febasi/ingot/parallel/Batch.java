@@ -149,8 +149,11 @@ public final class Batch<R> implements AutoCloseable {
         if (o instanceof Failed<R> f) {
             throw rethrow(f.error());
         }
-        throw new IllegalStateException("item " + i + " was not run: an earlier item of its repository "
-                + "failed or the batch was closed, so a caller reading in order never reaches it");
+        if (o instanceof Skipped<R>) {
+            throw new IllegalStateException("item " + i + " was not run: an earlier item of its repository "
+                    + "failed or the batch was closed, so a caller reading in order never reaches it");
+        }
+        throw new AssertionError(o);
     }
 
     /** {@link #report} then {@link #value}. */
