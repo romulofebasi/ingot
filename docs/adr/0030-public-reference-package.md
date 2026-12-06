@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (Accepted when the pull request of ING-86 merges)
+Accepted (2026-12-05, with #177) (Accepted when the pull request of ING-86 merges)
 
 ## Date
 

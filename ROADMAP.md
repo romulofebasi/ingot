@@ -3,7 +3,7 @@
 > Forward-looking plan by version. Each GitHub milestone is a version with a
 > theme; each issue carries an `ING-<n>` task id and links its scoping ADR.
 
-Last updated: 2026-12-05
+Last updated: 2026-12-06
 
 ## Versions
 
@@ -18,9 +18,12 @@ Last updated: 2026-12-05
 | **v0.7.0** | Standalone build and native distribution | Tagged (GitHub only; Maven Central and the Plugin Portal on going public) |
 | **v0.8.0** | Explain and account: `ingot why`, SBOM and licenses | Tagged (GitHub only) |
 | **v0.9.0** | Supply chain trust: signed tags, trust policy, verified semver | Tagged (GitHub only) |
-| **v1.0.0** | Stable contracts, public organization, Windows and guided setup | Next |
-| **v1.1.0** | Agents and everyday fixes: `ingot mcp`, local patches, help, error codes, a publishing kit | Planned |
-| **v1.2.0** | Organization scale: dependency index, verified binaries; the CLI in pt-BR | Planned |
+| **v0.10.0** | Prebuilt jars, the IntelliJ plugin, signature binding, git URL safety | Tagged (Maven Central) |
+| **v0.11.x** | Windows CLI, `ingot init` and `ingot doctor`, credential-safe git URLs | Tagged (Maven Central; the Plugin Portal is reviewing the plugin) |
+| **v0.12.0** | Windows across the bridges, a read-only store on Windows, guarantees, a public reference package, a correct shared cache | In progress (most of it on `main`) |
+| **v1.0.0** | Stable contracts: the bridges on Java 17 and Gradle 8.8, a compatibility corpus, pull request builds without library credentials | Next |
+| **v1.1.0** | Agents and everyday fixes: `ingot mcp`, local patches, help, error codes, completions, a library publishing kit | Planned |
+| **v1.2.0** | Organization scale: dependency index, verified binaries; `ingot setup`; the CLI in pt-BR, then zh-CN and ja-JP | Planned |
 
 The v0.3.0, v0.4.0 and v0.5.0 milestones were developed together on `main`, so they ship
 as one release, v0.5.0, rather than as three tags whose contents would not match their
@@ -115,18 +118,47 @@ From "the same code" to "code from the people you trust, with the compatibility 
 - `ING-51` `ingot release`: verified semantic versioning ([ADR-0021](docs/adr/0021-verified-semantic-versioning.md)).
 - `ING-59` A README for people who use Ingot, with install, commands and index guides.
 
-### v1.0.0 - Stable contracts and public organization
+### v0.10.0 - Prebuilt jars and the IntelliJ plugin
 
-- `ING-18` License, organization and namespace.
-- `ING-19` Prebuilt binary release assets ([ADR-0027](docs/adr/0027-prebuilt-binaries-bound-to-signed-tags.md)).
-- `ING-20` IntelliJ plugin.
-- `ING-45` Workspace and tree follow-ups.
+- `ING-19` Prebuilt binary release assets bound to signed tags ([ADR-0027](docs/adr/0027-prebuilt-binaries-bound-to-signed-tags.md)).
+- `ING-20` IntelliJ plugin ([guide](docs/intellij-plugin.md)).
 - `ING-60` Bind tag signatures to the package ([ADR-0022](docs/adr/0022-signed-tags-and-trust-policy.md)).
-- `ING-61` A visual first-use guide for the three usage modes.
-- `ING-65` Windows CI and core fixes, so the bridges on Maven Central are correct on Windows ([ADR-0028](docs/adr/0028-windows-support.md)).
+- `ING-71` Refuse git URLs that git can read as options or unsafe transports ([GHSA-j27x-56gq-rvvw](https://github.com/romulofebasi/ingot/security/advisories/GHSA-j27x-56gq-rvvw)).
+- `ING-61`, `ING-70` A visual first-use guide; nothing to install for Gradle and Maven.
+- `ING-46` The bridges published to Maven Central.
+
+### v0.11.x - Windows CLI and guided setup
+
 - `ING-66` Windows CLI distribution: `ingot.exe`, `install.ps1` and Scoop ([ADR-0028](docs/adr/0028-windows-support.md)).
 - `ING-67` `ingot init` detects Gradle, Maven or standalone and configures the project ([ADR-0029](docs/adr/0029-guided-adoption.md)).
 - `ING-68` `ingot doctor`: check the machine and the project ([ADR-0029](docs/adr/0029-guided-adoption.md)).
+- `ING-72`, `ING-73` Credentials refused in git URLs and redacted in diagnostics; encoded ssh hosts refused.
+- `ING-75` `Automatic-Module-Name` from `[package] module`.
+- `ING-80` A deterministic tag-verifier timeout test.
+- `ING-84` (part 1) The Plugin Portal first, Central confirmed off the critical path.
+- `ING-85` A shorter README with a runnable quick start.
+
+### v0.12.0 - Windows everywhere, honest guarantees, a correct shared cache
+
+On `main` unless marked otherwise.
+
+- `ING-65` Windows CI and core fixes for the Gradle plugin and the Maven extension ([ADR-0028](docs/adr/0028-windows-support.md)).
+- `ING-88` Store entries, tree files and outputs read-only on Windows ([ADR-0028](docs/adr/0028-windows-support.md)).
+- `ING-86` touchstone, a public reference package, and a weekly check of the public path ([ADR-0030](docs/adr/0030-public-reference-package.md)).
+- `ING-77` Guarantees and non-guarantees, with their conditions ([guarantees](docs/guarantees.md)).
+- `ING-81` README and site wording aligned with the published state; a linear quick start.
+- `ING-18` Public since 2026-12-04 under `romulofebasi/ingot`; the organization move is deferred.
+- `ING-74` Shared compiled outputs keyed by the effective class path (in review).
+- `ING-84` (part 2) Staging in parallel with the native builds (in review).
+
+### v1.0.0 - Stable contracts
+
+- `ING-98` to `ING-103` The bridges on Java 17 and Gradle 8.8; default package release 17 ([ADR-0031](docs/adr/0031-bridge-runtime-baseline.md)).
+- `ING-78` Eligibility matrix and a compatibility corpus of real libraries.
+- `ING-82` Pre-merge bundles for pull requests that change `ingot.lock`.
+- `ING-83` A guide and an end-to-end run for pull request builds without library credentials.
+- `ING-87` The Windows tests as a required check.
+- `ING-89`, `ING-104` Windows follow-ups: copies of read-only outputs, the tag-verifier test.
 
 ### v1.1.0 - Agents and everyday fixes
 
@@ -135,7 +167,7 @@ From "the same code" to "code from the people you trust, with the compatibility 
 - `ING-69` Migrate JitPack and Gradle source dependencies ([ADR-0029](docs/adr/0029-guided-adoption.md)).
 - `ING-90` Help per command, topics and did-you-mean ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
 - `ING-97` Shell completions from the command table ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
-- `ING-92` A library publishing kit in `ingot init` ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
+- `ING-92` A library publishing kit, `ingot init --library` ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
 - `ING-93` Stable error codes in English and `docs/errors.md` ([ADR-0033](docs/adr/0033-localised-guided-cli.md)).
 
 ### v1.2.0 - Organization scale
