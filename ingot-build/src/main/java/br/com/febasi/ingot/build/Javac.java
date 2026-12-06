@@ -22,7 +22,10 @@ import javax.tools.ToolProvider;
 /**
  * {@code javax.tools} in the calling thread, with the compile recipe of binary mode (ING-32):
  * {@code --release <java> -g -encoding UTF-8}, no implicit source path, and annotation
- * processing off ({@code -proc:none}) unless a processor path is given.
+ * processing off ({@code -proc:none}) unless a processor path is given. Sources with a
+ * {@code module-info.java} compile as that module, with the dependencies on the module path and
+ * the descriptor's directory as the source path (ING-110), as binary mode compiles a git package
+ * with one; other sources compile on the class path.
  *
  * <p>The processor path is that of the package's declared annotation processors (ADR-0020),
  * checked against {@code ingot.lock}; it is empty for a package without them, so no code from a
@@ -81,7 +84,9 @@ final class Javac {
                     + " has no compiler: run it on a JDK (docs/standalone.md#requirements)");
         }
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
-        boolean module = sources.stream().anyMatch(p -> p.getFileName().toString().equals("module-info.java"));
+        Path descriptor = sources.stream().filter(p -> p.getFileName().toString().equals("module-info.java")).findFirst().orElse(null);
+        boolean module = descriptor != null;
+        List<String> arguments = module ? sourcePath(options, descriptor.toAbsolutePath().getParent()) : options;
         StringWriter notes = new StringWriter();
         boolean ok;
         try (StandardJavaFileManager files = javac.getStandardFileManager(diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
@@ -95,7 +100,7 @@ final class Javac {
                 Files.createDirectories(generated);
                 files.setLocationFromPaths(StandardLocation.SOURCE_OUTPUT, List.of(generated));
             }
-            ok = Boolean.TRUE.equals(javac.getTask(notes, files, diagnostics, options, null, files.getJavaFileObjectsFromPaths(sources))
+            ok = Boolean.TRUE.equals(javac.getTask(notes, files, diagnostics, arguments, null, files.getJavaFileObjectsFromPaths(sources))
                     .call());
         } catch (IOException e) {
             throw new IngotException("cannot compile " + what + ": " + e.getMessage(), e);
@@ -114,6 +119,18 @@ final class Javac {
             throw new IngotException("cannot compile " + what + " (javac " + String.join(" ", options.subList(0, 2)) + " of "
                     + compilerId() + "):\n" + String.join("\n", errors) + hint);
         }
+    }
+
+    /**
+     * {@code options} with {@code -sourcepath} set to {@code root} (ING-110): javac compiles a
+     * {@code module-info.java} only from a source path, and the directory that holds the
+     * descriptor is the root of the module's sources, every one of which is on the command line
+     * already. The fingerprint keeps the options without it, so it holds no absolute path.
+     */
+    private static List<String> sourcePath(List<String> options, Path root) {
+        List<String> out = new ArrayList<>(options);
+        out.set(out.indexOf("-sourcepath") + 1, root.toString());
+        return out;
     }
 
     /** {@code build/generated/<set>} for {@code build/classes/<set>}: the sources processors generated. */

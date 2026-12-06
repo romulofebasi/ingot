@@ -133,6 +133,19 @@ theirs through the root, [maven-artifacts.md](maven-artifacts.md#how-resolution-
 member's Maven class path for a scope is the workspace's: a member can compile against an
 artifact that only another member declared. Declare what you use.
 
+### Modules
+
+A package or member with `src/main/java/module-info.java` is compiled as that module: its compile
+class path above becomes the module path, and its descriptor `requires` what it uses by module
+name. A git package or member with its own `module-info.java` is that module; one with
+`[package] module` is an automatic module of that name; any other jar is an automatic module
+named after its file. A package without `module-info.java` compiles on the class path, where a
+modular dependency is an ordinary jar.
+
+Only compilation follows the descriptor. Tests, `ingot run` and `ingot package` use the class
+path, where the descriptor is ignored, so the program runs in the unnamed module. The jars keep
+the descriptor, so another modular project can put them on its module path.
+
 ## Tests
 
 `ingot test` compiles `src/test/java` and runs it with the JUnit Platform **console launcher**
@@ -198,10 +211,8 @@ A package runs the annotation processors it declares under `[build]`
 - One recipe: no per-project javac flags (`-Xlint`, `-Werror`, `-parameters`), no test JVM
   options or system properties.
 - No code generation steps and no test fixtures shared between members.
-- Tests compile on the class path; a module (`module-info.java`) is compiled on the module path,
-  but its tests are not patched into it. A root package or member with a `module-info.java` does
-  not compile yet (`file should be on source path`,
-  [ING-110](https://github.com/romulofebasi/ingot/issues/215)); git packages with one do.
+- A module (`module-info.java`) is compiled on the module path, but its tests are not patched
+  into it, and `run`, `test` and `package` start it on the class path ([modules](#modules)).
 - Only Java sources in `src/main/java` are compiled, and no build step of a library runs:
   [which libraries Ingot can build](eligibility.md).
 - The `run` and `test` JVMs are the JDK that runs Ingot.

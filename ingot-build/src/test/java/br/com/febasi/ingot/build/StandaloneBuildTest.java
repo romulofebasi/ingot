@@ -179,6 +179,74 @@ class StandaloneBuildTest {
         }
     }
 
+    private static java.lang.module.ModuleDescriptor descriptor(Path jar) {
+        return java.lang.module.ModuleFinder.of(jar).findAll().iterator().next().descriptor();
+    }
+
+    @Test
+    void aRootPackageWithAModuleDescriptorCompilesRunsAndPackages() throws Exception {
+        // ING-110: the descriptor compiles on the module path, where the root requires a git
+        // package by the name its [package] module declares.
+        GitFixture units = GitFixture.create(tmp.resolve("repos").resolve("units"));
+        units.manifest("[package]\nname = \"units\"\nmodule = \"com.acme.units\"\n");
+        units.file("src/main/java/units/Units.java", Samples.type("units.Units", "public static String meter() { return \"m\"; }"));
+        units.commit("units");
+        units.tag("v1.0.0");
+        manifest(app, "name = \"app\"\nmain = \"app.App\"",
+                "\"example.com/acme/units\" = { version = \"1.0.0\", git = \"" + units.url() + "\" }", "");
+        write(app, "src/main/java/module-info.java", "module com.acme.app {\n    requires com.acme.units;\n}\n");
+        write(app, "src/main/java/app/App.java", Samples.type("app.App",
+                "public static void main(String[] args) { System.out.println(\"one \" + units.Units.meter()); }"));
+
+        StandaloneBuild.Built built = standalone(app).build(StandaloneBuild.Options.DEFAULT);
+        Path jar = app.resolve("build/libs/app.jar");
+        assertEquals(1, built.compiled());
+        assertEquals("com.acme.app", descriptor(jar).name());
+        assertFalse(descriptor(jar).isAutomatic(), "the jar carries its own descriptor");
+
+        assertEquals(0, standalone(app).run(StandaloneBuild.Options.DEFAULT, null, List.of()), errors());
+        assertEquals("one m", output().strip());
+
+        StandaloneBuild.Packaged thin = standalone(app).pack(StandaloneBuild.Options.DEFAULT, null, false);
+        assertFalse(descriptor(thin.jar()).isAutomatic());
+        assertEquals("one m", java(app, "-jar", thin.jar().toString()));
+    }
+
+    @Test
+    void aModularMemberRequiresAModularMember() throws Exception {
+        // ING-110: a member that is a module requires another member that is one, on the module path.
+        GitFixture mono = GitFixture.create(tmp.resolve("mono"));
+        String lib = "example.com/acme/mono/lib";
+        mono.manifest("[package]\nname = \"mono\"\n\n[workspace]\nrepository = \"example.com/acme/mono\"\nmembers = [\"lib\", \"cli\"]\n");
+        mono.file("lib/ingot.toml", GitFixture.packageManifest("lib"));
+        mono.file("lib/src/main/java/module-info.java", "module com.acme.lib {\n    exports lib;\n}\n");
+        mono.file("lib/src/main/java/lib/Lib.java", Samples.type("lib.Lib", "public static String text() { return \"lib\"; }"));
+        mono.file("cli/ingot.toml", "[package]\nname = \"cli\"\nmain = \"cli.Main\"\n\n[dependencies]\n\"" + lib
+                + "\" = { version = \"1.0.0\", path = \"lib\", git = \"" + mono.url() + "\" }\n");
+        mono.file("cli/src/main/java/module-info.java", "module com.acme.cli {\n    requires com.acme.lib;\n}\n");
+        mono.file("cli/src/main/java/cli/Main.java", Samples.type("cli.Main",
+                "public static void main(String[] a) { System.out.println(lib.Lib.text() + \" from cli\"); }"));
+        mono.commit("mono");
+        Path root = mono.directory();
+
+        assertEquals(0, standalone(root).run(StandaloneBuild.Options.DEFAULT, "cli", List.of()), errors());
+        assertEquals("lib from cli", output().strip());
+        assertEquals("com.acme.cli", descriptor(root.resolve("cli/build/libs/cli.jar")).name());
+        assertEquals("com.acme.lib", descriptor(root.resolve("lib/build/libs/lib.jar")).name());
+    }
+
+    @Test
+    void aModuleThatDoesNotRequireItsDependencyDoesNotReadIt() throws Exception {
+        // ING-110: a module reads only what its descriptor requires; a dependency it does not
+        // require fails with javac's own message, not with a source path error.
+        manifest(app, "name = \"app\"\nmain = \"app.App\"", moneyDependency(""), "");
+        write(app, "src/main/java/module-info.java", "module com.acme.app {}\n");
+        write(app, "src/main/java/app/App.java", Samples.type("app.App",
+                "public static void main(String[] args) { System.out.println(money.Money.currency()); }"));
+        IngotException e = assertThrows(IngotException.class, () -> standalone(app).build(StandaloneBuild.Options.DEFAULT));
+        assertTrue(e.getMessage().contains("package money is not visible"), e.getMessage());
+    }
+
     @Test
     void anUnchangedBuildIsSkippedAndEveryInputChangeCompilesAgain() throws Exception {
         application();
