@@ -38,7 +38,7 @@ class ReadOnlyCopiesTest {
     @BeforeEach
     void graph() throws Exception {
         GitFixture decimal = GitFixture.create(tmp.resolve("decimal"));
-        decimal.manifest(GitFixture.packageManifest("decimal"));
+        decimal.manifest(GitFixture.compiledManifest("decimal"));
         decimal.file("src/main/java/com/acme/decimal/Decimal.java", """
                 package com.acme.decimal;
 
@@ -54,7 +54,7 @@ class ReadOnlyCopiesTest {
         decimal.tag("v0.9.0");
 
         GitFixture money = GitFixture.create(tmp.resolve("money"));
-        money.manifest(GitFixture.packageManifest("money",
+        money.manifest(GitFixture.compiledManifest("money",
                 "\"" + DECIMAL + "\" = { version = \"0.9.0\", git = \"" + decimal.url() + "\" }"));
         money.file("src/main/java/com/acme/money/Money.java", """
                 package com.acme.money;
