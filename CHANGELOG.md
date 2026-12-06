@@ -4,6 +4,26 @@ All notable changes to this project are documented here. Follows Conventional
 Commits and Semantic Versioning; task ids are traceable via `git log --grep <id>`.
 Versions before the baseline predate this changelog.
 
+## [0.12.0-rc.1] - 2026-12-06
+
+### Features
+- **ING-88** Mark store entries, tree files and outputs read-only on Windows (#180) ([`4b41939`](https://github.com/romulofebasi/ingot/commit/4b41939b6630ed588fb782b356f09ae2033fcfec)) [#180](https://github.com/romulofebasi/ingot/issues/180)
+- **ING-86** Touchstone, a public reference package, and a weekly check of the public path (#177) ([`0dc99a0`](https://github.com/romulofebasi/ingot/commit/0dc99a08132fdab94d9df00e742236e1547812d6)) [#177](https://github.com/romulofebasi/ingot/issues/177)
+- **ING-65** Windows CI and core fixes for the bridges (#143) ([`1373898`](https://github.com/romulofebasi/ingot/commit/1373898e91b28f1f716244c9dfff4ddf73eeceae)) [#143](https://github.com/romulofebasi/ingot/issues/143)
+
+### Documentation
+- **ING-81** Roadmap at v0.11.1 with v0.12 in progress and v1.0 to v1.2 planned (#206) ([`b88573a`](https://github.com/romulofebasi/ingot/commit/b88573a73520010944ce0256ca3875fa8c9d660f)) [#206](https://github.com/romulofebasi/ingot/issues/206)
+- **ING-77** README claims state their conditions and link the guarantees (#204) ([`966e412`](https://github.com/romulofebasi/ingot/commit/966e41201d28648ef17bb5242cc3124f8b966a9a)) [#204](https://github.com/romulofebasi/ingot/issues/204)
+- **ING-76** ADR-0031, the bridges run on Java 17 (#182) ([`b12cd46`](https://github.com/romulofebasi/ingot/commit/b12cd46bbb1f51baaf247438d01db0e0106258f5)) [#182](https://github.com/romulofebasi/ingot/issues/182)
+- **ING-77** A public table of guarantees and non-guarantees (#202) ([`2c64c4e`](https://github.com/romulofebasi/ingot/commit/2c64c4e1d9aebd3970b12cb50843a7ad155acc58)) [#202](https://github.com/romulofebasi/ingot/issues/202)
+- **ING-81** A linear README quick start: install, example, your project (#190) ([`75f9254`](https://github.com/romulofebasi/ingot/commit/75f92543f9de0c21acd0c4c2d0aa4b9d37c1511f)) [#190](https://github.com/romulofebasi/ingot/issues/190)
+- **ING-90** ADR-0033, a localised, guided CLI (#189) ([`402c75f`](https://github.com/romulofebasi/ingot/commit/402c75fa61442dabf7931650f306fe3825f60c65)) [#189](https://github.com/romulofebasi/ingot/issues/189)
+- **ING-86** The README quick start depends on touchstone (#178) ([`b55ccc3`](https://github.com/romulofebasi/ingot/commit/b55ccc37f1fb138d0db28c282d0c667169cbf7ee)) [#178](https://github.com/romulofebasi/ingot/issues/178)
+- **ING-18** Going public happened under romulofebasi; the transfer is deferred (#175) ([`185b747`](https://github.com/romulofebasi/ingot/commit/185b747b5b545830705a1f6214ecd9207c7c6e45)) [#175](https://github.com/romulofebasi/ingot/issues/175)
+- **ING-85** README and install guides at v0.11.1 (#173) ([`6f051e6`](https://github.com/romulofebasi/ingot/commit/6f051e63dedc9994bede18757fe45e0bdfebe122)) [#173](https://github.com/romulofebasi/ingot/issues/173)
+
+### Continuous Integration
+- **ING-84** Stage the Central bundle in parallel with the native builds (#203) ([`2ceacd4`](https://github.com/romulofebasi/ingot/commit/2ceacd4bb5decef9301941fbe20c5c180bea039b)) [#203](https://github.com/romulofebasi/ingot/issues/203)
 ## [0.11.1] - 2026-12-05
 
 ### Bug Fixes
@@ -83,6 +103,10 @@ Versions before the baseline predate this changelog.
 - **ING-47** Replace gradle/actions setup-gradle with the setup-java Gradle cache (#109) ([`0310c85`](https://github.com/romulofebasi/ingot/commit/0310c857990f3c11d3a574d413bb5deafe06053b)) [#109](https://github.com/romulofebasi/ingot/issues/109)
 ## [0.7.0] - 2026-12-01
 
+### Continuous Integration
+- **ING-46** Publish final tags only when INGOT_PUBLISH is true (#107) ([`722157b`](https://github.com/romulofebasi/ingot/commit/722157b4bf7b237bc81434a5b2ded2aeb4c8e213)) [#107](https://github.com/romulofebasi/ingot/issues/107)
+## [0.7.0-rc.1] - 2026-12-01
+
 ### Features
 - **ING-44** Document build customization across bridge and standalone modes (#106) ([`e0c50f9`](https://github.com/romulofebasi/ingot/commit/e0c50f9378c4c834926f422b5f5aa07388656451)) [#106](https://github.com/romulofebasi/ingot/issues/106)
 - **ING-43** Run annotation processors of packages by explicit opt-in (#90) ([`c210018`](https://github.com/romulofebasi/ingot/commit/c210018e22c830b6065baf32a6572b3fd3c3aa58)) [#90](https://github.com/romulofebasi/ingot/issues/90)
@@ -101,9 +125,6 @@ Versions before the baseline predate this changelog.
 - **ING-48** Add scoping ADRs and milestones for v0.8.0 to v1.2.0 (#101) ([`85d5edc`](https://github.com/romulofebasi/ingot/commit/85d5edcfe9cafb381f2eb9d8967ece2f69fcaf36)) [#101](https://github.com/romulofebasi/ingot/issues/101)
 - **ING-18** License Ingot under Apache 2.0 and prepare the public repository (#82) ([`1d9e5ca`](https://github.com/romulofebasi/ingot/commit/1d9e5ca84f9a555e1b58ca430b27417bd398fa72)) [#82](https://github.com/romulofebasi/ingot/issues/82)
 - **ING-44** Correct stale and broken statements in the README (#78) ([`7fb7a60`](https://github.com/romulofebasi/ingot/commit/7fb7a603a460c2bb4f587f044eb21c0f1449ebbb)) [#78](https://github.com/romulofebasi/ingot/issues/78)
-
-### Continuous Integration
-- **ING-46** Publish final tags only when INGOT_PUBLISH is true (#107) ([`722157b`](https://github.com/romulofebasi/ingot/commit/722157b4bf7b237bc81434a5b2ded2aeb4c8e213)) [#107](https://github.com/romulofebasi/ingot/issues/107)
 
 ### Miscellaneous
 - **ING-47** Apply the safe dependency updates and test Maven 3.10 (#87) ([`0bb9f60`](https://github.com/romulofebasi/ingot/commit/0bb9f602ecfa747ced340a9aef197f44e61918ad)) [#87](https://github.com/romulofebasi/ingot/issues/87)
