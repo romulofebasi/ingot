@@ -20,6 +20,11 @@ comes from Maven Central. Only the standalone lane needs the `ingot` CLI.
 Every lane reads the same `ingot.toml` and `ingot.lock`, so changing lanes later changes
 build files, not dependencies.
 
+A git dependency must be an Ingot package: an `ingot.toml` in its tree and `v` tags. Ingot
+never runs a library's build, so a library with generated sources, Kotlin or an unusual layout
+needs adapting or is not supported: [which libraries Ingot can build](eligibility.md) lists the
+shapes, each checked weekly against real libraries.
+
 ## Try it locally
 
 Before touching a real project, see the whole loop in two minutes with the `ingot` CLI
@@ -214,7 +219,8 @@ $ ingot init --yes
   or CI job notices. It reads build files as UTF-8 only, and refuses one that is not, and it
   never writes through a symbolic link. With `--yes` it refuses a tracked file with uncommitted
   changes unless `--force`. JitPack coordinates and Gradle `sourceControl` blocks get a hint
-  with the matching `ingot.toml` line, not an edit.
+  with the matching `ingot.toml` line, not an edit; the line works once that repository has an
+  `ingot.toml` and `v` tags ([eligibility](eligibility.md)).
 - **Again.** Run twice, it reports "nothing to change". `--mode gradle|maven|standalone`
   overrides the detection. It ends with the offline `ingot doctor`.
 - **A library.** `ingot init --library` adds what a library needs to ship through git: a

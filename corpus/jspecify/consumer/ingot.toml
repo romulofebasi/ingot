@@ -1,0 +1,6 @@
+[package]
+name = "smoke"
+main = "smoke.Main"
+
+[dependencies]
+"example.com/corpus/jspecify" = { version = "1.0.0", git = "@GIT@" }

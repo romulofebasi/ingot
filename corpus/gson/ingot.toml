@@ -1,0 +1,8 @@
+[package]
+name = "gson"
+java = "9"
+license = "Apache-2.0"
+provides = ["maven:com.google.code.gson:gson"]
+
+[dependencies]
+"maven:com.google.errorprone:error_prone_annotations" = "2.38.0"

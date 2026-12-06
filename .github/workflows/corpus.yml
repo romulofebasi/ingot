@@ -1,0 +1,115 @@
+name: Compatibility corpus
+
+# The compatibility corpus (ING-78, docs/eligibility.md): scripts/corpus.sh builds each real
+# library of corpus/ from git with the ingot CLI of this checkout, at the pinned upstream
+# commit plus the recorded ingot.toml and adaptation, and runs a tiny consumer that makes one
+# call into it. Each entry must reach the outcome the eligibility matrix claims: works, works
+# with adaptation, or not supported at the claimed step. It reads GitHub and Maven Central, so
+# it runs weekly, on demand, and on pull requests that touch the corpus or the resolution and
+# build paths. Not a required check. Uses no secrets. A failure names the library and the step.
+
+on:
+  pull_request:
+    paths:
+      - "corpus/**"
+      - "scripts/corpus.sh"
+      - "scripts/corpus-selftest.sh"
+      - ".github/workflows/corpus.yml"
+      - "ingot-core/src/main/java/br/com/febasi/ingot/manifest/**"
+      - "ingot-core/src/main/java/br/com/febasi/ingot/resolve/**"
+      - "ingot-core/src/main/java/br/com/febasi/ingot/source/**"
+      - "ingot-core/src/main/java/br/com/febasi/ingot/output/**"
+      - "ingot-core/src/main/java/br/com/febasi/ingot/processor/**"
+      - "ingot-build/src/main/**"
+      - "ingot-maven-resolver/src/main/**"
+      - "ingot-cli/src/**"
+      - "docs/eligibility.md"
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: corpus-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    name: Build the ingot CLI
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: gradle
+
+      - name: Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Self-test of the corpus script
+        run: sh scripts/corpus-selftest.sh
+
+      - name: ingot CLI distribution
+        run: |
+          ./gradlew --no-daemon :ingot-cli:installDist
+          tar -C ingot-cli/build/install -czf ingot-cli.tar.gz ingot
+
+      - name: Upload the CLI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ingot-cli
+          path: ingot-cli.tar.gz
+          retention-days: 3
+
+  entry:
+    name: ${{ matrix.entry }}
+    needs: cli
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        entry: [commons-cli, commons-text, jimfs, slf4j-simple, gson, jspecify, picnic]
+    env:
+      INGOT_HOME: ${{ github.workspace }}/../ingot-home
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Download the CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ingot-cli
+
+      - name: Maven artifacts of the entry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.INGOT_HOME }}/maven/repository
+          key: corpus-maven-${{ matrix.entry }}-${{ hashFiles(format('corpus/{0}/**', matrix.entry)) }}
+          restore-keys: corpus-maven-${{ matrix.entry }}-
+
+      - name: Build ${{ matrix.entry }} from git and run its consumer
+        env:
+          ENTRY: ${{ matrix.entry }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/cli"
+          tar -xzf ingot-cli.tar.gz -C "$RUNNER_TEMP/cli"
+          INGOT="$RUNNER_TEMP/cli/ingot/bin/ingot" sh scripts/corpus.sh "corpus/$ENTRY"

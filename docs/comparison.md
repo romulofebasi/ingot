@@ -27,7 +27,9 @@ Ingot takes three ideas and applies them to the JVM without replacing its build 
 
 It differs from JitPack by building on your machine with your credentials, and from
 Gradle source dependencies by recording integrity and by producing ordinary projects
-that every IDE imports.
+that every IDE imports. Unlike both, it never runs the repository's build: a repository needs
+an `ingot.toml` and `v` tags, and its sources must fit Ingot's one compile recipe
+([which libraries Ingot can build](eligibility.md)).
 
 ## Sources
 

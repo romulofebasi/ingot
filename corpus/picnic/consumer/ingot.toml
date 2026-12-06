@@ -1,0 +1,6 @@
+[package]
+name = "smoke"
+main = "smoke.Main"
+
+[dependencies]
+"example.com/corpus/picnic/picnic" = { version = "0.7.0", path = "picnic", git = "@GIT@" }

@@ -1,0 +1,6 @@
+The module descriptor, which the Gradle build compiles from src/java9/java into a multi-release
+jar, moved into src/main/java, where Ingot compiles it with the sources at release 9.
+diff --git a/src/java9/java/module-info.java b/src/main/java/module-info.java
+similarity index 100%
+rename from src/java9/java/module-info.java
+rename to src/main/java/module-info.java

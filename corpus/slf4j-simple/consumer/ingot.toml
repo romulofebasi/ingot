@@ -1,0 +1,6 @@
+[package]
+name = "smoke"
+main = "smoke.Main"
+
+[dependencies]
+"example.com/corpus/slf4j/slf4j-simple" = { version = "2.0.16", path = "slf4j-simple", git = "@GIT@" }

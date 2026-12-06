@@ -1,0 +1,5 @@
+[package]
+name = "jspecify"
+java = "9"
+license = "Apache-2.0"
+provides = ["maven:org.jspecify:jspecify"]

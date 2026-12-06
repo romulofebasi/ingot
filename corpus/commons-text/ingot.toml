@@ -1,0 +1,9 @@
+[package]
+name = "commons-text"
+module = "org.apache.commons.text"
+java = "8"
+license = "Apache-2.0"
+provides = ["maven:org.apache.commons:commons-text"]
+
+[dependencies]
+"maven:org.apache.commons:commons-lang3" = "3.14.0"

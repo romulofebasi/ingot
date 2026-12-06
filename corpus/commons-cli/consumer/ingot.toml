@@ -1,0 +1,6 @@
+[package]
+name = "smoke"
+main = "smoke.Main"
+
+[dependencies]
+"example.com/corpus/commons-cli" = { version = "1.9.0", git = "@GIT@" }
