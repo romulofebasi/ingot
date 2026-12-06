@@ -385,7 +385,7 @@ public final class Explanation {
         Set<Integer> seen = new HashSet<>();
         Integer at = last;
         while (at != null && seen.add(at)) {
-            path.addFirst(at);
+            path.add(0, at);
             Resolver.Edge e = edges.get(at);
             if (e.from() == null) {
                 break;

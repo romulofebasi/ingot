@@ -118,6 +118,15 @@ public final class GitFixture {
         }
     }
 
+    /**
+     * {@link #packageManifest} for a package a test compiles in process: it declares
+     * {@code java = "17"}, the release of the bridges' floor (ADR-0031), so the test runs on every
+     * JDK the core supports, whatever the default release of a package without {@code java} is.
+     */
+    public static String compiledManifest(String name, String... dependencyLines) {
+        return packageManifest(name, dependencyLines).replaceFirst("\n\n", "\njava = \"17\"\n\n");
+    }
+
     /** A minimal package manifest with the given dependency lines under [dependencies]. */
     public static String packageManifest(String name, String... dependencyLines) {
         StringBuilder sb = new StringBuilder("[package]\nname = \"").append(name).append("\"\n\n[dependencies]\n");

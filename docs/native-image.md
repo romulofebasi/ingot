@@ -96,9 +96,15 @@ It is recorded by the GraalVM tracing agent, not written by hand, and holds:
   and the `SecureRandom` that names temporary files (with the SHA-1 it mixes in);
 - the CLDR locale data the JDK loads for number and date formatting;
 - one JNI entry the JDK itself needs.
+- `Thread.ofVirtual()` and `Thread.Builder.factory()`, which the core's thread factory
+  (`parallel.Threads`) calls by reflection, since the core compiles for Java 17
+  ([ADR-0031](adr/0031-bridge-runtime-baseline.md)). Without them the image cannot start a
+  virtual thread, and the first command that starts a thread fails rather than quietly using
+  platform threads, so the smoke test below catches an omission.
 
-The core and the language server use no reflection, no `ServiceLoader` and no JSON or TOML
-library (ADR-0005), so nothing from Ingot's own classes appears. The shared GraalVM metadata
+Apart from that thread factory, the core and the language server use no reflection, no
+`ServiceLoader` and no JSON or TOML library (ADR-0005), so nothing from Ingot's own classes
+appears. The shared GraalVM metadata
 repository is disabled because Ingot has no third-party runtime dependency.
 
 ### Recording it again

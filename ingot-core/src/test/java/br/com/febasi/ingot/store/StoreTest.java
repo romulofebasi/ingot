@@ -410,7 +410,7 @@ class StoreTest {
         assertEquals(1, calls.get(), "the failing strategy is tried once per store");
         assertEquals(Store.Link.COPY, s.link());
         assertEquals(1, warnings.size(), warnings.toString());
-        assertTrue(warnings.getFirst().contains("copies"), warnings.getFirst());
+        assertTrue(warnings.get(0).contains("copies"), warnings.get(0));
     }
 
     @ParameterizedTest

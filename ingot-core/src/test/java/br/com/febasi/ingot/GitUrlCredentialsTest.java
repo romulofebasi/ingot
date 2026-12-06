@@ -179,7 +179,7 @@ class GitUrlCredentialsTest {
         assertTrue(wrapper.toFile().setExecutable(true));
         GitSource source = new GitSource(tmp.resolve("home"), Shell.runner(wrapper), warnings::add);
         for (String url : List.of("ssh://git@example.com/acme/lib.git", "git@example.com:acme/lib.git")) {
-            assertEquals("1.0.0", source.versions(new PackageRef(LIB, url)).getFirst().version().toString(), url);
+            assertEquals("1.0.0", source.versions(new PackageRef(LIB, url)).get(0).version().toString(), url);
         }
     }
 }

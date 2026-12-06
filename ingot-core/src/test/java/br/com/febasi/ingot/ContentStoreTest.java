@@ -309,7 +309,7 @@ class ContentStoreTest {
         workspace(a, Store.Mode.CLONE).fetch();
         List<Projects.Entry> entries = Projects.list(home);
         assertEquals(1, entries.size());
-        assertEquals(a.toAbsolutePath().normalize(), entries.getFirst().project());
-        assertEquals(a.toAbsolutePath().normalize() + "\n", Files.readString(entries.getFirst().file(), StandardCharsets.UTF_8));
+        assertEquals(a.toAbsolutePath().normalize(), entries.get(0).project());
+        assertEquals(a.toAbsolutePath().normalize() + "\n", Files.readString(entries.get(0).file(), StandardCharsets.UTF_8));
     }
 }

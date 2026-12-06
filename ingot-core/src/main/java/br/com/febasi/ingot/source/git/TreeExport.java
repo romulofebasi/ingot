@@ -1,5 +1,6 @@
 package br.com.febasi.ingot.source.git;
 
+import br.com.febasi.ingot.parallel.Threads;
 import br.com.febasi.ingot.IngotException;
 import br.com.febasi.ingot.SafeTree;
 import java.io.BufferedInputStream;
@@ -73,14 +74,14 @@ public final class TreeExport {
         Process p = git.start(repo, List.of("cat-file", "--batch"));
         // Drained like GitRunner.run, so git never blocks on a full error pipe; kept for the message.
         ByteArrayOutputStream errors = new ByteArrayOutputStream();
-        Thread errReader = Thread.ofVirtual().start(() -> {
+        Thread errReader = Threads.start(() -> {
             try (InputStream in = p.getErrorStream()) {
                 in.transferTo(errors);
             } catch (IOException ignored) {
                 // The process is gone.
             }
         });
-        Thread writer = Thread.ofVirtual().start(() -> {
+        Thread writer = Threads.start(() -> {
             try (OutputStream in = p.getOutputStream()) {
                 for (Entry e : entries) {
                     in.write((e.oid() + "\n").getBytes(StandardCharsets.US_ASCII));

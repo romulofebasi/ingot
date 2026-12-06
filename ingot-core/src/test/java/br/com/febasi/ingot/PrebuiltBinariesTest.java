@@ -58,7 +58,7 @@ class PrebuiltBinariesTest {
         keys = SigningKeys.in(tmp.resolve("keys"));
         alice = keys.ssh("alice");
         money = GitFixture.create(tmp.resolve("money"));
-        money.manifest(GitFixture.packageManifest("money"));
+        money.manifest(GitFixture.compiledManifest("money"));
         money.file("src/main/java/com/acme/Money.java", "package com.acme; public class Money { public int cents() { return 1; } }\n");
         money.file("src/main/resources/money.properties", "currency=BRL\n");
         money.commit("money");
@@ -84,7 +84,7 @@ class PrebuiltBinariesTest {
     /** Builds the jar of HEAD as `ingot release --prebuilt` does and publishes it on the host. */
     private Prebuilt.Published publish(String path, String version) {
         OutputCache publisher = new OutputCache(tmp.resolve("publisher-home"), w -> {});
-        Prebuilt.Published p = Prebuilt.build(path, version, "25", null, money.directory(), List.of(), Map.of(), publisher);
+        Prebuilt.Published p = Prebuilt.build(path, version, "17", null, money.directory(), List.of(), Map.of(), publisher);
         host.put("v" + version + "/" + Prebuilt.jarName(MONEY, version), p.jar());
         host.put("v" + version + "/" + Prebuilt.sourcesName(MONEY, version), p.sources());
         return p;
@@ -307,7 +307,7 @@ class PrebuiltBinariesTest {
         // of the signed message (security review of #132).
         signTag("v1.0.0", "money 1.0.0\n", alice);
         byte[] evil = "the attacker's jar".getBytes(StandardCharsets.UTF_8);
-        Prebuilt.Statement injected = new Prebuilt.Statement(MONEY, "1.0.0", "25", OutputCache.RECIPE,
+        Prebuilt.Statement injected = new Prebuilt.Statement(MONEY, "1.0.0", "17", OutputCache.RECIPE,
                 Prebuilt.closure(List.of(), Map.of()), Prebuilt.sha256(evil), Prebuilt.sha256(evil));
         host.put("v1.0.0/money-1.0.0-ingot.jar", evil);
         host.put("v1.0.0/money-1.0.0-ingot-sources.jar", evil);

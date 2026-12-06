@@ -37,7 +37,7 @@ public final class Purl {
         String v = "rev".equals(version) ? commit : version;
         List<String> segments = List.of(repository.split("/"));
         StringBuilder sb = new StringBuilder("pkg:");
-        String host = segments.getFirst().toLowerCase(Locale.ROOT);
+        String host = segments.get(0).toLowerCase(Locale.ROOT);
         if (host.equals("github.com") && segments.size() == 3) {
             sb.append("github/").append(encode(segments.get(1).toLowerCase(Locale.ROOT))).append('/')
                     .append(encode(segments.get(2).toLowerCase(Locale.ROOT)));

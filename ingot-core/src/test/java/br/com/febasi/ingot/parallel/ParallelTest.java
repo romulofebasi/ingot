@@ -174,7 +174,7 @@ class ParallelTest {
             }
             started.countDown();
             try {
-                Thread.sleep(Duration.ofMinutes(1));
+                Thread.sleep(60_000);
             } catch (InterruptedException e) {
                 interrupted.set(true);
             } finally {

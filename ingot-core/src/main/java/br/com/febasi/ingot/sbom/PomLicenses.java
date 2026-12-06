@@ -302,7 +302,7 @@ public final class PomLicenses {
                         }
                         default -> { }
                     }
-                    path.removeLast();
+                    path.remove(path.size() - 1);
                     text.setLength(0);
                     i = end + 1;
                 } else {

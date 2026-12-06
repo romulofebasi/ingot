@@ -84,7 +84,7 @@ class MinimalFetchTest {
         CountingGit git = CountingGit.create(tmp.resolve("bin"));
         GitSource s = source(git.runner());
         assertEquals(List.of("1.0.0", "1.1.0"), names(s.versions(ref)));
-        assertEquals(v110, s.versions(ref).getLast().commit(), "the annotated tag is peeled to its commit");
+        assertEquals(v110, s.versions(ref).stream().reduce((a, b) -> b).orElseThrow().commit(), "the annotated tag is peeled to its commit");
         assertEquals("money", s.manifest(ref, v100).pkg().name());
         s.materialize(ref, "1.1.0", v110);
         assertEquals(List.of("fetch"), git.networkCalls(), "calls: " + git.calls());
@@ -106,7 +106,7 @@ class MinimalFetchTest {
     @Test
     void aWarmMirrorFetchesOnlyTheNewTaggedCommit() {
         GitSource first = source(new GitRunner());
-        first.manifest(ref, first.versions(ref).getFirst().commit());
+        first.manifest(ref, first.versions(ref).get(0).commit());
         repo.file("src/main/java/com/acme/Money.java", "package com.acme; public class Money { long cents; }\n");
         String unreleased = repo.commit("unreleased");
         repo.file("NOTES.md", "1.2.0\n");
@@ -115,7 +115,7 @@ class MinimalFetchTest {
 
         CountingGit git = CountingGit.create(tmp.resolve("bin"));
         GitSource s = source(git.runner());
-        assertEquals(v120, s.versions(ref).getLast().commit());
+        assertEquals(v120, s.versions(ref).stream().reduce((a, b) -> b).orElseThrow().commit());
         assertEquals("money", s.manifest(ref, v120).pkg().name());
         s.materialize(ref, "1.2.0", v120);
         assertEquals(List.of("ls-remote", "fetch"), git.networkCalls(), "calls: " + git.calls());
@@ -128,14 +128,14 @@ class MinimalFetchTest {
     @Test
     void overProtocolV0ATaggedCommitIsStillFetchedAloneBecauseItsTagAdvertisesIt() {
         GitSource first = source(new GitRunner());
-        first.manifest(ref, first.versions(ref).getFirst().commit());
+        first.manifest(ref, first.versions(ref).get(0).commit());
         repo.file("src/main/java/com/acme/Money.java", "package com.acme; public class Money { long cents; }\n");
         String unreleased = repo.commit("unreleased");
         String v120 = repo.commit("1.2.0");
         repo.annotatedTag("v1.2.0");
 
         GitSource s = source(protocolV0());
-        assertEquals(v120, s.versions(ref).getLast().commit());
+        assertEquals(v120, s.versions(ref).stream().reduce((a, b) -> b).orElseThrow().commit());
         assertEquals("money", s.manifest(ref, v120).pkg().name());
         assertFalse(inMirror(s, unreleased), "the tag is fetched without its history");
         assertEquals(List.of(), warnings);

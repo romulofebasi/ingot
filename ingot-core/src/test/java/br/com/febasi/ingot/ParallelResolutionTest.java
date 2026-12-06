@@ -39,7 +39,7 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class ParallelResolutionTest {
     private static final int RUNS = 8;
-    private static final java.util.concurrent.Executor THREADS = r -> Thread.ofVirtual().start(r);
+    private static final java.util.concurrent.Executor THREADS = r -> br.com.febasi.ingot.parallel.Threads.start(r);
 
     @TempDir
     Path tmp;

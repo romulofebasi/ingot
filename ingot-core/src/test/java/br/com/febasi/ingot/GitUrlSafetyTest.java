@@ -116,7 +116,7 @@ class GitUrlSafetyTest {
         lib.tag("v1.0.0");
         GitSource source = new GitSource(tmp.resolve("home"), git.runner(), w -> {});
         for (String url : List.of(lib.url(), lib.directory().toAbsolutePath().toString())) {
-            assertEquals("1.0.0", source.versions(new PackageRef(LIB, url)).getFirst().version().toString(), url);
+            assertEquals("1.0.0", source.versions(new PackageRef(LIB, url)).get(0).version().toString(), url);
         }
     }
 }

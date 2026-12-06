@@ -53,7 +53,7 @@ class AutomaticModuleNameTest {
     /** A decimal package released as v1.0.0 with the given {@code [package]} lines and files. */
     private GitFixture decimal(String packageLines, Map<String, String> files) throws IOException {
         GitFixture repo = GitFixture.create(tmp.resolve("decimal"));
-        repo.manifest("[package]\nname = \"decimal\"\n" + packageLines + "\n[dependencies]\n");
+        repo.manifest("[package]\nname = \"decimal\"\njava = \"17\"\n" + packageLines + "\n[dependencies]\n");
         repo.file("src/main/java/com/acme/decimal/Decimal.java", DECIMAL_SOURCE);
         for (Map.Entry<String, String> f : files.entrySet()) {
             repo.file(f.getKey(), f.getValue());
@@ -207,8 +207,8 @@ class AutomaticModuleNameTest {
     void aPrebuiltJarNamesTheModuleToo() throws Exception {
         GitFixture repo = decimal("module = \"com.acme.decimal\"\n", Map.of());
 
-        Prebuilt.Published p = Prebuilt.build(DECIMAL, "1.0.0", "25", "com.acme.decimal", repo.directory(), List.of(), Map.of(), cache());
-        Prebuilt.Published plain = Prebuilt.build(DECIMAL, "1.0.0", "25", null, repo.directory(), List.of(), Map.of(), cache());
+        Prebuilt.Published p = Prebuilt.build(DECIMAL, "1.0.0", "17", "com.acme.decimal", repo.directory(), List.of(), Map.of(), cache());
+        Prebuilt.Published plain = Prebuilt.build(DECIMAL, "1.0.0", "17", null, repo.directory(), List.of(), Map.of(), cache());
 
         assertTrue(manifestText(p.jar()).contains("Automatic-Module-Name: com.acme.decimal"), manifestText(p.jar()));
         assertNotEquals(p.statement().jar(), plain.statement().jar(), "the attribute is part of the jar digest");

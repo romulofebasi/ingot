@@ -79,7 +79,7 @@ class FreshnessTest {
     @Test
     void driftComparesTheLockedTagWithTheHost() {
         List<TaggedVersion> tags = tags("v1.4.0", "v1.5.0");
-        String host = tags.getFirst().commit();
+        String host = tags.get(0).commit();
         assertEquals(Optional.empty(), Freshness.drift(entry("example.com/a/b", "1.4.0", host), tags));
         assertEquals(Optional.of(Freshness.Drift.MOVED), Freshness.drift(entry("example.com/a/b", "1.4.0", A), tags));
         assertEquals(Optional.of(Freshness.Drift.DELETED), Freshness.drift(entry("example.com/a/b", "1.3.0", A), tags));

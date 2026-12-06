@@ -74,7 +74,7 @@ public final class Prebuilts implements OutputCache.PrebuiltJars {
             }
             List<Prebuilt.Statement> stated = Prebuilt.statements(tag.get().message()).stream()
                     .filter(s -> s.path().equals(e.path()) && s.version().equals(e.version())).toList();
-            if (stated.size() != 1 || !stated.getFirst().equals(locked)) {
+            if (stated.size() != 1 || !stated.get(0).equals(locked)) {
                 return refuse(what, "the signed tag " + e.tag() + " does not state the prebuilt jar " + Lockfile.FILE_NAME + " records");
             }
             Optional<byte[]> jar = download(e, Prebuilt.jarName(e.path(), e.version()), locked.jar(), what);

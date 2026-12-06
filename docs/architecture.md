@@ -103,7 +103,7 @@ flowchart LR
 
 | Module | Responsibility | Depends on |
 | :-- | :-- | :-- |
-| `ingot-core` | Manifest, versions, resolution, git source, lockfile, content hash, model, store, compiled outputs | JDK 25 only |
+| `ingot-core` | Manifest, versions, resolution, git source, lockfile, content hash, model, store, compiled outputs | The JDK only; compiled for Java 17 so the bridges can load it ([ADR-0031](adr/0031-bridge-runtime-baseline.md)) |
 | `ingot-cli` | Command-line entry point and output formatting; the JVM distribution also carries `ingot-build`, which the native image hands to a JVM | `ingot-core` (and `ingot-build` on the JVM) |
 | `ingot-gradle-plugin` | Settings plugin that consumes packages as compiled jars (binary mode) or source projects | `ingot-core`, Gradle API |
 | `ingot-maven-extension` | Core extension that adds packages as reactor modules, with a workspace reader | `ingot-core` (bundled in its jar), Maven API (provided) |
@@ -205,7 +205,7 @@ earlier levels read, so it never depends on timing. After a manifest change only
 packages the change touches cost round trips. `--refresh` passes no lock and reads every
 package from its host.
 
-Parallel work goes through `Parallel` in the core: one virtual thread per repository URL,
+Parallel work goes through `Parallel` in the core: one thread per repository URL,
 and a semaphore per host that admits at most `INGOT_JOBS` items at once (default 8). Each
 running item holds one git process and, over SSH or HTTPS, one connection to its host, so
 the bound protects the host rather than the local CPU. 8 stays below the 10 unauthenticated
@@ -215,6 +215,14 @@ keeping it are in [benchmarks.md](benchmarks.md#per-host-jobs). Reads started ah
 level take the same permits. The [reader](#reading-mirrors) of each mirror stays open
 between reads and only works for an item that holds a permit. `INGOT_JOBS=1` runs
 everything sequentially, without pipelining.
+
+Every thread the core starts, for parallel items and for the pipes of git processes, comes
+from one factory, `parallel.Threads` ([ADR-0031](adr/0031-bridge-runtime-baseline.md)):
+virtual threads on Java 24 and newer, daemon platform threads below, never a fixed pool (an
+item can start reads ahead and wait for them). The core runs inside Gradle's and Maven's JVM,
+and before Java 24 a virtual thread that blocks under a monitor pins its carrier, so the core
+starts no virtual thread there. `-Dingot.threads=virtual` or `platform` overrides the choice;
+the pinning check uses it to run the virtual path on Java 21.
 
 Nothing observable depends on the scheduling:
 

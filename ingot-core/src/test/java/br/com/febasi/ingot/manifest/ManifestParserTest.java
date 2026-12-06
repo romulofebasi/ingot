@@ -59,7 +59,7 @@ class ManifestParserTest {
         }
         Manifest ok = ManifestParser.parse("ingot.toml",
                 "[package]\nname = \"x\"\n[dependencies]\n\"github.com/a/b\" = { version = \"1.0.0\", git = \"git@github.com:a/b.git\" }\n");
-        assertEquals("git@github.com:a/b.git", ((GitDependency) ok.dependencies().getFirst()).git());
+        assertEquals("git@github.com:a/b.git", ((GitDependency) ok.dependencies().get(0)).git());
     }
 
     @Test
@@ -82,7 +82,7 @@ class ManifestParserTest {
                 new GitDependency("github.com/acme/wip", new Requirement.Revision(COMMIT), null)), m.gitDependencies());
         assertEquals(List.of(new MavenDependency("com.fasterxml.jackson.core", "jackson-databind", "2.18.2")), m.mavenDependencies());
         assertEquals(List.of(new MavenDependency("org.junit.jupiter", "junit-jupiter", "5.11.4")), m.mavenDevDependencies());
-        assertEquals("https://github.com/acme/money-java.git", m.gitDependencies().getFirst().url());
+        assertEquals("https://github.com/acme/money-java.git", m.gitDependencies().get(0).url());
     }
 
     @Test
@@ -236,7 +236,7 @@ class ManifestParserTest {
                 """);
         assertEquals(List.of(new AnnotationProcessor("org.projectlombok", "lombok", "1.18.36"),
                 new AnnotationProcessor("org.mapstruct", "mapstruct-processor", "1.6.3")), m.build().processors());
-        assertEquals("org.projectlombok:lombok:1.18.36", m.build().processors().getFirst().gav());
+        assertEquals("org.projectlombok:lombok:1.18.36", m.build().processors().get(0).gav());
         assertEquals(java.util.Map.of("mapstruct.defaultComponentModel", "spring", "a.b_c", "x=y z"), m.build().options());
         assertEquals(List.of("a.b_c=x=y z", "mapstruct.defaultComponentModel=spring"), m.build().optionArguments());
         assertEquals(java.util.Map.of("github.com/acme/money-java", List.of("org.projectlombok:lombok"), "github.com/acme/mono/lib", List.of()),
