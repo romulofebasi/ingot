@@ -198,8 +198,21 @@ public final class HomeFiles {
      * {@code INGOT_HOME} into a directory of the user's. Where POSIX modes exist, {@link Files#copy}
      * keeps the source's mode instead, so a copy of a {@code 0444} file gets write permission for
      * its owner back (ING-89). Links are not followed.
+     *
+     * @param home {@code INGOT_HOME}
+     * @throws IllegalArgumentException when {@code copy} is inside {@code home}, as given or with
+     *     the links of its directory resolved: Ingot's own files keep their mark
      */
-    public static void clearCopiedMark(Path copy) throws IOException {
+    public static void clearCopiedMark(Path home, Path copy) throws IOException {
+        Path h = home.toAbsolutePath().normalize();
+        Path c = copy.toAbsolutePath().normalize();
+        boolean inside = c.startsWith(h);
+        if (!inside && Files.exists(h) && c.getParent() != null) {
+            inside = c.getParent().toRealPath().startsWith(h.toRealPath());
+        }
+        if (inside) {
+            throw new IllegalArgumentException(copy + " is inside " + home + ", whose files keep their read-only mark");
+        }
         if (marks(copy)) {
             if (DISK.readOnly(copy)) {
                 DISK.readOnly(copy, false);

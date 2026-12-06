@@ -202,7 +202,9 @@ For a build list with
   `mvn clean` of the root project cannot delete a package while the build uses it; each
   package module cleans its own `target`, with `maven-clean-plugin` 3.5.0 and `force`: on
   Windows the resources copied from the read-only tree keep their read-only mark, which older
-  clean plugins cannot delete ([store](store.md#the-read-only-mark-on-windows), ING-89).
+  clean plugins cannot delete ([store](store.md#the-read-only-mark-on-windows), ING-89). Maven
+  3.9 and 4.0 ship an older default, so the first build downloads this plugin; an offline build
+  (`-o`) needs it in the local repository first, for example from one online `mvn clean`.
 - The module directory is the package `name`. When two packages share a name, both use a
   name derived from the full path, such as `github-com-a-util`.
 - The package's tests are not compiled: they need its dev-dependencies, which consumers

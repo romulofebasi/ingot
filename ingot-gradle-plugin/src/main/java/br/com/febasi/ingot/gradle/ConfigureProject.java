@@ -16,8 +16,9 @@ import org.gradle.api.plugins.JavaLibraryPlugin;
 import org.gradle.api.plugins.JavaPlugin;
 import org.gradle.api.plugins.JavaPluginExtension;
 import org.gradle.api.Task;
-import org.gradle.api.tasks.AbstractCopyTask;
+import org.gradle.api.tasks.Copy;
 import org.gradle.api.tasks.JavaExec;
+import org.gradle.api.tasks.Sync;
 import org.gradle.api.tasks.TaskProvider;
 import org.gradle.api.tasks.compile.AbstractCompile;
 import org.gradle.api.tasks.testing.Test;
@@ -83,7 +84,9 @@ final class ConfigureProject implements IsolatedAction<Project> {
         IngotBuild build = IngotBuild.decode(encodedBuild);
         project.getExtensions().add(IngotDependencies.class, "ingot", new IngotDependencies(project.getDependencies(), build));
         substitute(project, build);
-        project.getTasks().withType(AbstractCopyTask.class).configureEach(t -> t.eachFile(new WritableCopies(home)));
+        // Copy covers processResources; installDist is a Sync, which is not a Copy (ING-89).
+        project.getTasks().withType(Copy.class).configureEach(t -> t.eachFile(new WritableCopies(home)));
+        project.getTasks().withType(Sync.class).configureEach(t -> t.eachFile(new WritableCopies(home)));
         if (projectRepositories && build.packages().stream().anyMatch(p -> !p.project())) {
             project.afterEvaluate(p -> {
                 RepositoryHandler repositories = p.getRepositories();

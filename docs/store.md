@@ -384,10 +384,12 @@ Windows a copy may keep the mark (ING-89, checked on the Windows job and on macO
 - **Gradle.** A `Copy` or `Sync` task (`installDist` among them) or `processResources` gives a
   copy the mode of its source, so on macOS and Linux a copy of an output jar or a tree file was
   `0444` and the next copy over it failed with "Permission denied". On Windows Gradle does not
-  carry the DOS attribute. The plugin gives every copy of a file under `INGOT_HOME` that is not
-  writable write permission for its owner, on every system; the build's own read-only files keep
-  their mode. `gradle clean` deletes read-only files, so copies a build script makes itself
-  (`Files.copy`) are removed too.
+  carry the DOS attribute. In every `Copy` and `Sync` task (`processResources` and `installDist`
+  included), the plugin gives a copy of a file under `INGOT_HOME` that is not writable write
+  permission for its owner, on every system; the build's own read-only files keep their mode.
+  Archive tasks (`Jar`, `Zip`) are left alone: they write no file that a later copy replaces.
+  `gradle clean` deletes read-only files, so copies a build script makes itself (`Files.copy`)
+  are removed too.
 - **Maven.** maven-resources-plugin copies a package's resources from its tree into
   `.ingot/maven/<package>/target/classes`, and on Windows the copies keep the mark. The clean
   plugin of Maven 3.9 (3.2.0) cannot delete them, so the module of each package cleans with
