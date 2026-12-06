@@ -164,6 +164,19 @@ trust) stays as it is, and every place that names what is compiled also names th
    literal substring of the tag, the mapping is invertible enough for the ING-82 check
    (section 3).
 
+   Limits of the boundary rule, stated so nobody relies on more:
+   - It bounds the digits, not the pre-release. Semver pre-release identifiers may contain
+     `-` and `.`, so `lib-{version}` reads `lib-1.2.3-for-2.0.0` as `1.2.3-for-2.0.0`: a
+     pre-release of 1.2.3 that carries a second semver run. It is still text of the tag, and a
+     pre-release is selected only when a manifest requires it (rule 9).
+   - The pre-release is read greedily, up to the literal suffix. With
+     `tags = ["{version}", "{version}-RELEASE"]`, the first pattern maps `1.0.0-RELEASE` to the
+     pre-release `1.0.0-RELEASE`, and the second never sees the tag (rule 8). The more specific
+     pattern goes first.
+
+   `ingot overlay tags` and the language server warn when one tag matches more than one
+   pattern, naming the pattern that wins and the version each would give.
+
 7. **Subdirectories.** For an overlaid package the patterns match the repository's tag names
    as they are; the ADR-0016 prefix rule (`<subdir>/v...`) does not apply. Upstream monorepos
    tag the whole repository (`gson-parent-2.13.1` for `gson/`), and a consumer who wants the
@@ -178,6 +191,10 @@ trust) stays as it is, and every place that names what is compiled also names th
      naming both tags and commits and asking for a narrower pattern. Versions that are not
      needed are not checked, so an old ambiguous pair does not break a build that never reads
      it.
+
+   These choices apply to a version the lock does not pin yet. A locked version keeps its
+   locked tag while that tag still exists, still maps to the locked version and still names the
+   locked commit (rule 13a), so an upstream tag added later never rewrites an entry.
 
 9. **Pre-releases and odd tags.** A pre-release is what semver parses after `-`
    (`2.0.0-alpha1`, `2.0.0-RC1`), compared and selected by ADR-0003 rule 5: only when a
@@ -208,6 +225,7 @@ trust) stays as it is, and every place that names what is compiled also names th
     tag = "gson-parent-2.13.1"
     tag-pattern = "gson-parent-{version}"
     overlay = "sha256:3b1f...c2d0"
+    overlay-compile = "sha256:90ae...41b7"
     commit = "257bee9eff81889893ca02a6925aa1b620378e9e"
     hash = "sha256:..."
     dependencies = []
@@ -215,18 +233,52 @@ trust) stays as it is, and every place that names what is compiled also names th
 
     - `tag` is the real upstream tag; `version` is the mapped version.
     - `tag-pattern` is the pattern that mapped it, written only for a tagged entry.
-    - `overlay` is the overlay digest: SHA-256 over a canonical rendering of the parsed
-      overlay (a domain line `ingot.overlay/1`, then every key and sub-table in a fixed order,
-      `tags` in array order, dependencies sorted), never over the TOML text, so comments and
-      formatting do not count and every value that changes what is compiled does.
+    - `overlay` is the overlay digest and `overlay-compile` the compile digest (rule 11a).
     - `hash` is the content hash of the upstream tree as today (the subdirectory for a
       subdirectory package); an upstream `ingot.toml` in it is hashed like any other file.
       Together, `hash` and `overlay` cover what is built.
 
-    Both new fields are optional and written only for overlaid packages, so every other entry
-    is byte for byte as before and `lock-version` stays `1`, as for `subdir` and `signer`.
-    Releases before the one that implements this refuse a lock with these keys (unknown keys
-    are errors), which is the right outcome: they would build the package without its overlay.
+    The new fields are optional and written only for overlaid packages, so every other entry
+    is byte for byte as before and `lock-version` stays `1`, as for `subdir` and `signer`. That
+    is safe because every released reader refuses unknown keys in `[[package]]`
+    (`Lockfile.entry`), so a release before the one that implements this fails on such a lock
+    instead of building the package without its overlay. Its message today is "unknown key";
+    step 3 makes it say that the lock may come from a newer Ingot and to upgrade, for the
+    releases that follow.
+
+11a. **The two digests, byte for byte.** Both are SHA-256 over a sequence of tokens computed
+    from the parsed overlay, never from the TOML text, so comments, whitespace, quoting and key
+    order in the file do not count.
+
+    - A token is the length in bytes of a UTF-8 string in decimal ASCII, then `:`, then the
+      string: `4:java` then `1:8`. No separator or escape is needed, and no sequence of tokens
+      can be read two ways.
+    - A field is the token of its name, the token of its count of values in decimal, then the
+      tokens of its values. A scalar field has count `1`; a list may have count `0`.
+    - Every field is written with its effective value, defaults made explicit: `name` is the
+      last segment of the path when absent; `subdir`, `module` and `description` are the empty
+      string when absent; a dependency's `kind` is `compile`, `optional` is `false`, `path` is
+      the empty string, and `git` is the URL Ingot would use (the default
+      `https://<repository>.git` when absent). Writing a default explicitly does not change a
+      digest.
+    - Order: fields in the order of the table below; inside a field, values sorted by bytes
+      where order has no meaning (`provides`; dependencies, by key) and kept as written where it
+      has (`tags`, whose order is priority; `annotation-processors`, whose order is the
+      processor path; `processor-options`, passed to `javac` in order). A dependency is one
+      value made of six consecutive tokens: key, version requirement, kind, optional, path, git.
+    - The sequence starts with the token of the domain string and ends after the last field.
+
+    | Digest | Lock field | Domain | Fields, in order |
+    | :-- | :-- | :-- | :-- |
+    | Overlay digest | `overlay` | `ingot.overlay/1` | `subdir`, `name`, `module`, `java`, `license`, `description`, `provides`, `tags`, `dependencies`, `annotation-processors`, `processor-options` |
+    | Compile digest | `overlay-compile` | `ingot.overlay-compile/1` | `subdir`, `name`, `module`, `java`, `provides`, `dependencies`, `annotation-processors`, `processor-options` |
+
+    The overlay digest covers every field; the lock, `inputs` and `--locked` compare it. The
+    compile digest leaves out what cannot change a compiled jar (`license`, `description`, and
+    `tags`, whose effect on the commit is already in the tree hash); the output key uses it
+    (rule 15), so a license or description fix keeps cache hits. Both domains are versioned: a
+    new field means a new domain, never a silent change. The test plan pins golden vectors for
+    both.
 
 12. **The ING-82 version-to-tag check stays, generalised.** Reading a lock:
     - an entry without `overlay` is checked as today (`Version.fromTag(tag, subdir)`);
@@ -234,7 +286,8 @@ trust) stays as it is, and every place that names what is compiled also names th
       boundary rule included), the tag must match it, and `version` must be exactly the
       version the pattern maps the tag to; otherwise the lock is refused with "regenerate the
       file with `ingot lock`";
-    - `tag-pattern` without `overlay`, or `overlay` with a malformed digest, is refused.
+    - `tag-pattern` without `overlay`, `overlay` without `overlay-compile` or the reverse, and
+      a malformed digest are refused.
 
     Because a mapped version is a literal substring of the tag under the boundary rule, a lock
     still cannot call the commit of `gson-parent-2.10.0` version `9.9.9`: whatever pattern an
@@ -251,18 +304,37 @@ trust) stays as it is, and every place that names what is compiled also names th
     has the same overlay digest as the manifest, and the mirror's tag of the locked version,
     mapped by the locked pattern, names the locked commit.
 
+13a. **Locked tags are stable.** Wherever a lock is present (`ingot lock`, `--locked`, settled
+    packages, and the comparison `--refresh` makes with the existing lock), the tag of a locked
+    version is chosen this way:
+    - if the locked `tag` still exists, still matches a pattern of the overlay that maps it to
+      the locked version, and still names the locked commit, it is kept, even when upstream
+      has since added a same-commit tag that rule 8 would rank first. A new alias never shows
+      up as a lock diff and never fails `--locked`;
+    - if another tag now maps to the locked version but names a different commit, the locked
+      entry stays authoritative: `--locked` passes and `ingot lock` keeps the entry, both with
+      a warning naming the new tag and its commit. This is not an ambiguity error (rule 8
+      applies to versions the lock does not pin): the lock already records which commit this
+      version is, and a new upstream tag must not break a locked build;
+    - if the locked tag was moved to another commit or deleted, the moved or deleted tag rule
+      of ADR-0004 applies unchanged.
+
+    Raising the requirement to another version, or removing the entry by hand, applies rule 8
+    afresh.
+
 14. Adding an overlay to a package already locked from a fork, or removing one, changes the
     entry's path or fields and is an ordinary reviewed lock diff; nothing migrates silently.
 
 ### 4. Cache key and prebuilt jars
 
-15. **The overlay digest enters the planned output key.** `OutputCache` adds a line
-    `overlay <path> sha256:<hex>` for the package when it is overlaid, and one for each overlaid
-    package of its compile closure (the closure's outputs depend on their `java` and
-    `module`). Packages with no overlaid package in their closure keep their keys, so existing
-    caches keep their hits. The effective key (ADR-0032) is derived from the planned key and so
-    covers the overlay too; cache directories (ING-33) recompute keys from the lock, which now
-    carries the digest. Verification records of trees are keyed by the tree and do not change:
+15. **The compile digest enters the planned output key.** `OutputCache` adds a line
+    `overlay <path> sha256:<hex>`, with the compile digest (rule 11a), for the package when it
+    is overlaid, and one for each overlaid package of its compile closure (the closure's
+    outputs depend on their `java` and `module`). Packages with no overlaid package in their
+    closure keep their keys, so existing caches keep their hits, and an edit of an overlay's
+    `license`, `description` or `tags` keeps them too. The effective key (ADR-0032) is derived
+    from the planned key and so covers the overlay; cache directories (ING-33) recompute keys
+    from the lock, which carries `overlay-compile`. Verification records of trees are keyed by the tree and do not change:
     the overlay is not part of the tree.
 
 16. **Overlaid packages are never eligible for prebuilt jars in this decision.** ADR-0027 rests
@@ -275,6 +347,17 @@ trust) stays as it is, and every place that names what is compiled also names th
     consumer's overlay digest, which is how a signer would publish an overlay. Until then the
     statement parser keeps refusing unknown fields, so nothing relaxes by accident.
 
+16a. **A package compiled against an overlaid package is not eligible either.** A signed
+    prebuilt jar of an ordinary package whose compile closure contains an overlaid package is
+    ineligible in v1.0.0, and is compiled from source with the same note. The ADR-0027 closure
+    line `<path> <version> <commit> release <java>` names the closure member's commit and
+    release but not its overlay, so the publisher may have compiled against that member with
+    another `module`, other dependencies or other processors than the consumer's overlay gives,
+    and the statement would still match. Future work, not decided here: add the member's
+    compile digest to its closure line (`... overlay sha256:<hex>`), so such a jar is eligible
+    exactly when publisher and consumer used the same overlay. That changes the statement
+    format and needs its own decision.
+
 ### 5. Transitivity and workspaces
 
 17. **Only the root's overlays apply**, for every occurrence of the path in the build list,
@@ -284,12 +367,25 @@ trust) stays as it is, and every place that names what is compiled also names th
 
 18. **Overlays of dependencies are suggestions, never applied.** A package's manifest may
     contain `[overlay]` tables (it needs them when it is the root of its own build). When
-    resolution reaches a package path that has neither a root overlay nor usable tags (no
-    semver tag, so no version), it fails as today, and the error now names every package of
-    the build list whose manifest suggests an overlay for that path, with the command that
-    copies one into the root (`ingot overlay adopt <path> --from <package>`). The copy is an
-    explicit, reviewed manifest edit. `ingot why` shows when the root's overlay differs from a
-    dependency's suggestion; nothing else warns, so suggestions do not become noise.
+    resolution reaches a package path that has no root overlay and cannot be read as a package,
+    because it has no usable tags (no semver tag, so no version) or because the tree at the
+    selected version has no `ingot.toml` (jspecify has `v1.0.0` but no manifest), it fails as
+    today, and the error now names every package of the build list whose manifest suggests an
+    overlay for that path. Adoption is one step:
+    - **interactively**, `ingot lock` in a terminal lists the suggestions for each such path
+      (the suggesting package and the overlay as a diff) and offers to adopt them, with the
+      guided, localised prompts of ADR-0029 and ADR-0033. On yes it writes the overlay into the
+      root `ingot.toml`, prints the edit and resolves again; on no it fails as above;
+    - **non-interactively** (CI, scripts, no terminal) nothing prompts:
+      `ingot overlay adopt --all` adopts every suggestion for every path that needs one, and
+      `ingot overlay adopt <path> --from <package>` adopts one; `ingot lock` then runs as usual;
+    - when two packages suggest different overlays for one path, nothing chooses between them:
+      the prompt shows both, and `--all` fails naming them unless `--from` picks one;
+    - `--locked` never prompts and never writes.
+
+    Each adoption is an explicit manifest edit, reviewed like any other. `ingot why` shows
+    when the root's overlay differs from a dependency's suggestion; nothing else warns, so
+    suggestions do not become noise.
 
 19. **This keeps MVS a function of the root.** With root-only overlays the manifest read for a
     `(path, commit)` is fixed by the root for the whole resolution. Honouring dependencies'
@@ -312,7 +408,8 @@ trust) stays as it is, and every place that names what is compiled also names th
     `ingot outdated` and the language server warn once per package: "upstream ships
     `ingot.toml` at `<tag>`; the overlay at `ingot.toml:<line>` takes precedence; remove it to
     use the upstream manifest". `--locked` does not fail on the warning, so an upstream release
-    never breaks a locked build. Switching to the upstream manifest is removing the overlay
+    never breaks a locked build. `--strict` (opt-in, on `ingot lock`, for CI that wants a
+    decision forced) turns this warning, and the warnings of rule 13a, into failures. Switching to the upstream manifest is removing the overlay
     and running `ingot lock`: the entry loses `overlay` and `tag-pattern`, may change `tag`
     (`gson-parent-2.14.0` to `gson/v2.14.0`) and commit, and is reviewed as any lock diff.
     Upstream adopting `v` tags without a manifest needs nothing: add `v{version}` to `tags`.
@@ -332,6 +429,13 @@ trust) stays as it is, and every place that names what is compiled also names th
     that line in its error. The relaxation is then a visible edit of `[trust-packages]`,
     reviewed as trust, and never a side effect of the overlay. A prefix or `*` rule with `bind`
     keeps protecting every other package.
+
+    The cost of that rule is real, and `trust.md` states it (step 3). Without `bind`, a tag of
+    the same name signed by the same key on a sibling repository would also pass for this path
+    (the ADR-0022 risk), so the exact rule should name keys used only for this upstream. And
+    most upstream projects do not sign tags with a key a consumer can pin, so for most overlaid
+    packages the realistic rule is `"unsigned"`: the package is then trusted on its host and
+    the lock alone, as every package is in `off` mode, and the lock records no signer.
 
 24. The signature covers the upstream tag and therefore the tree; it never covers the overlay,
     which the consumer wrote. `trust.md` says so, and `ingot why` shows both: who signed the
@@ -391,8 +495,8 @@ trust) stays as it is, and every place that names what is compiled also names th
     - `ingot overlay tags <path>` shows every tag with the version it maps to, the pattern that
       mapped it, the unmapped tags and ambiguous versions, from the mirror (`--refresh` reads
       the host).
-    - `ingot overlay adopt <path> --from <package>` copies a dependency's suggested overlay
-      (rule 18).
+    - `ingot overlay adopt <path> --from <package>` copies a dependency's suggested overlay, and
+      `ingot overlay adopt --all` every suggestion a path of the build list needs (rule 18).
     - The resolution error for a package without `ingot.toml` or semver tags points at
       `ingot overlay suggest`.
 29. **Language server**: schema completion and hover for `[overlay."..."]` keys; completion of
@@ -464,8 +568,11 @@ with `GitFixture`, with tags such as `rel/lib-1.2.0`, `lib-parent-1.2.0`, `v_1.2
    priority; same-commit duplicates choose a deterministic tag; different-commit duplicates
    fail only when needed. A property test over generated tags and patterns: a mapped version is
    always a substring of the tag and always parses back to itself.
-4. **Digest**: insensitive to comments, key order and whitespace; sensitive to every value
-   (one mutation per field changes it).
+4. **Digests**: golden byte vectors for both digests; insensitive to comments, key order,
+   whitespace and explicitly written defaults; the overlay digest sensitive to every field, the
+   compile digest to every field it lists and not to `license`, `description` or `tags` (one
+   mutation per field); values containing `:` and digits that would collide under naive
+   concatenation give different digests.
 5. **Resolution**: an overlaid package without `ingot.toml` and with prefixed or odd tags
    resolves by MVS; overlay dependencies (Maven and git) are traversed for every required
    version; `provides` substitution through an overlay; a dependency's overlay is not applied
@@ -476,12 +583,17 @@ with `GitFixture`, with tags such as `rel/lib-1.2.0`, `lib-parent-1.2.0`, `v_1.2
    that is not the mapped version, a pattern that does not match its tag, a pattern breaking
    the boundary rule, a pattern without an overlay; `--locked` fails after each kind of overlay
    edit and passes after a comment edit; settled packages and the fast path with overlays;
-   a moved upstream tag is still an error.
+   a moved upstream tag is still an error. Locked tag stability: an added same-commit alias
+   that sorts first changes nothing and passes `--locked`, also on the settled path and with
+   `--refresh`; a new tag on another commit for a locked version warns and passes `--locked`,
+   and fails with `--strict`. The released parser refuses a lock with the new keys (a fixture
+   lock), and the new parser's message for an unknown key suggests an upgrade.
 7. **Cache**: the key changes with `java`, `module`, dependencies and processors of the overlay
    and of an overlaid closure member; unchanged keys for packages outside any overlaid closure;
    cache directory export and import recompute the key.
 8. **Prebuilt**: an overlaid package with `[prebuilt] use = "signed"` is compiled from source
-   and noted, even with a statement in its tag.
+   and noted, even with a statement in its tag; so is a signed ordinary package whose compile
+   closure contains an overlaid package (rule 16a).
 9. **Trust**: an upstream tag signed with an SSH key (fixture) verifies under an exact rule and
    records the signer; under a bound prefix rule it fails as unbound in `require` mode and is
    reported in `report` mode; an unmatched overlaid package fails in `require`; nothing in the
@@ -496,7 +608,9 @@ with `GitFixture`, with tags such as `rel/lib-1.2.0`, `lib-parent-1.2.0`, `v_1.2
     the build.
 12. **Tooling**: `ingot overlay suggest` on fixture repositories with a `pom.xml` (literal and
     property versions, scopes, licenses, compiler release) and with only Gradle files; `tags`
-    and `adopt` output; `why`, `why-not`, `outdated`, `update`; SBOM in CycloneDX and SPDX;
+    and `adopt` output (`--all`, `--from`, conflicting suggestions); the interactive offer of
+   `ingot lock` with a scripted terminal, and its absence without one; the resolution error of
+   a package with `v` tags and no `ingot.toml`, naming the suggestions; `why`, `why-not`, `outdated`, `update`; SBOM in CycloneDX and SPDX;
     language server diagnostics, completion and code actions; the native smoke test when a
     resource or reflective call is added.
 13. **Corpus**: the switched entries reach their claimed outcomes in the weekly workflow, and
@@ -505,34 +619,51 @@ with `GitFixture`, with tags such as `rel/lib-1.2.0`, `lib-parent-1.2.0`, `v_1.2
 ## Implementation breakdown
 
 Each step is one pull request against `main`, with its documentation, under ING-112 or a
-follow-up id, in this order. Every step keeps `./gradlew check` and the floor JDK job green.
+follow-up id, in this order; steps 5 and 6 may each split into several pull requests. Every
+step keeps `./gradlew check` and the floor JDK job green. Steps marked **before freeze**
+change a contract (the manifest and its schema, the lock format, `ingot.model/1`, or a JSON
+output under `schemas/`) and must merge before the v1.0.0 contract freeze; every such change
+is additive.
 
-1. **Core model and parse.** Dotted table headers in the TOML parser (JDK only); `Overlay`
-   and `TagPattern` in `ingot-core` (`manifest`); the canonical digest; the JSON schema of
-   `ingot.toml`; `docs/manifest.md#overlays`.
+1. **Core model and parse** (before freeze). Dotted table headers in the TOML parser (JDK only); `Overlay`
+   and `TagPattern` in `ingot-core` (`manifest`); both digests (rule 11a); the JSON schema of
+   `ingot.toml` (`schemas/ingot.toml.schema.json`); `docs/manifest.md#overlays`.
    *Acceptance*: test plan items 2 to 4; manifests without `[overlay]` parse to equal objects;
    no behavior change yet.
-2. **Resolution and tag mapping.** Raw tag listing for repositories with an overlaid package
+2. **Resolution and tag mapping** (before freeze). Raw tag listing for repositories with an overlaid package
    (mirror, `ls-remote`, freshness records); mapping and ambiguity; the overlay as the
    manifest of every version; root-only application, dependency suggestions and the adopt hint
-   in the error; workspace rules; the upstream `ingot.toml` warning; `ingot.model/1`
+   in the error (missing tags and missing `ingot.toml`); `ingot overlay adopt`, with `--all`,
+   and the interactive offer of `ingot lock`; workspace rules; the upstream `ingot.toml` warning; `ingot.model/1`
    `packages[].overlay` and its schema; `outdated` and `update` through patterns.
    *Acceptance*: item 5 and the resolution part of item 12; `ingot resolve` and
    `ingot model` work on an overlaid fixture; item 1 holds.
-3. **Lock.** `overlay` and `tag-pattern` fields; the generalised ING-82 check; `inputs`
-   lines; settled-package and fast-path conditions; `--locked` messages; the `ingot lock`
-   summary of changed overlays; the export policy's `tag` and `overlay` rules and the recipe's
-   overlay diff; `docs/lockfile.md`, `docs/trusted-export.md`, `docs/trust.md` (sections 7 and 8).
+3. **Lock** (before freeze). `overlay`, `overlay-compile` and `tag-pattern` fields; the
+   generalised ING-82 check; the unknown-key error of `[[package]]` saying the lock may come
+   from a newer Ingot and to upgrade; `inputs` lines; settled-package and fast-path
+   conditions; locked tag stability (rule 13a) and `--strict`; `--locked` messages; the
+   `ingot lock` summary of changed overlays; the export policy's `tag` and `overlay` rules and the recipe's
+   overlay diff; `docs/lockfile.md` (there is no lock JSON schema under `schemas/` today; if
+   the freeze adds one, it carries these fields), `docs/trusted-export.md`, `docs/trust.md`
+   (sections 7 and 8, including the cost of an exact rule without `bind`); the overlay marker
+   in the `ingot trust` output and `schemas/ingot.trust-1.schema.json`, additively.
    *Acceptance*: items 6, 9 and 10; mutation of the version-to-tag guard shown failing a test.
-4. **Cache key and prebuilt.** `overlay` lines in the planned key; prebuilt ineligibility and
-   its note; cache directory transport; `docs/store.md`, `docs/prebuilt.md`, `docs/cache.md`.
+4. **Cache key and prebuilt.** `overlay` lines (compile digest) in the planned key; prebuilt
+   ineligibility of overlaid packages and of packages compiled against one (rule 16a), and
+   the note; cache directory transport; `docs/store.md`, `docs/prebuilt.md`, `docs/cache.md`.
    *Acceptance*: items 7 and 8; existing cache tests unchanged.
-5. **Bridges.** Gradle plugin and Maven extension consume overlaid packages through the
-   model, in source and binary modes, never reading upstream build files; `ingot ide sync`.
-   *Acceptance*: item 11, including the floor JDK job.
-6. **Tooling.** `ingot overlay suggest|tags|adopt` (localised messages); `why`/`why-not`;
-   SBOM and `licenses`; language server; native image metadata; `docs/commands.md`,
-   `docs/why.md`, `docs/sbom.md`, `docs/ide-integration.md`.
+5. **Bridges and IDEs.** Gradle plugin and Maven extension consume overlaid packages through
+   the model, in source and binary modes, never reading upstream build files; `ingot ide
+   sync`; the IntelliJ plugin (`ingot-intellij`, a separate build): overlay keys in its
+   `ingot.toml` support, and overlaid packages shown from the model. May split per bridge.
+   *Acceptance*: item 11, including the floor JDK job, and
+   `./gradlew -p ingot-intellij check verifyPlugin`.
+6. **Tooling** (before freeze for the JSON outputs). `ingot overlay suggest|tags` (localised
+   messages); `why`/`why-not`; `outdated`; SBOM and `licenses`; language server; the additive
+   fields of `schemas/ingot.why-1`, `ingot.why-not-1`, `ingot.outdated-1` and
+   `ingot.licenses-1` (overlay digest, upstream tag and pattern, concluded license); native
+   image metadata; `docs/commands.md`, `docs/why.md`, `docs/sbom.md`,
+   `docs/ide-integration.md`. May split per command.
    *Acceptance*: item 12; `nativeSmokeTest` green when it applies.
 7. **Corpus and docs.** Switch commons-cli, commons-text, jimfs, slf4j-simple and picnic to
    overlays; `scripts/corpus.sh` and its self-test; `docs/eligibility.md` (the "what every
@@ -590,6 +721,11 @@ follow-up id, in this order. Every step keeps `./gradlew check` and the floor JD
 - **Regular expressions for tags**: rejected. Hard to read in review, a denial-of-service
   surface on long tag lists, ambiguous captures, and a version that need not be a substring of
   the tag, which would defeat the ING-82 check without the manifest.
+- **One overlay digest for the lock and the cache key**: simpler, but a license or
+  description fix would recompile every package whose closure holds the overlaid package;
+  rejected for the two digests of rule 11a.
+- **Always re-choosing the tag of a locked version by rule 8**: an upstream alias added later
+  would rewrite the lock or fail `--locked`; rejected for rule 13a.
 - **A plain `tag-prefix`**: too weak for suffixes (`.Final`) and covered by the pattern.
 - **`rev` only**: no versions, so no MVS, `outdated` or `update`, and allowed only in the root.
 - **A distinct identity for overlaid packages** (an `overlay:` prefix): rejected; switching to
@@ -627,8 +763,8 @@ follow-up id, in this order. Every step keeps `./gradlew check` and the floor JD
    keep `ingot overlay suggest` and the language server action? Proposed: the latter for v1.0.0.
 7. Is `license` mandatory, or may it be omitted and reported unknown? Proposed: mandatory,
    `NOASSERTION` allowed.
-8. Should an upstream `ingot.toml` stay a warning under `--locked`, or fail in CI to force a
-   decision? Proposed: warning.
+8. Answered in review: an upstream `ingot.toml` under an overlay is a warning, with an opt-in
+   `--strict` for CI (rule 21).
 9. Pre-merge export: a changed overlay refused in base-lock mode without `--allow-new`, as
    proposed, or allowed because the worker reads nothing new?
 
