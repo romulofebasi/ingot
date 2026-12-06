@@ -161,10 +161,15 @@ What each guarantee depends on, and what Ingot does not guarantee: [guarantees](
 
 ## Roadmap
 
-Released: v0.11.1 (prebuilt jars bound to signed tags, IntelliJ plugin, `ingot init` and
-`ingot doctor`, Windows CLI). Next: v1.0.0 (stable contracts, Windows bridges, compatibility
-corpus, guarantees), then v1.1.0 (`ingot mcp`, local patches) and v1.2.0 (dependency index,
-verified binaries). Issue by issue: [ROADMAP.md](ROADMAP.md); what changed: [CHANGELOG.md](CHANGELOG.md).
+| Version | Theme | Status |
+| :-- | :-- | :-- |
+| v0.11.1 | Windows CLI, `ingot init` and `ingot doctor`, prebuilt jars, IntelliJ plugin | Released |
+| v0.12.0 | Windows across the Gradle plugin and the Maven extension, guarantees, a correct shared cache | In progress |
+| v1.0.0 | Stable contracts: the bridges on Java 17 and Gradle 8.8, a compatibility corpus, pull request builds without library credentials | Next |
+| v1.1.0 | `ingot mcp`, local patches, help and error codes, completions, `ingot init --library` | Planned |
+| v1.2.0 | Dependency index, verified binaries, `ingot setup`, the CLI in pt-BR, zh-CN and ja-JP | Planned |
+
+Issue by issue: [ROADMAP.md](ROADMAP.md); what changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## Documentation and contributing
 
