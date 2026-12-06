@@ -1,0 +1,183 @@
+name: PR builds e2e
+
+# Pull request builds without the libraries' git credentials, end to end (ING-83,
+# docs/pr-builds.md): a trusted worker exports the private library that
+# scripts/pr-builds-e2e/ingot.lock pins, as an Actions artifact, and a pull-request job with no
+# credential, and a git that fails if anything runs it, imports it and runs a full Gradle and
+# a full Maven build, locked.
+#
+# The private library is github.com/romulofebasi/ingot-e2e-private. With the repository
+# variable INGOT_E2E_PRIVATE=true, scheduled and dispatched runs read it in the job
+# worker-private, with INGOT_E2E_READ_TOKEN (Contents: read on that repository only), a secret
+# of the environment ingot-e2e, whose deployment branches are main only: branch code never
+# reaches it, and a missing secret fails the run. Otherwise, and on every pull_request run, the
+# job worker-standin reads a local copy of the same commit and says so in a notice.
+
+on:
+  pull_request:
+    paths:
+      - "ingot-core/src/main/java/br/com/febasi/ingot/bundle/**"
+      - "ingot-core/src/main/java/br/com/febasi/ingot/Workspace.java"
+      - "ingot-core/src/main/java/br/com/febasi/ingot/ImportRecords.java"
+      - "ingot-cli/src/main/java/br/com/febasi/ingot/cli/Main.java"
+      - "ingot-gradle-plugin/**"
+      - "ingot-maven-extension/**"
+      - "scripts/pr-builds-e2e.sh"
+      - "scripts/pr-builds-e2e/**"
+      - ".github/workflows/pr-builds-e2e.yml"
+  schedule:
+    - cron: "41 6 * * 2"
+  workflow_dispatch:
+
+concurrency:
+  group: pr-builds-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  tools:
+    name: Build the CLI, the plugin and the extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build
+        run: |
+          sh scripts/pr-builds-e2e.sh tools "$RUNNER_TEMP/tools"
+          # One archive keeps the executable bits that artifacts drop.
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/ingot-e2e-tools.tgz" tools
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ingot-e2e-tools
+          path: ${{ runner.temp }}/ingot-e2e-tools.tgz
+          retention-days: 1
+
+  worker-standin:
+    name: Trusted worker exports the library (stand-in)
+    # Every pull_request run, and scheduled or dispatched runs while INGOT_E2E_PRIVATE is not true.
+    if: github.event_name == 'pull_request' || vars.INGOT_E2E_PRIVATE != 'true'
+    needs: tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ingot-e2e-tools
+          path: ${{ runner.temp }}
+      - name: Export
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/ingot-e2e-tools.tgz"
+          if [ "$EVENT" = pull_request ]; then
+            echo "::notice::pull_request run: the private library is a local stand-in with the same commit; the real one is read only by scheduled and dispatched runs on main with INGOT_E2E_PRIVATE=true."
+          else
+            echo "::notice::INGOT_E2E_PRIVATE is not true: the private library is a local stand-in with the same commit (docs/pr-builds.md#the-end-to-end-run)."
+          fi
+          sh scripts/pr-builds-e2e.sh worker "$RUNNER_TEMP/tools" "$RUNNER_TEMP/ingot-bundle" standin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ingot-bundle-${{ hashFiles('scripts/pr-builds-e2e/ingot.lock') }}
+          path: ${{ runner.temp }}/ingot-bundle
+          include-hidden-files: true
+          retention-days: 1
+
+  worker-private:
+    name: Trusted worker exports the private library
+    # Never on pull_request runs. The environment allows main only, so a dispatch of a branch
+    # fails here instead of handing branch code the secret.
+    if: github.event_name != 'pull_request' && vars.INGOT_E2E_PRIVATE == 'true'
+    needs: tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ingot-e2e
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ingot-e2e-tools
+          path: ${{ runner.temp }}
+      - name: Export
+        env:
+          # Required here: a missing secret fails the run rather than testing the stand-in.
+          INGOT_E2E_READ_TOKEN: ${{ secrets.INGOT_E2E_READ_TOKEN }}
+        run: |
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/ingot-e2e-tools.tgz"
+          sh scripts/pr-builds-e2e.sh worker "$RUNNER_TEMP/tools" "$RUNNER_TEMP/ingot-bundle" private
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ingot-bundle-${{ hashFiles('scripts/pr-builds-e2e/ingot.lock') }}
+          path: ${{ runner.temp }}/ingot-bundle
+          include-hidden-files: true
+          retention-days: 1
+
+  pr:
+    name: Pull-request job builds with Gradle and Maven, no credential
+    needs: [worker-standin, worker-private]
+    # Exactly one worker runs; this job needs it to have succeeded.
+    if: >-
+      !cancelled() &&
+      (needs.worker-standin.result == 'success' || needs.worker-private.result == 'success') &&
+      needs.worker-standin.result != 'failure' && needs.worker-private.result != 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # No secret is referenced in this job, and its token can only read the checkout; the
+    # artifacts of this run download with the run's own token.
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ingot-e2e-tools
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ingot-bundle-${{ hashFiles('scripts/pr-builds-e2e/ingot.lock') }}
+          path: ${{ runner.temp }}/ingot-bundle
+      - name: Import and build with Gradle and Maven
+        run: |
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/ingot-e2e-tools.tgz"
+          sh scripts/pr-builds-e2e.sh pr "$RUNNER_TEMP/tools" "$RUNNER_TEMP/ingot-bundle"

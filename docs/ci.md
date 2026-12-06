@@ -1,5 +1,25 @@
 # CI: checks, drift watch and update pull requests
 
+## First: private libraries in pull request builds
+
+If your project depends on private git libraries, decide first how pull request jobs get them.
+A credential in a job that runs pull-request code can be read by that pull request, so Ingot
+offers **pull request builds without the libraries' git credentials**: a trusted worker or a
+developer still holds that credential, the job keeps the platform's scoped token, pull-request
+code can read the sources it builds, private Maven repositories are not covered, and cached
+binaries need their own trust.
+
+| Transport | In one line |
+| :-- | :-- |
+| [Vendoring](vendor.md) | Commit the locked sources; builds need nothing from CI |
+| [Trusted export](trusted-export.md) | A protected worker exports the lock of `main`; the pull-request job imports it |
+| [Pre-merge export](trusted-export.md#pre-merge-export) | The same worker exports a pull request's changed lock, after a maintainer approves it |
+
+[Pull request builds](pr-builds.md) compares them with caches, states the limits in full, and
+links the end-to-end run in Actions. With only public dependencies, skip to the gate below.
+
+## Checks and scheduled workflows
+
 Ingot needs no service of its own in CI. This page covers the gate every pull request runs,
 and two scheduled workflows that give back, as information, what the warm path no longer
 reads on every build ([freshness](freshness.md), [ADR-0015](adr/0015-freshness-without-phoning-home.md)).

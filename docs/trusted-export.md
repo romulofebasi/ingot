@@ -1,10 +1,12 @@
-# Trusted export: private packages in credentialless pull-request CI
+# Trusted export: pull request builds without the libraries' git credentials
 
 A credential in a workflow that a pull request can modify can be read by that pull
 request. When a project does not vendor its private packages ([vendor.md](vendor.md)), a
 **trusted worker** fetches them with a read-only credential and hands a verified bundle to
-the pull-request job, which has no credential at all. This is the second transport of
-febasi-standards ADR-0004 and [ADR-0008](adr/0008-private-libraries-vendor-and-export.md).
+the pull-request job, which holds no library credential, only the platform's scoped token.
+This is the second transport of febasi-standards ADR-0004 and
+[ADR-0008](adr/0008-private-libraries-vendor-and-export.md); [pull request builds](pr-builds.md)
+compares it with vendoring and caches and states its limits.
 
 Importing is an explicit choice in the manifest, so switching a project to imported sources
 is a visible change in review:
@@ -160,7 +162,7 @@ jobs:
         env:
           INGOT_READ_TOKEN: ${{ secrets.INGOT_READ_TOKEN }}
         run: |
-          # git reads the token through a credential helper; Ingot never sees it.
+          # git reads the token through a credential helper; Ingot never reads it.
           # shellcheck disable=SC2016 # expanded by the helper, not here
           git config --global credential.https://github.com.helper \
             '!f() { echo username=x-access-token; echo "password=${INGOT_READ_TOKEN}"; }; f'
@@ -209,8 +211,8 @@ jobs:
                     | select(.event == "schedule" or .event == "workflow_dispatch")
                     | select(.head_repository.full_name == env.GITHUB_REPOSITORY)
                     | "\(.id) \(.head_sha)"'
-            # No branch filter and no commit check here: which head_branch and head_sha a
-            # pull_request_target run reports is not what these filters assume (see below).
+            # No branch filter and no commit check here: a pull_request_target run reports the
+            # pull request's head branch and head commit, not main (see below).
             gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ingot-export-pr.yml/runs?event=pull_request_target&status=success&per_page=30" \
               --jq '.workflow_runs[]
                     | select(.event == "pull_request_target")
@@ -442,7 +444,7 @@ jobs:
           INGOT_READ_TOKEN: ${{ secrets.INGOT_READ_TOKEN }}
           INGOT_HOME: ${{ runner.temp }}/ingot-home
         run: |
-          # git reads the token through a credential helper; Ingot never sees it.
+          # git reads the token through a credential helper; Ingot never reads it.
           # shellcheck disable=SC2016 # expanded by the helper, not here
           git config --global credential.https://github.com.helper \
             '!f() { echo username=x-access-token; echo "password=${INGOT_READ_TOKEN}"; }; f'
@@ -489,13 +491,17 @@ that takes the package path as a `workflow_dispatch` input, behind the same envi
 | Approving a stale run: two pending runs, the reviewer approves the older one | The newer push cancelled the older run; if both were somehow pending, the older one fails its head check |
 | A label applied by someone with triage access, or a label that survives a push | Not used: the gate is the environment's required reviewers |
 | A pull request from a fork, or into another base branch with its own copy of the workflow | `describe` (and so `export`) runs only for same-repository pull requests into the default branch, and the environment allows only the default branch, so a pull request based on another branch never gets the secret |
-| Artifact poisoning: another run uploads `ingot-bundle-<hash>` for the pull-request job to take | The pull-request job takes pre-merge bundles only from `pull_request_target` runs of `ingot-export-pr.yml` in this repository; a run started by `pull_request`, by `workflow_dispatch` on a branch or from a fork is skipped. A `pull_request_target` run of a pull request into another base branch runs that branch's workflow file, without the credential (the environment allows only main), so it can upload a bundle but not read a private library. Import checks every file against the pull request's own lock, so a foreign bundle can at most match what that lock already pins, which the pull request could build from its own code anyway. The lookup does not filter pre-merge runs by branch or commit, because the `head_branch` and `head_sha` GitHub reports for `pull_request_target` runs are not documented; [ING-83](https://github.com/romulofebasi/ingot/issues/162) checks them end to end |
+| Artifact poisoning: another run uploads `ingot-bundle-<hash>` for the pull-request job to take | The pull-request job takes pre-merge bundles only from `pull_request_target` runs of `ingot-export-pr.yml` in this repository; a run started by `pull_request`, by `workflow_dispatch` on a branch or from a fork is skipped. A `pull_request_target` run of a pull request into another base branch runs that branch's workflow file, without the credential (the environment allows only main), so it can upload a bundle but not read a private library. Import checks every file against the pull request's own lock, so a foreign bundle can at most match what that lock already pins, which the pull request could build from its own code anyway. The lookup does not filter pre-merge runs by branch or commit: for a `pull_request_target` run, the Actions API reports the pull request's head branch as `head_branch` and its head commit as `head_sha` (checked on public runs for ING-83), so `branch=main` would never match and the commit is not on main |
 | Cache poisoning: the worker restores a cache that pull-request code wrote, or saves one that later main builds restore | The worker uses no `actions/cache` and a fresh `INGOT_HOME` under `RUNNER_TEMP`. Do not add one: a `pull_request_target` run has the cache scope of the base branch |
 | The worker's token is used for more than reading the lock | `permissions: {}` at the top; `describe` gets `contents: read`, `export` adds `pull-requests: read`. The checkout does not persist the token. The library token is only in `export`, behind the approval |
 | A self-hosted runner shared with pull-request jobs | Out of the recipe: use GitHub-hosted runners, or a runner only trusted jobs use |
 | The exported sources leak through the pull-request job | Not prevented, as for every trusted export ([what it protects](#what-it-protects-and-what-it-does-not)) |
 
 The Ingot side of this flow is covered by tests with local stand-ins for the hosts
-(`PreMergeExportTest`, `PreMergeExportCommandTest`); the workflows above pass `actionlint`.
-The end-to-end run on GitHub is tracked by
-[ING-83](https://github.com/romulofebasi/ingot/issues/162).
+(`PreMergeExportTest`, `PreMergeExportCommandTest`, `PreMergeRedirectTest`); the workflows
+above pass `actionlint`. The export, the artifact handoff and a full Gradle and Maven build in
+a job with no library credential run in GitHub Actions every week
+([the end-to-end run](pr-builds.md#the-end-to-end-run)), against a real private repository only
+while the repository variable `INGOT_E2E_PRIVATE` is `true`, and against a local stand-in of
+the same commit otherwise. The `pull_request_target` gate itself needs these workflows on the
+default branch of a repository that uses them.

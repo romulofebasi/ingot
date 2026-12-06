@@ -1,0 +1,6 @@
+[package]
+name = "app"
+transport = "import"
+
+[dependencies]
+"github.com/romulofebasi/ingot-e2e-private" = { version = "1.0.0", git = "https://github.com/romulofebasi/ingot-e2e-private.git" }
