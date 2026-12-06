@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -26,8 +27,13 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** ING-50 review: a verifier that hangs is stopped, and the tag is refused, never accepted. */
 class TagVerifierTimeoutTest {
-    /** The timeouts tried in turn until the sleeper was seen running before it could be killed (ING-80). */
-    private static final List<Duration> TIMEOUTS = List.of(Duration.ofSeconds(2), Duration.ofSeconds(4), Duration.ofSeconds(8));
+    /**
+     * The timeouts tried in turn until the sleeper was seen running before it could be killed
+     * (ING-80). Two JVMs start before the sleeper writes its pid; the last one leaves a slow
+     * runner time for that, and costs nothing when an earlier one is enough.
+     */
+    private static final List<Duration> TIMEOUTS = List.of(Duration.ofSeconds(2), Duration.ofSeconds(4), Duration.ofSeconds(8),
+            Duration.ofSeconds(16));
 
     @TempDir
     Path tmp;
@@ -41,6 +47,7 @@ class TagVerifierTimeoutTest {
             t.setDaemon(true);
             return t;
         });
+        List<ProcessHandle> seen = new ArrayList<>();
         try (SigningKeys keys = SigningKeys.in(tmp.resolve("keys"))) {
             SigningKeys.SshKey alice = keys.ssh("alice");
             GitFixture repo = GitFixture.create(tmp.resolve("repo"));
@@ -65,6 +72,7 @@ class TagVerifierTimeoutTest {
                 // process only, and is not alive once it ended even when Windows hands its pid to
                 // a new process right away (ING-104).
                 Optional<ProcessHandle> sleeper = sleeper(pid, start + timeout.toNanos(), verifying);
+                sleeper.ifPresent(seen::add);
                 // Bounded, so a verifier that is never stopped fails the test instead of hanging the build.
                 TagSignature s = verifying.get(timeout.plusSeconds(60).toMillis(), TimeUnit.MILLISECONDS);
                 Duration took = Duration.ofNanos(System.nanoTime() - start);
@@ -83,6 +91,8 @@ class TagVerifierTimeoutTest {
             fail("the verifier helper never started within " + TIMEOUTS.get(TIMEOUTS.size() - 1).toSeconds() + " s, so its kill was never observed");
         } finally {
             runner.shutdownNow();
+            // A sleeper the kill missed would otherwise outlive the test, on a failure.
+            seen.forEach(ProcessHandle::destroyForcibly);
         }
     }
 
