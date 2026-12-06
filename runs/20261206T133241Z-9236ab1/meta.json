@@ -1,0 +1,6 @@
+{
+  "trigger": "schedule",
+  "ref": "main",
+  "commit": "9236ab1b7e5eb83653dcecd8d098542f63603122",
+  "runUrl": "https://github.com/romulofebasi/ingot/actions/runs/47655029991"
+}
