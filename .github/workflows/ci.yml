@@ -78,7 +78,7 @@ jobs:
       # The wrapper jar runs on every build: refuse one that is not an official Gradle release.
       - name: Gradle wrapper
         if: steps.scope.outputs.code == 'true'
-        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Check
         if: steps.scope.outputs.code == 'true'
@@ -141,7 +141,7 @@ jobs:
 
       - name: Gradle wrapper
         if: steps.scope.outputs.code == 'true'
-        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       # The Maven and Gradle builds the functional tests start run on the test JVM, so on the floor
       # JDK too. The Maven extension's check runs its tests on Maven 3.9, 3.10 and 4.0.
