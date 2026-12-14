@@ -11,7 +11,7 @@ description = "Resolves maven: coordinates for standalone mode with Maven Resolv
 // Maven Resolver 2.x with its Maven 3 model builder, created by RepositorySystemSupplier
 // without Sisu or Guice. The JDK HTTP transport replaces the Apache one, so no HTTP client
 // library is added.
-val resolverVersion = "2.0.26"
+val resolverVersion = "2.0.27"
 
 dependencies {
     api(project(":ingot-core"))

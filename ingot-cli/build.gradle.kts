@@ -2,7 +2,7 @@ plugins {
     id("ingot.java")
     application
     // Native image of the CLI (ING-17, ADR-0010). Its tasks are never part of `check`.
-    id("org.graalvm.buildtools.native") version "1.1.20"
+    id("org.graalvm.buildtools.native") version "1.1.21"
 }
 
 description = "The ingot command-line interface."
